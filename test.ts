@@ -41,6 +41,43 @@ test('projection and picking are exact inverses up to all four edges, from both 
   }
 })
 
+test('standing feet follow the center of the file and their shadows stay on the square', () => {
+  const game = new Game()
+  const scene = new Scene()
+  const pieces = [...game.pos.board]
+  game.pos.board.clear()
+  const empty = scene.paint(game).bits.slice()
+  for (const flip of [false, true]) {
+    game.flip = flip
+    for (const [sq, piece] of pieces) {
+      // Render in isolation so the rank in front cannot hide the feet.
+      game.pos.board.set(sq, piece)
+      scene.paint(game)
+      game.pos.board.take(sq)
+      const cell = orient(sq, flip)
+      const bottom = Math.floor(scene.ids.lastIndexOf(sq) / W)
+      const a = project(file(cell) + 0.5, row(cell))
+      const b = project(file(cell) + 0.5, row(cell) + 1)
+      const mid = a.x + ((bottom - a.y) / (b.y - a.y)) * (b.x - a.x)
+      assert.equal(hit(Math.round(mid), bottom), cell)
+      // Include both pairs of hooves. The bishop's staff adds a few pixels.
+      let left = W,
+        right = -1
+      for (let i = (bottom - 4) * W; i < (bottom + 1) * W; i++) {
+        if (scene.ids[i] !== sq) continue
+        left = Math.min(left, i % W)
+        right = Math.max(right, i % W)
+      }
+      const tolerance = piece.role === 'bishop' ? 3 : 1.5
+      assert.ok(Math.abs((left + right) / 2 - mid) <= tolerance, piece.role + ' on ' + cell)
+      // Only the shadow can darken the ground outside the pickable sprite.
+      for (let i = 0; i < scene.bits.length; i++) {
+        if (scene.ids[i] < 0 && scene.bits[i] < empty[i]) assert.equal(hit(i % W, Math.floor(i / W)), cell)
+      }
+    }
+  }
+})
+
 test('motion clocks can seek or replay through approach, attack, fall and arrival', () => {
   const game = new Game()
   const capture = play(game, 'e2e4', 'd7d5', 'e4d5')

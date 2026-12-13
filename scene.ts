@@ -35,13 +35,21 @@ function cel({ piece, back, step, strike }: Figure) {
   return s
 }
 
-// Stagger the formations so the front rank does not hide the other helmets.
+// Keep the feet on the file's center line even when the ranks are spread
+// slightly in depth. Use the same coordinates for both ends of a walk.
 function stance(square: Square, piece: Piece) {
   const v = row(square)
   const u = file(square) + 0.5
-  if (v === 0 || v === 7) return { u: u - 0.14, v: v + (v === 0 ? 0.28 : 0.7) }
-  if (piece.role === 'pawn' && (v === 1 || v === 6)) return { u: u + 0.17, v: v + (v === 1 ? 0.71 : 0.32) }
+  const spread = v < 4 ? 0.15 : 0.12
+  if (v === 0 || v === 7) return { u, v: v + 0.5 + (v === 0 ? -spread : spread) }
+  if (piece.role === 'pawn' && (v === 1 || v === 6)) return { u, v: v + 0.5 + (v === 1 ? spread : -spread) }
   return { u, v: v + 0.5 }
+}
+
+// The four standing hooves span x=9..64 within the knight's cel.
+// Keep that midpoint fixed when the rider turns.
+function originX(f: Figure, scale = f.scale) {
+  return f.piece.role === 'knight' ? f.x + 3.5 * f.sign * scale : f.x
 }
 
 function stand(sq: Square, piece: Piece, flip: boolean): Figure {
@@ -191,13 +199,14 @@ export class Scene extends Surface {
     const width = art.width,
       pixels = art.bits
     const sy = f.scale * (1 - 0.65 * f.fall)
+    const origin = originX(f)
     const top = Math.round(f.y - f.lift)
     const dx = (i: number) => Math.round(i / f.scale)
     for (let j = Math.ceil(-101 * sy); j < 3 * sy; j++) {
       const offset = (100 + Math.round(j / sy)) * width + 40
       const above = (100 + Math.round((j - 1) / sy)) * width + 40
       const below = (100 + Math.round((j + 1) / sy)) * width + 40
-      const left = Math.round(f.x + j * f.fall * f.sign)
+      const left = Math.round(origin + j * f.fall * f.sign)
       for (let i = Math.ceil(-39 * f.scale); i < 54 * f.scale; i++) {
         const col = dx(i),
           x = left + i * f.sign,
@@ -243,19 +252,22 @@ export class Scene extends Surface {
     for (const f of men) {
       // A short contact shadow and a foreshortened cast of the moving figure.
       if (f.fall === 1) continue
-      const r = Math.round((f.piece.role === 'pawn' ? 17 : 23) * f.scale)
+      const r = Math.round((f.piece.role === 'pawn' ? 15 : 22) * f.scale)
       if (f.lift < 5)
-        for (let j = -4; j <= 4; j++)
+        for (let j = -3; j <= 3; j++)
           for (let i = -r; i <= r; i++) {
-            if ((i * i) / (r * r) + (j * j) / 17 < 1 && (j + i + 48) % 3 !== 1) this.dot(f.x + i, f.y + j)
+            if ((i * i) / (r * r) + (j * j) / 10 < 1 && (j + i + 48) % 3 !== 1) this.dot(f.x + i, f.y + j)
           }
       const celArt = cel(f)
-      for (let j = 0; j < 16; j++) {
-        const y = Math.round(f.y + (j * 0.82 + f.lift / 6) * f.scale)
-        const left = Math.round(f.x + (j * 1.7 + f.lift / 3) * f.scale)
+      // Foreshorten the broad horse silhouette towards its feet.
+      const castScale = f.scale * (f.piece.role === 'knight' ? 0.64 : 1)
+      const origin = originX(f, castScale)
+      for (let j = 0; j < 8; j++) {
+        const y = Math.round(f.y + (j * 0.75 + f.lift / 6) * f.scale)
+        const left = Math.round(origin + (j + f.lift / 3) * f.scale)
         for (let dx = -39; dx < 52; dx++) {
-          if (celArt.bits[(99 - j * 6) * celArt.width + 40 + dx] === CLEAR) continue
-          const x = left + Math.round(dx * f.scale) * f.sign
+          if (celArt.bits[(99 - j * 12) * celArt.width + 40 + dx] === CLEAR) continue
+          const x = left + Math.round(dx * castScale) * f.sign
           if ((x + y) % 2 === 1) this.dot(x, y)
         }
       }

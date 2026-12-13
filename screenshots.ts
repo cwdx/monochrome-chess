@@ -25,7 +25,9 @@ try {
     const bytes = scene.paint(g).bits
     let expected = 0
     for (let i = W * 22; i < W * H; i++) expected = (Math.imul(expected, 31) + bytes[i]) | 0
-    await page.waitForFunction(
+    // WTerm replaces the canvas between frames. Measure the displayed
+    // rectangle in the same browser frame as the matching pixels.
+    const match = await page.waitForFunction(
       ({ expected, w, h }) => {
         const c = document.querySelector<HTMLCanvasElement>('canvas.term-image')
         if (!c || c.width !== w || c.height !== h) return false
@@ -35,15 +37,20 @@ try {
           if (data[i] !== 0 && data[i] !== 255) return false
           hash = (Math.imul(hash, 31) + data[i] / 255) | 0
         }
-        return hash === expected
+        if (hash !== expected) return false
+        const image = c.getBoundingClientRect()
+        const frame = document.querySelector('main')!.getBoundingClientRect()
+        if (!image.width || !image.height) return false
+        return { frame: frame.toJSON(), image: image.toJSON() }
       },
       { expected, w: W, h: H },
       { timeout: 6000 },
     )
     // A correct backing store can still be clipped or scaled a second time.
-    const frame = await page.locator('main').boundingBox()
-    const image = await page.locator('canvas.term-image').boundingBox()
-    assert.ok(frame && image)
+    const bounds = await match.jsonValue()
+    await match.dispose()
+    assert.ok(bounds)
+    const { frame, image } = bounds
     assert.ok(Math.abs(frame.x + frame.width / 2 - image.x - image.width / 2) < 1, name + ' centered')
     assert.ok(Math.abs(frame.y - image.y) < 1 && Math.abs(frame.height - image.height) < 1, name + ' fills height')
     assert.ok(Math.abs(image.width / image.height - W / H) < 0.001, name + ' square pixels')
