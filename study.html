@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Monochrome Chess · Animation study</title>
+    <style>
+      body {
+        margin: 0;
+        background: black;
+        color: white;
+        font: 14px monospace;
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        background: white;
+        color: black;
+        padding: 8px;
+      }
+      button,
+      select {
+        font: inherit;
+        background: white;
+        border: 1px solid;
+        padding: 3px 8px;
+        color: black;
+      }
+      button:active,
+      select:active {
+        background: black;
+        color: white;
+      }
+      input {
+        accent-color: black;
+        max-width: 160px;
+      }
+      a {
+        color: inherit;
+      }
+      main {
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+        align-items: center;
+        min-height: calc(100dvh - 64px);
+      }
+      canvas,
+      img,
+      iframe {
+        width: min(100vw, (100dvh - 64px) * 1.48148);
+        image-rendering: pixelated;
+        min-width: 0;
+      }
+      iframe {
+        aspect-ratio: 16/9;
+        border: 0;
+      }
+      input[type='file'] {
+        max-width: 91px;
+      }
+      input[type='file']::file-selector-button {
+        width: 100%;
+        font: inherit;
+        border: 1px solid;
+        background: white;
+        padding: 3px;
+      }
+      @media (max-aspect-ratio: 1/1) {
+        main {
+          flex-direction: column;
+          min-height: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <a href="/">Play chess</a>
+      <select aria-label="Scene">
+        <option>Opening</option>
+        <option>Pawn</option>
+        <option>Knight</option>
+        <option>Bishop</option>
+        <option>Rook</option>
+        <option>Queen</option>
+        <option>King</option>
+      </select>
+      <button>Replay</button>
+      <input type="range" min="0" value="0" aria-label="Animation time" />
+      <output></output>
+      <label><input type="checkbox" /> Flip</label>
+      <button id="compare">Compare video</button>
+      <input type="file" accept="image/*" aria-label="Compare a local screenshot" />
+      <a href="https://www.youtube.com/watch?v=CVA_lQtIPAo" target="_blank" rel="noreferrer">YouTube</a>
+    </nav>
+    <main>
+      <canvas></canvas><img hidden alt="Local comparison" /><iframe
+        hidden
+        title="Video reference"
+        allowfullscreen
+      ></iframe>
+    </main>
+    <script type="module" src="/study.ts"></script>
+  </body>
+</html>

@@ -1,79 +1,220 @@
-import { runApp, text, paint, type AppOptions, type Frame } from 'tui'
-import { makeSquare } from 'chessops/util'
-import { Game, computer, promotions } from './game.ts'
-const symbols={white:{king:'♔',queen:'♕',rook:'♖',bishop:'♗',knight:'♘',pawn:'♙'},black:{king:'♚',queen:'♛',rook:'♜',bishop:'♝',knight:'♞',pawn:'♟'}}
-const ink='#151515',paper='#efefef',mid='#929292',dark='#303030',light='#d4d4d4'
-export function options(g=new Game()):AppOptions{
- let bx=3,by=4,w=6,h=2
- let quit=()=>{}
- const square=(x:number,y:number)=>g.flip?y*8+7-x:(7-y)*8+x
- const xy=(s:number)=>g.flip?[7-s%8,Math.floor(s/8)]:[s%8,7-Math.floor(s/8)]
- function view(f:Frame){
-  const {columns:c,rows:r}=f.rect
-  paint(f,f.rect,{bg:paper,fg:ink})
-  const line=(x:number,y:number,s:string,bold=false)=>text(f,x,y,s,{fg:ink,bg:paper,bold})
-  paint(f,{x:0,y:0,columns:c,rows:1},{bg:ink,fg:paper})
-  text(f,2,0,'♞  MONOCHROME  /  CHESS  1.0',{fg:paper,bg:ink,bold:true})
-  line(2,2,g.status()??(g.pos.turn.toUpperCase()+' TO MOVE'+(g.pos.isCheck()?' · CHECK':'')),true)
-  if(c<32||r<17){line(2,5,'Resize terminal to 32 × 17.');return}
-  w=c>=76?6:c>=47?5:3;h=r>=27?2:1;bx=3;by=4
-  const target=g.selected===undefined?undefined:g.pos.dests(g.selected)
-  for(let y=0;y<8;y++){
-   line(1,by+y*h, String(g.flip?y+1:8-y))
-   for(let x=0;x<8;x++){
-    const s=square(x,y),p=g.pos.board.get(s),xx=bx+x*w,yy=by+y*h
-    const selected=g.selected===s, cursor=g.cursor===s, valid=target?.has(s)
-    const bg=selected?mid:(x+y)%2?dark:light
-    const fg=bg===dark?paper:ink
-    paint(f,{x:xx,y:yy,columns:w,rows:h},{bg,fg})
-    const piece=p?symbols[p.color][p.role]:valid?'·':' '
-    text(f,xx+Math.floor((w-1)/2),yy+Math.floor(h/2),piece,{fg,bg,bold:true})
-    if(cursor){text(f,xx,yy,'[',{fg,bg,bold:true});text(f,xx+w-1,yy+h-1,']',{fg,bg,bold:true})}
-   }
-  }
-  for(let x=0;x<8;x++)line(bx+x*w+Math.floor(w/2),by+8*h,g.flip?'hgfedcba'[x]:'abcdefgh'[x])
-  const sy=by+8*h+2
-  const x=c>=76?bx+8*w+3:2,y=c>=76?4:sy
-  if(c>=76){
-   line(x,y,'GAME  /  '+g.mode,true);line(x,y+1,'LEVEL '+g.depth+'  ·  '+(g.battle?'BATTLE':'CLASSIC'))
-   line(x,y+3,'MOVE RECORD',true)
-   const log=g.history.map((m,i)=>i%2===0?String(i/2+1)+'. '+m.san+' '+(g.history[i+1]?.san??''):'').filter(Boolean)
-   log.slice(-Math.max(1,r-13)).forEach((s,i)=>line(x,y+4+i,s))
-  }
-  const a=g.capture,elapsed=a?Date.now()-a.at:0
-  if(a&&g.battle&&elapsed<1300&&c>=76){
-   const phase=Math.floor(elapsed/170)%3
-   line(x,r-7,'╭── BATTLE ─────────╮',true)
-   line(x,r-6,'  '+symbols.white[a.attacker]+' '+['  ·  ','  ✳  ','  ×  '][phase]+symbols.black[a.defender])
-   line(x,r-5,'  '+a.attacker.toUpperCase()+' WINS')
-  }
-  const msg=g.promotion?'PROMOTE: Q / R / B / N':g.thinking?'Computer thinking…':g.message
-  line(2,Math.min(r-3,sy),msg,true)
-  line(2,r-2,c>=76?'ARROWS / CLICK  SELECT    U UNDO    N NEW    M MODE    L LEVEL':'Arrows / click · U undo · N new')
-  line(2,r-1,c>=76?'ENTER MOVE   F FLIP   B BATTLE   Q QUIT':'M mode · L level · F flip · B battle')
- }
- function reply(){if(g.mode!=='CPU'||g.pos.turn!=='black'||g.status()||g.thinking)return;g.thinking=true;setTimeout(()=>{if(g.mode==='CPU'&&g.pos.turn==='black'&&!g.status()){const m=computer(g.pos,g.depth);if(m)g.play(m)}g.thinking=false},g.capture&&g.battle?650:70)}
- const opts:AppOptions={view,fps:12,mouse:true,keys(key){
-  const k=key.base
-  if(g.promotion){const p=promotions.find(p=>p[0]===k||(p==='knight'&&k==='n'));if(p){g.play({...g.promotion,promotion:p});reply()}else if(k==='escape')g.promotion=undefined;return true}
-  if(k==='q'){quit();return true}
-  if(g.thinking)return true
-  if(key.mouse?.action==='press'&&key.mouse.button==='left'){const x=Math.floor((key.mouse.x-bx)/w),y=Math.floor((key.mouse.y-by)/h);if(x>=0&&x<8&&y>=0&&y<8){g.choose(square(x,y));reply()}return true}
-  const [x,y]=xy(g.cursor)
-  if(['up','down','left','right'].includes(k)){g.cursor=square(Math.max(0,Math.min(7,x+(k==='right'?1:k==='left'?-1:0))),Math.max(0,Math.min(7,y+(k==='down'?1:k==='up'?-1:0))));return true}
-  if(k==='enter'||k==='space'){g.choose(g.cursor);reply()}
-  else if(k==='escape')g.selected=undefined
-  else if(k==='u')g.undo()
-  else if(k==='n')g.reset()
-  else if(k==='m'){g.mode=g.mode==='CPU'?'2P':'CPU';reply()}
-  else if(k==='l')g.depth=g.depth%3+1
-  else if(k==='f')g.flip=!g.flip
-  else if(k==='b')g.battle=!g.battle
-  else return false
-  return true
- }}
- Object.assign(opts,{bindQuit:(fn:()=>void)=>{quit=fn}})
- return opts
-}
-export function start(){const opts=options() as AppOptions&{bindQuit:(f:()=>void)=>void};const a=runApp(opts);opts.bindQuit(a.stop);return a}
+import { createImage, drawImage, updateImage, runApp, type AppOptions, type Frame } from 'tui'
+import { Game, computer, promotions, targets } from './game.ts'
+import { sequence, type Sequence } from './animation.ts'
+import { H, W, center, hit, orient } from './projection.ts'
+import { Scene } from './scene.ts'
+import { MenuBar } from './menu.ts'
 
+function viewport(f: Frame) {
+  const { columns, rows } = f.rect
+  const aspect = f.graphics && f.cellSize ? f.cellSize.height / f.cellSize.width : 2
+  const w = Math.min(297, columns, Math.round((rows * aspect * W) / H))
+  const h = Math.min(297, rows, Math.round((w * H) / W / aspect))
+  return { x: (columns - w) >> 1, y: (rows - h) >> 1, columns: w, rows: h }
+}
+
+export function options(g = new Game(), clock = () => new Date()) {
+  const scene = new Scene(),
+    menu = new MenuBar()
+  const rgba = new Uint8Array(W * H * 4)
+  const image = createImage(rgba, W, H)
+  let cursor = false,
+    dirty = true,
+    minute = -1
+  let redraw = () => {},
+    quit = () => {}
+  let drag: { x: number; y: number } | undefined
+  let motion: Sequence | undefined,
+    startAt: number | undefined,
+    lastFrame = -1
+  let cpuAt: number | undefined
+
+  function command(k: string) {
+    if (!k) return
+    if (k === 'escape') {
+      g.promotion = undefined
+      g.selected = undefined
+      menu.close()
+      cursor = false
+      return
+    }
+    if (g.promotion) {
+      const promotion = promotions['qrbn'.indexOf(k)]
+      if (promotion) {
+        g.play({ ...g.promotion, promotion })
+        menu.close()
+        begin()
+      }
+      return
+    }
+    if (menu.sheet === 'new' && k === 'enter') k = 'confirm'
+    if (menu.sheet && k !== 'confirm') {
+      menu.close()
+      return
+    }
+    menu.close()
+    if (k === 'q' && typeof self === 'undefined') {
+      quit()
+      return
+    }
+    if (k === 'u' || k === 'n' || k === 'confirm') {
+      if (k === 'n' && g.history.length) {
+        menu.sheet = 'new'
+        return
+      }
+      if (k === 'u') g.undo()
+      else g.reset()
+      motion = cpuAt = undefined
+      cursor = false
+    } else if (k === '?') menu.sheet = 'help'
+    else if (k === 'h') menu.sheet = 'record'
+    else if (k === 'm') {
+      g.mode = g.mode === 'CPU' ? '2P' : 'CPU'
+      g.selected = undefined
+    } else if (k === 'l') g.depth = (g.depth % 3) + 1
+    else if (['1', '2', '3'].includes(k)) g.depth = Number(k)
+    else if (k === 'b') g.battle = !g.battle
+    else if (k === 'f') g.flip = !g.flip
+    else if (!motion && !cpuTurn()) {
+      if (k === 'enter' || k === 'space') {
+        cursor = true
+        select(g.cursor)
+      } else if (['up', 'down', 'left', 'right'].includes(k)) {
+        const s = orient(g.cursor, g.flip)
+        const u = (s % 8) + (k === 'right' ? 1 : k === 'left' ? -1 : 0)
+        const v = (s >> 3) + (k === 'up' ? 1 : k === 'down' ? -1 : 0)
+        if (u >= 0 && u < 8 && v >= 0 && v < 8) g.cursor = orient(8 * v + u, g.flip)
+        cursor = true
+      }
+    }
+  }
+
+  function cpuTurn() {
+    return g.mode === 'CPU' && g.pos.turn === 'black' && !g.status()
+  }
+
+  function begin() {
+    motion = sequence(g.history.at(-1)!, g.battle)
+    startAt = cpuAt = undefined
+    lastFrame = -1
+    cursor = false
+  }
+
+  function select(square: number) {
+    const before = g.history.length
+    g.choose(square)
+    if (g.promotion) menu.sheet = 'promote'
+    if (before !== g.history.length) begin()
+  }
+
+  function pointer(x: number, y: number, action: 'press' | 'release' | 'move') {
+    const prev = menu.open,
+      hover = menu.hover
+    const result = menu.pointer(g, x, y, action)
+    if (result !== undefined) {
+      drag = undefined
+      if (!result && prev === menu.open && hover === menu.hover) return
+      command(result)
+    } else {
+      if (action === 'move' || motion || cpuTurn() || g.status()) return
+      const cell = hit(x, y)
+      const floor = cell === undefined ? undefined : orient(cell, g.flip)
+      const id = scene.ids[y * W + x]
+      const options = g.selected === undefined ? [] : targets(g.pos, g.selected)
+      let square = floor
+      // Legal markers always win. Otherwise prefer the foremost visible man,
+      // except at the center of an occupied square under another silhouette.
+      if (id >= 0 && (floor === undefined || !options.includes(floor))) {
+        const p = cell === undefined ? undefined : center(cell)
+        if (!p || floor === undefined || !g.pos.board.occupied.has(floor) || Math.hypot(x - p.x, y - p.y) > 10)
+          square = id
+      }
+      if (action === 'press') {
+        cursor = false
+        if (square !== undefined) select(square)
+        else g.selected = undefined
+        drag = g.selected === undefined ? undefined : { x, y }
+      } else {
+        const from = drag
+        drag = undefined
+        if (!from || Math.hypot(x - from.x, y - from.y) < 8 || square === undefined || !options.includes(square))
+          return
+        select(square)
+      }
+    }
+    dirty = true
+    redraw()
+  }
+
+  function view(f: Frame) {
+    redraw = f.redraw
+    const now = clock()
+    if (motion) {
+      startAt ??= f.time
+      if (f.time - startAt >= motion.duration) {
+        motion = undefined
+        dirty = true
+      }
+    }
+    if (!motion && !menu.sheet && menu.open === -1 && cpuTurn()) {
+      cpuAt ??= f.time + 250
+      if (f.time >= cpuAt) {
+        const reply = computer(g.pos, g.depth)
+        if (reply && g.play(reply)) {
+          begin()
+          startAt = f.time
+        }
+      }
+    } else cpuAt = undefined
+    const elapsed = f.time - (startAt ?? f.time)
+    const tick = Math.floor(elapsed / 55)
+    if (dirty || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
+      scene.paint(g, cursor, motion, elapsed)
+      menu.draw(scene, g, now, !!motion)
+      scene.rgba(rgba)
+      updateImage(image)
+      minute = now.getMinutes()
+      lastFrame = tick
+      dirty = false
+    }
+    drawImage(f, viewport(f), image)
+    if (motion || cpuAt !== undefined) f.animate()
+  }
+
+  const opts: AppOptions = {
+    view,
+    mouse: true,
+    keys(key, f) {
+      const m = key.mouse
+      if (m) {
+        const rect = viewport(f)
+        if (m.button === 'left' || m.action === 'move') {
+          const x = Math.floor(((m.x - rect.x + 0.5) * W) / rect.columns)
+          const y = Math.floor(((m.y - rect.y + 0.5) * H) / rect.rows)
+          pointer(x, y, m.action === 'release' ? 'release' : m.action === 'press' ? 'press' : 'move')
+        }
+        return true
+      }
+      if (key.ctrl || key.alt) return false
+      command(key.base)
+      dirty = true
+      return true
+    },
+  }
+  return {
+    ...opts,
+    pointer,
+    bindQuit(stop: () => void) {
+      quit = stop
+    },
+  }
+}
+
+export function start() {
+  const opts = options()
+  const app = runApp(opts)
+  const timer = setInterval(app.redraw, 15000)
+  opts.bindQuit(app.stop)
+  void app.done().then(() => clearInterval(timer))
+  return { ...app, pointer: opts.pointer }
+}

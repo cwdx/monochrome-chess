@@ -1,0 +1,207 @@
+import { makeSquare } from 'chessops/util'
+import { label, width } from './font.ts'
+import { Surface, K, P } from './ink.ts'
+import { W, H } from './projection.ts'
+import type { Game } from './game.ts'
+
+type Item = [title: string, key: string, checked?: boolean]
+type Menu = { title: string; x: number; items: Item[] }
+export type Sheet = 'help' | 'record' | 'new' | 'promote'
+const bar = 22,
+  itemHeight = 21,
+  menuWidth = 158
+const crest = [0x4444, 0x7c7c, 0x7ffc, 0x3ff8, 0x3ff8, 0x1ff0, 0x1ff0, 0x1cf0, 0x1cf0, 0x3cf8, 0x3cf8, 0x7ffc]
+
+function menus(g: Game): Menu[] {
+  return [
+    { title: '', x: 6, items: [['About Monochrome…', '?']] },
+    {
+      title: 'File',
+      x: 39,
+      items: [
+        ['New Game…', 'n'],
+        ['Move Record', 'h'],
+      ],
+    },
+    {
+      title: 'Move',
+      x: 91,
+      items: [
+        ['Undo Move', 'u'],
+        ['Flip Board', 'f'],
+      ],
+    },
+    {
+      title: 'Settings',
+      x: 153,
+      items: [
+        ['Play Computer', 'm', g.mode === 'CPU'],
+        ['Two Players', 'm', g.mode === '2P'],
+        ['Battles', 'b', g.battle],
+      ],
+    },
+    {
+      title: 'Level',
+      x: 224,
+      items: [
+        ['Page', '1', g.depth === 1],
+        ['Squire', '2', g.depth === 2],
+        ['Knight', '3', g.depth === 3],
+      ],
+    },
+    { title: 'Help', x: 279, items: [['How to Play', '?']] },
+  ]
+}
+
+function box(s: Surface, x: number, y: number, w: number, h: number) {
+  s.rect(x + 2, y + 2, w, h)
+  s.rect(x, y, w, h)
+  s.rect(x + 1, y + 1, w - 2, h - 2, P)
+}
+
+function button(s: Surface, x: number, y: number, w: number, title: string) {
+  s.rect(x + 2, y, w - 4, 22)
+  s.rect(x, y + 2, w, 18)
+  s.rect(x + 2, y + 1, w - 4, 20, P)
+  s.rect(x + 1, y + 2, w - 2, 18, P)
+  label(s, x + Math.round((w - width(title)) / 2), y + 6, title)
+}
+
+export class MenuBar {
+  open = -1
+  hover = -1
+  sheet?: Sheet
+  private buttons: { x: number; y: number; w: number; key: string }[] = []
+
+  close() {
+    this.open = this.hover = -1
+    this.sheet = undefined
+  }
+
+  // Undefined passes through to the board. An empty key consumes the press.
+  pointer(g: Game, x: number, y: number, action: string): string | undefined {
+    if (this.sheet) {
+      if (action !== 'press') return ''
+      const hit = this.buttons.find((b) => x >= b.x && x < b.x + b.w && y >= b.y - 3 && y < b.y + 25)
+      return hit?.key ?? ''
+    }
+    const choices = menus(g)
+    if (y >= 0 && y < bar && (action === 'press' || this.open !== -1)) {
+      if (x > W - 40 && action === 'press') return '?'
+      const index = choices.findIndex((m, i) => x >= m.x && x < (choices[i + 1]?.x ?? 332))
+      if (index !== -1) {
+        this.open = action === 'press' && index === this.open ? -1 : index
+        this.hover = -1
+        return ''
+      }
+    }
+    const menu = choices[this.open]
+    if (!menu) return
+    const i = Math.floor((y - bar) / itemHeight)
+    this.hover = x >= menu.x && x < menu.x + menuWidth && menu.items[i] ? i : -1
+    if (action === 'move' || (action === 'release' && this.hover < 0)) return ''
+    const item = menu.items[this.hover]
+    this.close()
+    if (!item || (item[1] === 'm' && item[2])) return ''
+    return item[1]
+  }
+
+  draw(s: Surface, g: Game, now: Date, moving: boolean) {
+    const choices = menus(g)
+    s.rect(0, 0, W, bar, K)
+    s.rect(0, 0, W, bar - 2, P)
+    for (let i = 0; i < 4; i++) {
+      const n = [5, 3, 2, 1][i]
+      s.rect(0, i, n, 1)
+      s.rect(W - n, i, n, 1)
+    }
+    choices.forEach(({ title, x }, i) => {
+      const active = i === this.open
+      if (active) s.rect(x, 0, (choices[i + 1]?.x ?? 332) - x, 20, K)
+      if (i === 0) {
+        for (const [y, bits] of crest.entries())
+          for (let j = 0; j < 16; j++) if (bits & (1 << j)) s.dot(13 + j, y + 4, active ? P : K)
+      } else label(s, x + 9, 5, title, active ? P : K)
+    })
+    const time =
+      String(now.getHours() % 12 || 12) +
+      ':' +
+      String(now.getMinutes()).padStart(2, '0') +
+      (now.getHours() < 12 ? ' AM' : ' PM')
+    label(s, 592 - width(time), 5, time)
+    s.oval(616, 10, 8, 8, P, K)
+    label(s, 613, 5, '?')
+    const turn = g.pos.turn === 'white' ? 'White' : 'Black'
+    const san = g.history.at(-1)?.san
+    const status = moving
+      ? san!
+      : (g.status() ??
+        (g.pos.isCheck()
+          ? turn + ' in check'
+          : g.selected !== undefined
+            ? turn + '  ' + makeSquare(g.selected)
+            : turn + ' to move'))
+    const text = !moving && san && !g.status() ? san + '    ' + status : status
+    label(s, 506 - width(text), 5, text)
+    const menu = choices[this.open]
+    if (menu) {
+      box(s, menu.x, bar - 2, menuWidth, menu.items.length * itemHeight + 4)
+      menu.items.forEach(([title, key, checked], i) => {
+        const y = bar + i * itemHeight
+        if (i === this.hover) s.rect(menu.x + 1, y, menuWidth - 2, itemHeight)
+        const ink = i === this.hover ? P : K
+        if (checked) label(s, menu.x + 6, y + 5, '✓', ink)
+        label(s, menu.x + 21, y + 5, title, ink)
+        if (key !== '?' && key !== 'm') label(s, menu.x + menuWidth - 18, y + 5, key.toUpperCase(), ink)
+      })
+    }
+    this.buttons = []
+    if (!this.sheet) return
+    const record = this.sheet === 'record'
+    const newGame = this.sheet === 'new'
+    const promotion = this.sheet === 'promote'
+    const w = 342,
+      h = record ? 270 : promotion || newGame ? 104 : 173
+    const x = (W - w) / 2,
+      y = Math.round((H - h) / 2)
+    box(s, x, y, w, h)
+    box(s, x + 3, y + 3, w - 7, h - 7)
+    const title = record
+      ? 'Move Record'
+      : promotion
+        ? 'Promote pawn to…'
+        : newGame
+          ? 'Start a new game?'
+          : 'Monochrome Chess'
+    label(s, (W - width(title)) >> 1, y + 17, title)
+    const add = (dx: number, bw: number, title: string, key: string) => {
+      const by = y + h - 40
+      this.buttons.push({ x: x + dx, y: by, w: bw, key })
+      button(s, x + dx, by, bw, title)
+    }
+    if (promotion) {
+      ;['Queen', 'Rook', 'Bishop', 'Knight'].forEach((role, i) => add(18 + 78 * i, 70, role, 'qrbn'[i]))
+    } else if (newGame) {
+      add(73, 90, 'Cancel', 'escape')
+      add(178, 90, 'New Game', 'confirm')
+    } else {
+      const lines = record
+        ? []
+        : [
+            'Click a piece, then a marked square.',
+            'Use arrows and Return to play by keyboard.',
+            'U  Undo     F  Flip     H  Move record',
+            'M  Players     B  Battles     L  Level',
+            'N  New game     Esc  Cancel',
+          ]
+      if (record) {
+        const count = Math.ceil(g.history.length / 2)
+        if (!count) lines.push('No moves yet.')
+        for (let i = Math.max(0, count - 10); i < count; i++)
+          lines.push(i + 1 + '.       ' + g.history[i * 2].san + '        ' + (g.history[i * 2 + 1]?.san ?? ''))
+      }
+      lines.forEach((line, i) => label(s, x + 25, y + 43 + i * 17, line))
+      add(233, 88, 'OK', 'escape')
+    }
+  }
+}

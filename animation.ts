@@ -1,0 +1,60 @@
+import type { Piece, Square } from 'chessops/types'
+import { kingCastlesTo, rookCastlesTo } from 'chessops/util'
+import type { Game } from './game.ts'
+import { file, row } from './projection.ts'
+
+export type Leg = { from: Square; to: Square; piece: Piece }
+
+export function sequence({ pos, move }: Game['history'][number], battles: boolean) {
+  const { from, to } = move
+  const piece = pos.board.get(from)!
+  const target = pos.board.get(to)
+  const castle = target?.color === piece.color
+  const side = to < from ? 'a' : 'h'
+  const victim =
+    piece.role === 'pawn' && to === pos.epSquare
+      ? to + (piece.color === 'white' ? -8 : 8)
+      : target && !castle
+        ? to
+        : undefined
+  const actor: Leg = { from, to: castle ? kingCastlesTo(piece.color, side) : to, piece }
+  const rook = castle ? { from: to, to: rookCastlesTo(piece.color, side), piece: target } : undefined
+  const distance = Math.hypot(file(from) - file(actor.to), row(from) - row(actor.to))
+  const travel = 270 + Math.round(distance * 100)
+  const duel = battles && victim !== undefined
+  return { actor, rook, victim, travel, duel, duration: travel + (duel ? 1050 : 0) }
+}
+
+export type Sequence = ReturnType<typeof sequence>
+
+function part(t: number, length: number) {
+  return Math.max(0, Math.min(1, t / length))
+}
+
+// All clocks are supplied by the caller. Seek to any instant without replaying
+// earlier frames, including the moment a defending piece leaves the board.
+export function sample(seq: Sequence, elapsed: number) {
+  const t = elapsed - seq.travel
+  const progress = part(elapsed, seq.travel)
+  const phase =
+    t < 0
+      ? 'walk'
+      : !seq.duel || t >= 1050
+        ? 'done'
+        : t < 220
+          ? 'windup'
+          : t < 390
+            ? 'attack'
+            : t < 770
+              ? 'impact'
+              : 'settle'
+  const strike = seq.duel ? Math.min(part(t - 220, 140), 1 - part(t - 475, 180)) : 0
+  const settle = part(t - 770, 280)
+  const fall = seq.duel ? part(t - 410, 330) : 0
+  const walk = phase === 'walk' || phase === 'settle'
+  const step = walk ? [0, 1, 0, -1][Math.floor(elapsed / 75) % 4] : 0
+  const leap = seq.actor.piece.role === 'knight' ? Math.sin(progress * Math.PI) : 0
+  return { progress, phase, strike, settle, step, leap, fall, t }
+}
+
+export type Motion = ReturnType<typeof sample>

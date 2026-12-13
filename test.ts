@@ -1,11 +1,159 @@
-import {test} from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import {Chess} from 'chessops/chess'
-import {parseSquare} from 'chessops/util'
-import {createTestApp} from 'tui'
-import {Game,moves,computer} from './game.ts'
-import {options} from './app.ts'
-test('legal opening, undo, illegal move',()=>{const g=new Game();assert.equal(moves(g.pos).length,20);assert.equal(g.play({from:12,to:28}),true);assert.equal(g.play({from:52,to:20}),false);assert.equal(g.pos.turn,'black');g.undo();assert.equal(g.pos.turn,'white')})
-test('CPU returns legal move',()=>{const p=Chess.default();assert.ok(p.isLegal(computer(p,2)!))})
-test('terminal key controls and render',()=>{const g=new Game();g.mode='2P';const a=createTestApp({...options(g),columns:90,rows:30});a.press('enter');a.press('up');a.press('up');a.press('enter');assert.equal(g.pos.board.get(parseSquare('e4'))?.role,'pawn');assert.ok(a.screen().join(' ').includes('MONOCHROME'))})
+import { Chess } from 'chessops/chess'
+import { parseFen } from 'chessops/fen'
+import { parseSquare as sq, parseUci } from 'chessops/util'
+import { isNormal } from 'chessops/types'
+import { createTestApp } from 'tui'
+import { Game } from './game.ts'
+import { options } from './app.ts'
+import { sequence, sample } from './animation.ts'
+import { center, file, hit, orient, project, row, W, H } from './projection.ts'
+import { Scene } from './scene.ts'
 
+function play(game: Game, ...moves: string[]) {
+  for (const uci of moves) {
+    const move = parseUci(uci)
+    assert.ok(move && isNormal(move) && game.play(move), uci)
+  }
+  return game.history.at(-1)!
+}
+
+test('projection and picking are exact inverses up to all four edges, from both sides', () => {
+  for (const flipped of [false, true])
+    for (let i = 0; i < 64; i++) {
+      const s = orient(i, flipped)
+      for (const u of [0.001, 0.5, 0.999])
+        for (const v of [0.001, 0.5, 0.999]) {
+          const { x, y } = project(file(s) + u, row(s) + v)
+          assert.equal(hit(x, y), s)
+          assert.equal(orient(hit(x, y)!, flipped), i)
+        }
+    }
+  for (const [u, v] of [
+    [-0.01, 5],
+    [4, -0.01],
+    [8.01, 5],
+    [3, 8.01],
+  ]) {
+    const p = project(u, v)
+    assert.equal(hit(p.x, p.y), undefined)
+  }
+})
+
+test('motion clocks can seek or replay through approach, attack, fall and arrival', () => {
+  const game = new Game()
+  const capture = play(game, 'e2e4', 'd7d5', 'e4d5')
+  const seq = sequence(capture, true)
+  assert.equal(seq.victim, sq('d5'))
+  const t = seq.travel
+  const at = (elapsed: number) => sample(seq, t + elapsed)
+  assert.deepEqual(
+    [-1, 0, 220, 390, 770, 1050].map((ms) => at(ms).phase),
+    ['walk', 'windup', 'attack', 'impact', 'settle', 'done'],
+  )
+  assert.equal(at(390).strike, 1)
+  assert.equal(at(390).fall, 0)
+  assert.equal(at(770).fall, 1)
+  assert.equal(at(1050).settle, 1)
+  assert.equal(sample(sequence(capture, false), t).phase, 'done')
+  const s = new Scene()
+  const a = s.paint(game, false, seq, t + 360).bits.slice()
+  const done = s.paint(game, false, seq, seq.duration).bits.slice()
+  assert.deepEqual(done, s.paint(game).bits)
+  assert.notDeepEqual(done, a)
+  assert.deepEqual(s.paint(game, false, seq, t + 360).bits, a)
+})
+
+test('knight leap, en passant and both castling paths', () => {
+  const knight = sequence(play(new Game(), 'g1f3'), true)
+  assert.equal(sample(knight, knight.travel / 2).leap, 1)
+  const ep = sequence(play(new Game(), 'e2e4', 'h7h5', 'e4e5', 'd7d5', 'e5d6'), true)
+  assert.equal(ep.victim, sq('d5'))
+  assert.equal(ep.actor.to, sq('d6'))
+  for (const [end, rook] of [
+    ['g1', 'f1'],
+    ['c1', 'd1'],
+  ] as const) {
+    const g = new Game()
+    g.pos = Chess.fromSetup(parseFen('4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1').unwrap()).unwrap()
+    const seq = sequence(play(g, 'e1' + end), true)
+    assert.equal(seq.actor.to, sq(end))
+    assert.equal(seq.rook!.to, sq(rook))
+    assert.equal(seq.duel, false)
+  }
+})
+
+const fixed = () => new Date(1993, 3, 17, 21, 28)
+function terminal(g: Game) {
+  const opts = options(g, fixed)
+  const app = createTestApp({ ...opts, columns: 80, rows: 27, graphics: true, cellSize: { width: 8, height: 16 } })
+  function tap(x: number, y: number) {
+    opts.pointer(x, y, 'press')
+    opts.pointer(x, y, 'release')
+    app.settle()
+  }
+  return { app, tap, opts }
+}
+
+test('the terminal transmits real two-color RGBA through Kitty and stays idle between frames', () => {
+  const { app } = terminal(new Game())
+  const initial = app.graphics()
+  assert.match(initial, /a=t,f=32,s=640,v=432/)
+  assert.match(initial, /a=p,U=1,.*c=80,r=27/)
+  const data = Buffer.from(Array.from(initial.matchAll(/m=[01];([^\x1b]+)/g), (m) => m[1]).join(''), 'base64')
+  assert.equal(data.length, W * H * 4)
+  for (let i = 0; i < data.length; i += 4) {
+    assert.ok(
+      (data[i] === 0 || data[i] === 255) && data[i] === data[i + 1] && data[i] === data[i + 2] && data[i + 3] === 255,
+    )
+  }
+  app.advance(1000)
+  assert.equal(app.graphics(), '')
+  app.press('enter')
+  assert.match(app.graphics(), /a=t,f=32/)
+})
+
+test('a press and release on the e2 sprite over e3 selects only, then e4 works', () => {
+  const g = new Game()
+  const { tap, app } = terminal(g)
+  assert.equal(hit(364, 305), sq('e3'))
+  tap(364, 305)
+  assert.equal(g.selected, sq('e2'))
+  assert.equal(g.history.length, 0)
+  tap(352, 258)
+  assert.equal(g.history[0].san, 'e4')
+  app.advance(500)
+  assert.equal(g.history.length, 1)
+  app.advance(300)
+  assert.equal(g.history.length, 2)
+  app.press('u')
+  app.advance(2000)
+  assert.equal(g.history.length, 0)
+})
+
+test('settings, flipped drag and keyboard moves work with the same session', () => {
+  const g = new Game()
+  const { app, opts, tap } = terminal(g)
+  tap(177, 10)
+  tap(198, 54)
+  assert.equal(g.mode, '2P')
+  app.press('f')
+  for (const [square, action] of [
+    ['e2', 'press'],
+    ['e4', 'release'],
+  ] as const) {
+    const p = center(orient(sq(square), true))
+    opts.pointer(Math.round(p.x), Math.round(p.y), action)
+  }
+  app.settle()
+  assert.equal(g.history[0].san, 'e4')
+  app.advance(1000)
+  g.cursor = sq('d7')
+  for (const k of ['enter', 'up', 'up', 'enter']) app.press(k)
+  assert.equal(g.history[1].san, 'd5')
+  app.advance(500)
+  app.press('n')
+  app.press('enter')
+  assert.equal(g.history.length, 0)
+})

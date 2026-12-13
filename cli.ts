@@ -1,1 +1,2 @@
-import {start} from './app.ts'; await start().done()
+import { start } from './app.ts'
+await start().done()

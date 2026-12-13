@@ -1,17 +1,15 @@
 {
   "name": "monochrome-chess",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "One-bit medieval chess for Ghostty and the browser",
   "scripts": {
-    "test": "node --test test.ts",
+    "test": "node --test test.ts *.test.ts",
     "start": "node cli.ts",
-    "check": "tsc --noEmit --module nodenext --target esnext --strict --allowImportingTsExtensions --types node app.ts game.ts test.ts",
+    "check": "tsc",
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build"
+    "build": "vite build",
+    "shots": "npm run build && node screenshots.ts"
   },
-  "keywords": [],
-  "author": "",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "dependencies": {
@@ -22,7 +20,11 @@
   },
   "devDependencies": {
     "@types/node": "26.6.12",
+    "playwright-core": "1.66.0",
     "typescript": "7.0.2",
     "vite": "8.4.2"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

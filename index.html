@@ -1,2 +1,52 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#e6e6e6"><title>Monochrome Chess</title><style>
-*{box-sizing:border-box}body{margin:0;background:#d5d5d5;color:#151515;font:14px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:28px 22px}header{display:flex;align-items:end;justify-content:space-between;border-bottom:2px solid #151515;padding:0 0 18px;margin-bottom:22px}h1{font-family:Georgia,serif;font-size:clamp(32px,6vw,70px);letter-spacing:-.07em;margin:5px 0 0;line-height:1}small,.mono{font:11px ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase}.window{border:2px solid #171717;background:#efefef;box-shadow:5px 5px 0 #888}.titlebar{display:flex;align-items:center;gap:12px;padding:7px 10px;border-bottom:2px solid #171717;background:repeating-linear-gradient(0deg,#d4d4d4 0 1px,#efefef 1px 3px)}.titlebar strong{background:#efefef;padding:2px 8px}.titlebar span{width:13px;height:13px;border:2px solid #111;background:#efefef}.wterm#terminal{--term-bg:#efefef;--term-fg:#151515;--term-font-size:15px;--term-font-family:"DejaVu Sans Mono",Menlo,monospace;border-radius:0;box-shadow:none;padding:8px;min-height:250px}.controls{display:flex;flex-wrap:wrap;gap:6px;margin-top:18px}button{font:inherit;background:#efefef;border:1px solid #151515;padding:8px 12px;cursor:pointer;box-shadow:2px 2px 0 #999}button:active{transform:translate(2px,2px);box-shadow:none}footer{margin-top:20px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}p{margin:7px 0;color:#454545}@media(max-width:600px){main{padding:14px 8px}.wterm#terminal{--term-font-size:11px;padding:4px}header{align-items:start}.controls{gap:5px}button{padding:8px}}</style></head><body><main><header><div><small>Independent software / 001</small><h1>Monochrome.</h1><p>A small chess machine.</p></div><button id="restart">Restart terminal</button></header><section class="window"><div class="titlebar"><span></span><strong>Chess — Playground</strong></div><div id="terminal" aria-label="Chess terminal"></div></section><div class="controls"><button data-key="n">New game</button><button data-key="u">Undo</button><button data-key="m">CPU / 2 player</button><button data-key="l">Difficulty</button><button data-key="b">Battle mode</button><button data-key="f">Flip board</button><button data-key="q">Quit</button></div><footer><small id="status">LOADING</small><small>Vercel TUI · chessops · Ghostty WASM</small></footer></main><script type="module" src="/web.ts"></script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <title>Monochrome Chess</title>
+    <style>
+      body {
+        margin: 0;
+        height: 100dvh;
+        display: grid;
+        place-items: center;
+        background: black;
+        color: white;
+      }
+      main {
+        width: min(100vw, calc(100dvh * var(--aspect)));
+        aspect-ratio: var(--aspect);
+        touch-action: none;
+        user-select: none;
+      }
+      #terminal {
+        --term-bg: black;
+        --term-row-height: 16px;
+        --term-font-size: 16px;
+        height: 100% !important;
+        overflow: clip;
+        padding: 0;
+        border-radius: 0;
+        box-shadow: none;
+        pointer-events: none;
+      }
+      #terminal textarea {
+        pointer-events: none !important;
+      }
+      #terminal .term-grid {
+        height: 100%;
+      }
+      #terminal .term-image {
+        width: 100% !important;
+        height: 100% !important;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+      }
+    </style>
+  </head>
+  <body>
+    <main><div id="terminal" aria-label="Monochrome Chess. Use the arrow keys and Enter to move."></div></main>
+    <script type="module" src="/web.ts"></script>
+  </body>
+</html>
