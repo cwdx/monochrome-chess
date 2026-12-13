@@ -147,9 +147,14 @@ try {
   await verify('flat-landscape')
   await page.setViewportSize({ width: 1280, height: 864 })
   await page.goto('/study.html')
-  for (const role of ['Pawn', 'Knight', 'Bishop', 'Rook', 'Queen', 'King']) {
+  for (const role of ['Midgame', 'Pawn', 'Knight', 'Bishop', 'Rook', 'Queen', 'King']) {
     await page.selectOption('select', role)
     await page.waitForURL('**/study.html#' + role + '/**', { timeout: 2500 })
+    if (role === 'Midgame') {
+      assert.equal(await page.getByLabel('Animation time').isEnabled(), true)
+      await page.getByLabel('Animation time').fill('666')
+      await page.waitForURL('**/study.html#Midgame/666/0')
+    }
     await shot('study-' + role)
   }
   await page.getByLabel('2D').check()

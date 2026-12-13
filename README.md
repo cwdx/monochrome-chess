@@ -31,13 +31,15 @@ TUI selects the Kitty graphics protocol in a truecolor Ghostty or Kitty session.
 
 ## Iterate
 
-- Open `/study.html` on the Vite server. Pick a role, switch between flat and perspective, scrub its capture, flip sides, or replay. Copy the URL to share that exact frame. Use **Compare video** to open the YouTube player beside the board, or choose a local image. Local comparisons stay in the browser. The study draws the same scene directly to canvas, with no terminal transport or turn timer.
+- Open `/study.html` on the Vite server. Choose [Midgame](https://monochrome-chess.vercel.app/study.html#Midgame/666/0) for a crowded position or isolate a single role, switch between flat and perspective, scrub its capture, flip sides, or replay. Copy the URL to share that exact frame. Use **Compare video** to open the YouTube player beside the board, or choose a local image. Local comparisons stay in the browser. The study draws the same scene directly to canvas, with no terminal transport or turn timer.
 - Run `npm test` for rules, both projections, animation, input, and Kitty bytes. Run `npm run check` for TypeScript and `npm run build` for both pages.
 - For the full browser path run `npx playwright-core install chromium` once or set `CHROMIUM` to an installed executable. Run `npm run shots`. Chromium plays a capture through the worker and Ghostty, changes boards during a turn, checks canvas geometry, compares the board pixels to the shared renderer, and saves desktop and phone screenshots to `shots/`. Set `BASE_URL` to verify an existing deployment. The browser clock is excluded from the pixel check.
 
 ## Graphics
 
 The shared scene is a 640 × 432 ink-and-paper surface. Its second buffer maps visible pixels to chess squares. Each view uses its own projection for drawing and input. In 3D the figure pixels can be clicked above their squares. In 2D each square is a 48 × 48 grid cell. Chessops keeps the position and the pre-move snapshot. A time sampler reads that snapshot to animate the move, including castling and en passant.
+
+The 3D figures register at their feet. Plate armor, limbs and drapery hold intermediate light levels in cached animation frames. The renderer narrows the figures with distance and preserves their height so single-pixel expressions survive. A 4 × 4 ordered dither moves with each character and resolves its shading to black and white after projection. The ground and its engraved hatching are drawn once.
 
 The [TUI image path](https://github.com/vercel-labs/tui/blob/main/packages/tui/src/draw/image.ts) creates one RGBA image, updates its pixels on changes and places it with `drawImage`. TUI canvas modes pack pixels into cells, which limits their resolution. Like the [TUI live examples](https://github.com/vercel-labs/tui/tree/main/apps/docs/src/components/live-example), the worker installs a TTY before loading the app. The browser advertises Ghostty and translates TUI's virtual Kitty placement to a pinned placement for wterm 0.6.1. The binary image payload goes to Ghostty WASM. wterm draws it into the DOM at native resolution.
 

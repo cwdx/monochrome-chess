@@ -2,10 +2,10 @@ import type { Square } from 'chessops/types'
 
 export const W = 640,
   H = 432
-const top = 112,
-  bottom = 417,
-  far = 428,
-  near = 596
+const top = 124,
+  bottom = 426,
+  far = 450,
+  near = 604
 export const file = (s: Square) => s % 8
 export const row = (s: Square) => 7 - (s >> 3)
 export const orient = (s: Square, flip: boolean) => (flip ? 63 - s : s)

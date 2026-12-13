@@ -1,5 +1,5 @@
-// Ink and paper are the only stored colors. Stipple and hatching are brushes,
-// resolved on the integer grid at paint time. 255 denotes untouched acetate.
+// Brush patterns resolve on the spot. Sprite cels can also hold unscreened
+// tones above TWILL until projection. 255 denotes untouched acetate.
 export const K = 0,
   P = 1,
   LIGHT = 2,
@@ -31,13 +31,17 @@ export class Surface {
     x = Math.round(x)
     y = Math.round(y)
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) return
-    if (color > 1 && color !== CLEAR) {
+    if (color > 1 && color <= TWILL) {
       const pattern = (x + (y & 2 ? 2 : 0)) & 3
       if (color === MID) color = (x + y) & 1
       if (color === LIGHT) color = y & 1 || pattern ? P : K
       if (color === DARK) color = y & 1 || pattern ? K : P
       if (color === HATCH) color = (x + y) % 4 === 0 ? P : K
-      if (color === TWILL) color = (x + y) % 4 === 1 && (x + 3 * y) % 8 !== 1 ? K : (x + y) & 1
+      if (color === TWILL) {
+        // Broken engraved strokes, offset every eight pixels.
+        const slash = (x + y + ((x >> 3) & 1)) & 7
+        color = slash === 0 || (slash === 4 && (y & 7) !== 1) || (slash === 2 && (x & 3) === 0) ? P : K
+      }
     }
     this.bits[y * this.width + x] = color
   }

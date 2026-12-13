@@ -3,13 +3,15 @@ import assert from 'node:assert/strict'
 import { Chess } from 'chessops/chess'
 import { parseFen } from 'chessops/fen'
 import { parseSquare as sq, parseUci } from 'chessops/util'
-import { isNormal } from 'chessops/types'
+import { isNormal, ROLES } from 'chessops/types'
 import { createTestApp } from 'tui'
 import { Game } from './game.ts'
 import { options } from './app.ts'
 import { sequence, sample } from './animation.ts'
 import { center, file, hit, orient, project, row, W, H } from './projection.ts'
 import { Scene } from './scene.ts'
+import { sprite } from './sprites.ts'
+import { CLEAR } from './ink.ts'
 
 function play(game: Game, ...moves: string[]) {
   for (const uci of moves) {
@@ -60,7 +62,7 @@ test('standing feet follow the center of the file and their shadows stay on the 
       const b = project(file(cell) + 0.5, row(cell) + 1)
       const mid = a.x + ((bottom - a.y) / (b.y - a.y)) * (b.x - a.x)
       assert.equal(hit(Math.round(mid), bottom), cell)
-      // Include both pairs of hooves. The bishop's staff adds a few pixels.
+      // Measure the contact patch, including both pairs of hooves.
       let left = W,
         right = -1
       for (let i = (bottom - 4) * W; i < (bottom + 1) * W; i++) {
@@ -68,14 +70,63 @@ test('standing feet follow the center of the file and their shadows stay on the 
         left = Math.min(left, i % W)
         right = Math.max(right, i % W)
       }
-      const tolerance = piece.role === 'bishop' ? 3 : 1.5
-      assert.ok(Math.abs((left + right) / 2 - mid) <= tolerance, piece.role + ' on ' + cell)
+      assert.ok(Math.abs((left + right) / 2 - mid) <= 1.5, piece.role + ' on ' + cell)
       // Only the shadow can darken the ground outside the pickable sprite.
       for (let i = 0; i < scene.bits.length; i++) {
         if (scene.ids[i] < 0 && scene.bits[i] < empty[i]) assert.equal(hit(i % W, Math.floor(i / W)), cell)
       }
     }
   }
+})
+
+test('the two liveries stay distinct in one bit on near and distant ranks', () => {
+  const g = new Game()
+  g.pos.board.clear()
+  const scene = new Scene()
+  for (const role of ROLES)
+    for (const cell of [sq('d1'), sq('e4'), sq('d8')]) {
+      for (const back of [true, false]) {
+        const paper = (color: 'white' | 'black') => {
+          g.flip = back !== (color === 'white')
+          const square = orient(cell, g.flip)
+          g.pos.board.set(square, { color, role })
+          scene.paint(g)
+          g.pos.board.take(square)
+          let lit = 0,
+            area = 0
+          for (let i = 0; i < scene.ids.length; i++) {
+            if (scene.ids[i] !== square) continue
+            const value = scene.bits[i]
+            assert.ok(value === 0 || value === 1)
+            lit += value
+            area++
+          }
+          return lit / area
+        }
+        // Compare visible figure pixels only, excluding the floor and shadow.
+        const light = paper('white'),
+          dark = paper('black')
+        assert.ok(light - dark > 0.12, [role, cell, back, light, dark].join(' '))
+      }
+    }
+})
+
+test('every step and strike has space around it for its one-pixel outline', () => {
+  for (const role of ROLES)
+    for (const back of [false, true])
+      for (const black of [false, true]) {
+        for (const strike of back ? [0] : [0, 0.25, 0.5, 0.75, 1]) {
+          for (const step of strike ? [0] : [-1, 0, 1]) {
+            const { bits, width } = sprite(role, { back, black, step, strike })
+            for (let i = 0; i < bits.length; i++) {
+              if (bits[i] === CLEAR) continue
+              const x = i % width,
+                y = Math.floor(i / width)
+              assert.ok(x >= 2 && x <= 92 && y >= 1 && y <= 100, role)
+            }
+          }
+        }
+      }
 })
 
 test('motion clocks can seek or replay through approach, attack, fall and arrival', () => {

@@ -1,7 +1,8 @@
+import { stipple } from './model.ts'
 import type { Piece, Square, Role } from 'chessops/types'
 import { Surface, K, P, MID, CLEAR } from './ink.ts'
 import { file, row, orient, project, center, H, W } from './projection.ts'
-import { sprite } from './sprites.ts'
+import { sprite, crozier } from './sprites.ts'
 import { drawFlat } from './flat.ts'
 import { courtyard } from './court.ts'
 import { type Game, targets } from './game.ts'
@@ -46,18 +47,12 @@ function stance(square: Square, piece: Piece) {
   return { u, v: v + 0.5 }
 }
 
-// The four standing hooves span x=9..64 within the knight's cel.
-// Keep that midpoint fixed when the rider turns.
-function originX(f: Figure, scale = f.scale) {
-  return f.piece.role === 'knight' ? f.x + 3.5 * f.sign * scale : f.x
-}
-
 function stand(sq: Square, piece: Piece, flip: boolean): Figure {
   const { u, v } = stance(orient(sq, flip), piece)
   const { x, y, size } = project(u, v)
   const back = (piece.color === 'white') !== flip
   const sign = piece.role === 'knight' ? (x < W / 2 ? 1 : -1) : back ? 1 : -1
-  const scale = (0.38 + (0.62 * size) / 74) * (piece.role === 'pawn' ? 0.9 : 1)
+  const scale = (0.56 + (0.44 * size) / 74) * (piece.role === 'pawn' ? 0.96 : 1)
   return { sq, piece, x, y, scale, back, sign, step: 0, strike: 0, lift: 0, fall: 0, active: false }
 }
 
@@ -78,7 +73,7 @@ function march(f: Figure, to: Square, flip: boolean, m: Motion) {
 function duel(actor: Figure, victim: Figure, m: Motion, flip: boolean, destination: Figure) {
   const sign =
     victim.x < 80 ? -1 : victim.x > W - 80 ? 1 : orient(actor.sq, flip) % 8 <= orient(victim.sq, flip) % 8 ? 1 : -1
-  const distance = actor.piece.role === 'knight' ? 63 : 49
+  const distance = actor.piece.role === 'knight' ? 63 : 51
   // The two silhouettes hold beside one another until the defender yields.
   const weight = m.progress * (1 - m.settle)
   actor.x += (victim.x - destination.x - sign * distance) * weight
@@ -86,7 +81,9 @@ function duel(actor: Figure, victim: Figure, m: Motion, flip: boolean, destinati
   actor.sign = sign
   actor.strike = Math.round(m.strike * 4) / 4
   if (m.t >= 0 && m.settle === 0) actor.back = false
-  actor.x += sign * (m.strike * 8 - (m.phase === 'windup' ? 4 : 0))
+  // Ease into the flourish, then turn back onto the destination file.
+  const windup = m.phase === 'windup' ? Math.sin((Math.PI * m.t) / 220) : 0
+  actor.x += sign * (m.strike * 8 - windup * 5)
   if (actor.piece.role === 'rook') actor.lift = Math.round(21 * Math.sin(Math.PI * m.strike))
   if (actor.piece.role === 'queen') actor.lift = m.strike * 14
   victim.sign = -sign
@@ -105,16 +102,23 @@ function star(s: Surface, x: number, y: number, r: number) {
   }
 }
 
+// Keep the tallest plume clear of the menu, even at the top of a leap.
+function baseline(f: Figure) {
+  return Math.max(22 + 101, Math.round(f.y - f.lift))
+}
+
 function effect(s: Surface, a: Figure, b: Figure, m: Motion) {
-  const { x, y, sign: d } = a
+  const { x, sign: d } = a
+  const y = baseline(a)
   const rx = b.x,
-    ry = b.y - 45 * b.scale
+    ry = baseline(b) - 48
   if (m.strike > 0) {
     const role: Role = a.piece.role
     if (role === 'bishop') {
+      const staff = crozier(a.strike)
       const bolt = [
-        x + d * 29,
-        y - 74,
+        x + d * (staff.x - 45) * a.scale,
+        y - 100 + staff.y,
         rx - 7 * d,
         ry - 41,
         rx - 14 * d,
@@ -128,13 +132,20 @@ function effect(s: Surface, a: Figure, b: Figure, m: Motion) {
       ]
       for (const offset of [-1, 1, 0]) s.line(offset ? K : P, ...bolt.map((v, i) => (i % 2 ? v : v + offset)))
     } else if (role === 'queen') {
+      star(s, x + d * (10 + 22 * a.strike) * a.scale, y - 53 - 25 * a.strike, 6)
       for (let i = 0; i < 7; i++) {
         const angle = (i * Math.PI * 2) / 7 + m.t / 120
         star(s, rx + Math.cos(angle) * 31, ry + Math.sin(angle) * 39, 4 + (i % 3))
       }
     } else if (role === 'king') {
-      for (const j of [0, 7, 14]) s.line(K, x + d * 16, y - 76 + j, rx, ry - 21 + j, rx + 9 * d, ry + j)
-      star(s, x + d * 23, y - 72, 7)
+      const orbX = x + d * (5 + 28 * a.strike) * a.scale,
+        orbY = y - 58 - 18 * a.strike
+      for (const j of [-9, 0, 9]) {
+        const to = rx + d * j
+        s.line(K, orbX, orbY, to, ry)
+        s.line(P, orbX + d, orbY, to + d, ry)
+      }
+      star(s, orbX, orbY, 7)
     } else if (role === 'rook') {
       for (let i = 0; i < 6; i++) {
         const p = ((i + 1) * m.strike) / 6
@@ -198,15 +209,16 @@ export class Scene extends Surface {
     const art = cel(f)
     const width = art.width,
       pixels = art.bits
-    const sy = f.scale * (1 - 0.65 * f.fall)
-    const origin = originX(f)
-    const top = Math.round(f.y - f.lift)
+    // Preserve the full height of a cel, including single-pixel features
+    // like eyes. Perspective squeezes its width with distance.
+    const sy = 1 - 0.65 * f.fall
+    const top = baseline(f)
     const dx = (i: number) => Math.round(i / f.scale)
     for (let j = Math.ceil(-101 * sy); j < 3 * sy; j++) {
       const offset = (100 + Math.round(j / sy)) * width + 40
       const above = (100 + Math.round((j - 1) / sy)) * width + 40
       const below = (100 + Math.round((j + 1) / sy)) * width + 40
-      const left = Math.round(origin + j * f.fall * f.sign)
+      const left = Math.round(f.x + j * f.fall * f.sign)
       for (let i = Math.ceil(-39 * f.scale); i < 54 * f.scale; i++) {
         const col = dx(i),
           x = left + i * f.sign,
@@ -219,7 +231,7 @@ export class Scene extends Surface {
         const a = pixels[above + col] ?? CLEAR,
           b = pixels[below + col] ?? CLEAR
         if (color !== CLEAR) {
-          this.bits[dest] = l === CLEAR || r === CLEAR || a === CLEAR || b === CLEAR ? K : color
+          this.bits[dest] = l === CLEAR || r === CLEAR || a === CLEAR || b === CLEAR ? K : stipple(color, i, j)
           this.ids[dest] = f.sq
         } else if (l !== CLEAR || r !== CLEAR || a !== CLEAR || b !== CLEAR) this.bits[dest] = P
       }
@@ -259,12 +271,11 @@ export class Scene extends Surface {
             if ((i * i) / (r * r) + (j * j) / 10 < 1 && (j + i + 48) % 3 !== 1) this.dot(f.x + i, f.y + j)
           }
       const celArt = cel(f)
-      // Foreshorten the broad horse silhouette towards its feet.
-      const castScale = f.scale * (f.piece.role === 'knight' ? 0.64 : 1)
-      const origin = originX(f, castScale)
+      // Pull the cast inward, particularly under the broad horse.
+      const castScale = f.scale * (f.piece.role === 'knight' ? 0.64 : 0.86)
       for (let j = 0; j < 8; j++) {
         const y = Math.round(f.y + (j * 0.75 + f.lift / 6) * f.scale)
-        const left = Math.round(origin + (j + f.lift / 3) * f.scale)
+        const left = Math.round(f.x + (j + f.lift / 3) * f.scale)
         for (let dx = -39; dx < 52; dx++) {
           if (celArt.bits[(99 - j * 12) * celArt.width + 40 + dx] === CLEAR) continue
           const x = left + Math.round(dx * castScale) * f.sign
