@@ -85,6 +85,7 @@ export class Game {
   mode: 'CPU' | '2P' = 'CPU'
   depth = 2
   flip = false
+  flat = false
   battle = true
 
   repetition() {

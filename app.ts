@@ -1,7 +1,7 @@
 import { createImage, drawImage, updateImage, runApp, type AppOptions, type Frame } from 'tui'
 import { Game, computer, promotions, targets } from './game.ts'
 import { sequence, type Sequence } from './animation.ts'
-import { H, W, center, hit, orient } from './projection.ts'
+import { H, W, center, flatHit, hit, orient } from './projection.ts'
 import { Scene } from './scene.ts'
 import { MenuBar } from './menu.ts'
 
@@ -13,11 +13,12 @@ function viewport(f: Frame) {
   return { x: (columns - w) >> 1, y: (rows - h) >> 1, columns: w, rows: h }
 }
 
-export function options(g = new Game(), clock = () => new Date()) {
+export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void) {
   const scene = new Scene(),
     menu = new MenuBar()
   const rgba = new Uint8Array(W * H * 4)
   const image = createImage(rgba, W, H)
+  let width = W
   let cursor = false,
     dirty = true,
     minute = -1
@@ -72,7 +73,14 @@ export function options(g = new Game(), clock = () => new Date()) {
       g.mode = g.mode === 'CPU' ? '2P' : 'CPU'
       g.selected = undefined
     } else if (k === 'l') g.depth = (g.depth % 3) + 1
-    else if (['1', '2', '3'].includes(k)) g.depth = Number(k)
+    else if (k === '2' || k === '3' || k === 'v') {
+      const flat = k === 'v' ? !g.flat : k === '2'
+      // The move is already committed. A change of board finishes its playback.
+      if (g.flat !== flat) {
+        g.flat = flat
+        drag = motion = undefined
+      }
+    } else if (['p', 's', 'k'].includes(k)) g.depth = 'psk'.indexOf(k) + 1
     else if (k === 'b') g.battle = !g.battle
     else if (k === 'f') g.flip = !g.flip
     else if (!motion && !cpuTurn()) {
@@ -94,7 +102,7 @@ export function options(g = new Game(), clock = () => new Date()) {
   }
 
   function begin() {
-    motion = sequence(g.history.at(-1)!, g.battle)
+    motion = sequence(g.history.at(-1)!, g.battle, g.flat)
     startAt = cpuAt = undefined
     lastFrame = -1
     cursor = false
@@ -108,6 +116,12 @@ export function options(g = new Game(), clock = () => new Date()) {
   }
 
   function pointer(x: number, y: number, action: 'press' | 'release' | 'move') {
+    // Captured drags can finish in the letterbox. Never let an off-screen
+    // x coordinate wrap into a different row of the sprite hit map.
+    if (x < 0 || x >= W || y < 0 || y >= H) {
+      if (action !== 'move') drag = undefined
+      return
+    }
     const prev = menu.open,
       hover = menu.hover
     const result = menu.pointer(g, x, y, action)
@@ -117,14 +131,14 @@ export function options(g = new Game(), clock = () => new Date()) {
       command(result)
     } else {
       if (action === 'move' || motion || cpuTurn() || g.status()) return
-      const cell = hit(x, y)
+      const cell = g.flat ? flatHit(x, y) : hit(x, y)
       const floor = cell === undefined ? undefined : orient(cell, g.flip)
       const id = scene.ids[y * W + x]
       const options = g.selected === undefined ? [] : targets(g.pos, g.selected)
       let square = floor
       // Legal markers always win. Otherwise prefer the foremost visible man,
       // except at the center of an occupied square under another silhouette.
-      if (id >= 0 && (floor === undefined || !options.includes(floor))) {
+      if (!g.flat && id >= 0 && (floor === undefined || !options.includes(floor))) {
         const p = cell === undefined ? undefined : center(cell)
         if (!p || floor === undefined || !g.pos.board.occupied.has(floor) || Math.hypot(x - p.x, y - p.y) > 10)
           square = id
@@ -167,10 +181,14 @@ export function options(g = new Game(), clock = () => new Date()) {
       }
     } else cpuAt = undefined
     const elapsed = f.time - (startAt ?? f.time)
-    const tick = Math.floor(elapsed / 55)
+    const tick = Math.floor(elapsed / (g.flat ? 24 : 55))
     if (dirty || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
       scene.paint(g, cursor, motion, elapsed)
       menu.draw(scene, g, now, !!motion)
+      if (width !== menu.width(g)) {
+        width = menu.width(g)
+        onCrop?.(width)
+      }
       scene.rgba(rgba)
       updateImage(image)
       minute = now.getMinutes()
@@ -204,17 +222,26 @@ export function options(g = new Game(), clock = () => new Date()) {
   return {
     ...opts,
     pointer,
+    setPortrait(portrait: boolean) {
+      if (menu.portrait === portrait) return
+      menu.portrait = portrait
+      menu.open = menu.hover = -1
+      dirty = true
+      redraw()
+    },
     bindQuit(stop: () => void) {
       quit = stop
     },
   }
 }
 
-export function start() {
-  const opts = options()
+export function start(flat = false, onCrop?: (width: number) => void) {
+  const g = new Game()
+  g.flat = flat
+  const opts = options(g, undefined, onCrop)
   const app = runApp(opts)
   const timer = setInterval(app.redraw, 15000)
   opts.bindQuit(app.stop)
   void app.done().then(() => clearInterval(timer))
-  return { ...app, pointer: opts.pointer }
+  return { ...app, pointer: opts.pointer, setPortrait: opts.setPortrait }
 }

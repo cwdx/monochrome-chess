@@ -30,3 +30,18 @@ export function hit(x: number, y: number): Square | undefined {
   const u = Math.floor(4 + ((x - W / 2) * 8) / width)
   if (u >= 0 && u < 8) return (7 - Math.floor((8 * near * z) / width)) * 8 + u
 }
+
+export const cell = 48
+export const framedWidth = cell * 8 + 34
+const left = (W - cell * 8) / 2
+const upper = 35
+
+export function flatCenter(s: Square) {
+  return { x: left + cell * (file(s) + 0.5), y: upper + cell * (row(s) + 0.5) }
+}
+
+export function flatHit(x: number, y: number): Square | undefined {
+  const u = Math.floor((x - left) / cell)
+  const v = Math.floor((y - upper) / cell)
+  if (u >= 0 && u < 8 && v >= 0 && v < 8) return (7 - v) * 8 + u
+}

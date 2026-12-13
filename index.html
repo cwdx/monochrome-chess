@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#000000" />
-    <title>Monochrome Chess</title>
+    <link rel="icon" href="/crest.svg" />
+    <title>Rook &amp; Crown</title>
     <style>
       body {
         margin: 0;
@@ -17,6 +18,7 @@
       main {
         width: min(100vw, calc(100dvh * var(--aspect)));
         aspect-ratio: var(--aspect);
+        overflow: clip;
         touch-action: none;
         user-select: none;
       }
@@ -24,6 +26,10 @@
         --term-bg: black;
         --term-row-height: 16px;
         --term-font-size: 16px;
+        position: relative;
+        width: var(--image-width) !important;
+        left: 50%;
+        transform: translateX(-50%);
         height: 100% !important;
         overflow: clip;
         padding: 0;
@@ -46,7 +52,12 @@
     </style>
   </head>
   <body>
-    <main><div id="terminal" aria-label="Monochrome Chess. Use the arrow keys and Enter to move."></div></main>
+    <main>
+      <div
+        id="terminal"
+        aria-label="Rook &amp; Crown. Use the arrow keys and Enter to move. Press 2 or 3 to change boards."
+      ></div>
+    </main>
     <script type="module" src="/web.ts"></script>
   </body>
 </html>

@@ -35,10 +35,12 @@ const stdin = {
 }
 
 type Message =
-  | { type: 'start'; columns: number; rows: number }
+  | { type: 'start'; columns: number; rows: number; flat: boolean; portrait: boolean }
+  | { type: 'portrait'; value: boolean }
   | { type: 'data'; data: string }
   | { type: 'pointer'; action: 'press' | 'move' | 'release'; x: number; y: number }
 
+let portrait = false
 let app: ReturnType<typeof import('./app.ts').start> | undefined
 
 self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
@@ -47,11 +49,17 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
   } else if (data.type === 'data') {
     const bytes = encoder.encode(data.data)
     for (const input of inputs) input(bytes)
-  } else run(data.columns, data.rows).catch(reportError)
+  } else if (data.type === 'portrait') {
+    portrait = data.value
+    app?.setPortrait(portrait)
+  } else {
+    portrait = data.portrait
+    run(data.columns, data.rows, data.flat).catch(reportError)
+  }
 })
 
 // As in tui's live examples, install the TTY before loading the app.
-async function run(columns: number, rows: number) {
+async function run(columns: number, rows: number, flat: boolean) {
   Object.assign(globalThis, {
     process: {
       stdin,
@@ -69,7 +77,8 @@ async function run(columns: number, rows: number) {
     clearImmediate: clearTimeout,
   })
   const { start } = await import('./app.ts')
-  app = start()
+  app = start(flat, (width) => self.postMessage({ type: 'crop', width }))
+  app.setPortrait(portrait)
   await app.done()
   self.close()
 }

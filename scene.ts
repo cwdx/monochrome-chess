@@ -2,6 +2,7 @@ import type { Piece, Square, Role } from 'chessops/types'
 import { Surface, K, P, MID, CLEAR } from './ink.ts'
 import { file, row, orient, project, center, H, W } from './projection.ts'
 import { sprite } from './sprites.ts'
+import { drawFlat } from './flat.ts'
 import { courtyard } from './court.ts'
 import { type Game, targets } from './game.ts'
 import { sample, type Sequence, type Motion } from './animation.ts'
@@ -37,10 +38,10 @@ function cel({ piece, back, step, strike }: Figure) {
 // Stagger the formations so the front rank does not hide the other helmets.
 function stance(square: Square, piece: Piece) {
   const v = row(square)
-  const rear = v === 0 || v === 7
-  const pawn = (v === 1 || v === 6) && piece.role === 'pawn'
-  const u = file(square) + 0.5 + (rear ? -0.14 : pawn ? 0.17 : 0)
-  return { u, v: v + 0.5 + (rear ? (v === 0 ? -0.22 : 0.2) : pawn ? 0.07 : 0) }
+  const u = file(square) + 0.5
+  if (v === 0 || v === 7) return { u: u - 0.14, v: v + (v === 0 ? 0.28 : 0.7) }
+  if (piece.role === 'pawn' && (v === 1 || v === 6)) return { u: u + 0.17, v: v + (v === 1 ? 0.71 : 0.32) }
+  return { u, v: v + 0.5 }
 }
 
 function stand(sq: Square, piece: Piece, flip: boolean): Figure {
@@ -82,6 +83,8 @@ function duel(actor: Figure, victim: Figure, m: Motion, flip: boolean, destinati
   if (actor.piece.role === 'queen') actor.lift = m.strike * 14
   victim.sign = -sign
   victim.active = true
+  if (m.t >= 0) victim.back = false
+  victim.lift = m.phase === 'impact' ? Math.max(0, 7 * Math.sin((Math.PI * (m.t - 390)) / 270)) : 0
   victim.fall = m.fall
   victim.x += sign * (m.fall * 11 + (m.phase === 'impact' ? 6 : 0))
 }
@@ -135,7 +138,20 @@ function effect(s: Surface, a: Figure, b: Figure, m: Motion) {
       for (const j of [0, 4, 8]) s.line(K, x - 16 * d, y - 44 + j, x - 42 * d, y - 39 + j)
     }
   }
-  if (m.t >= 360 && m.t < 550) star(s, rx, ry, Math.round(18 * Math.sin(((m.t - 360) * Math.PI) / 190)))
+  if (m.t >= 340 && m.t < 550) {
+    const p = (m.t - 340) / 210
+    star(s, rx, ry, Math.round(16 * Math.sin(p * Math.PI)))
+    for (let j = 0; j < 6; j++) {
+      const angle = (j * Math.PI) / 3 + 0.26
+      const r = 9 + p * 27
+      const dx = Math.cos(angle),
+        dy = Math.sin(angle)
+      const x = rx + r * dx,
+        y = ry + r * dy
+      s.line(K, x, y, x + dx * 7, y + dy * 7)
+      s.line(P, x, y - 1, x + dx * 6, y + dy * 6 - 1)
+    }
+  }
   if (m.fall > 0 && m.t < 860) {
     for (let i = -3; i <= 3; i++) {
       const r = Math.round((1 - (m.t - 410) / 450) * 7)
@@ -202,8 +218,12 @@ export class Scene extends Surface {
   }
 
   paint(game: Game, cursor = false, seq?: Sequence, elapsed = 0) {
-    this.bits.set(ground.bits)
     this.ids.fill(-1)
+    if (game.flat) {
+      drawFlat(this, game, cursor, seq, elapsed)
+      return this
+    }
+    this.bits.set(ground.bits)
     const m = seq && sample(seq, elapsed)
     const moving = seq && m && m.phase !== 'done'
     const board = moving ? game.history.at(-1)!.pos.board : game.pos.board
@@ -220,13 +240,25 @@ export class Scene extends Surface {
       }
     }
     men.sort((a, b) => Number(a.active) - Number(b.active) || a.y - b.y)
-    for (const { x, y, scale, fall, piece } of men) {
-      if (fall === 1) continue
-      const radius = Math.round((piece.role === 'pawn' ? 21 : 29) * scale)
-      for (let j = -6; j <= 6; j++)
-        for (let i = -radius; i <= radius; i++) {
-          if ((i * i) / (radius * radius) + (j * j) / 36 < 1 && (i + j) % 2 === 0) this.dot(x + i + 5, y + j, K)
+    for (const f of men) {
+      // A short contact shadow and a foreshortened cast of the moving figure.
+      if (f.fall === 1) continue
+      const r = Math.round((f.piece.role === 'pawn' ? 17 : 23) * f.scale)
+      if (f.lift < 5)
+        for (let j = -4; j <= 4; j++)
+          for (let i = -r; i <= r; i++) {
+            if ((i * i) / (r * r) + (j * j) / 17 < 1 && (j + i + 48) % 3 !== 1) this.dot(f.x + i, f.y + j)
+          }
+      const celArt = cel(f)
+      for (let j = 0; j < 16; j++) {
+        const y = Math.round(f.y + (j * 0.82 + f.lift / 6) * f.scale)
+        const left = Math.round(f.x + (j * 1.7 + f.lift / 3) * f.scale)
+        for (let dx = -39; dx < 52; dx++) {
+          if (celArt.bits[(99 - j * 6) * celArt.width + 40 + dx] === CLEAR) continue
+          const x = left + Math.round(dx * f.scale) * f.sign
+          if ((x + y) % 2 === 1) this.dot(x, y)
         }
+      }
     }
     const selected = game.selected
     const options = selected === undefined ? [] : targets(game.pos, selected)

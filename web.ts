@@ -6,7 +6,11 @@ import wasmPath from '@wterm/ghostty/ghostty-vt.wasm?url'
 import { W, H } from './projection.ts'
 
 const screen = document.querySelector('main')!
-screen.style.setProperty('--aspect', String(W / H))
+function crop(width: number) {
+  screen.style.setProperty('--aspect', String(width / H))
+  screen.style.setProperty('--image-width', (W / width) * 100 + '%')
+}
+crop(W)
 
 async function play() {
   const core = await GhosttyCore.load({ wasmPath })
@@ -28,9 +32,15 @@ async function play() {
   })
   await term.init()
   host.querySelector('textarea')!.inputMode = 'none'
-  worker.onmessage = ({ data }) => term.write(data)
+  worker.onmessage = ({ data }) => {
+    if (data.type === 'crop') crop(data.width)
+    else term.write(data)
+  }
   worker.onerror = fail
-  worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows })
+  const flat = new URLSearchParams(location.search).get('view') === '2d'
+  const portrait = matchMedia('(max-width: 639px) and (max-aspect-ratio: 1/1)')
+  worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows, flat, portrait: portrait.matches })
+  portrait.onchange = () => worker.postMessage({ type: 'portrait', value: portrait.matches })
 
   // A click on a character needs more precision than a terminal cell.
   function pointer(event: PointerEvent, action: 'press' | 'move' | 'release') {
@@ -40,7 +50,7 @@ async function play() {
       screen.setPointerCapture(event.pointerId)
       term.focus()
     }
-    const rect = screen.getBoundingClientRect()
+    const rect = host.getBoundingClientRect()
     const x = Math.floor(((event.clientX - rect.left) * W) / rect.width)
     const y = Math.floor(((event.clientY - rect.top) * H) / rect.height)
     worker.postMessage({ type: 'pointer', action, x, y })

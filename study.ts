@@ -28,7 +28,7 @@ const menu = new MenuBar()
 const g = new Game()
 const choose = document.querySelector('select')!
 const replay = document.querySelector('button')!
-const [time, flip, upload] = document.querySelectorAll('input')
+const [time, flip, flat, upload] = document.querySelectorAll('input')
 const reference = document.querySelector('img')!
 let anim: Sequence | undefined
 let raf = 0
@@ -42,23 +42,24 @@ function draw(ms: number, save = true) {
   ctx.putImageData(image, 0, 0)
   time.value = String(at)
   document.querySelector('output')!.value = at + ' ms'
-  if (save) history.replaceState(null, '', '#' + [choose.value, at, Number(g.flip)].join('/'))
+  if (save) history.replaceState(null, '', '#' + [choose.value, at, Number(g.flip)].join('/') + (g.flat ? '/2d' : ''))
 }
 
 function load(ms?: number) {
   cancelAnimationFrame(raf)
   g.reset()
+  g.flat = flat.checked
   anim = undefined
   const sample = samples[choose.selectedIndex - 1]
   if (sample) {
     const [board, from] = sample
     g.pos = Chess.fromSetup(parseFen(board + ' w - - 0 1').unwrap()).unwrap()
     g.play({ from: parseSquare(from), to: parseSquare('d5') })
-    anim = sequence(g.history[0], true)
+    anim = sequence(g.history[0], true, g.flat)
   }
   time.disabled = replay.disabled = !anim
   time.max = String(anim?.duration ?? 0)
-  draw(ms ?? (anim ? anim.travel + 365 : 0))
+  draw(ms ?? (anim ? (g.flat ? Math.round(anim.travel / 2) : anim.travel + 365) : 0))
 }
 
 replay.onclick = () => {
@@ -76,6 +77,7 @@ time.oninput = () => {
   cancelAnimationFrame(raf)
   draw(+time.value)
 }
+flat.onchange = () => load()
 flip.onchange = () => draw(+time.value)
 const video = document.querySelector('iframe')!
 const compare = document.querySelector<HTMLButtonElement>('#compare')!
@@ -98,7 +100,8 @@ upload.onchange = () => {
   if (file) reference.src = URL.createObjectURL(file)
 }
 
-const [name, ms, side] = location.hash.slice(1).split('/')
+const [name, ms, side, view] = location.hash.slice(1).split('/')
 if ([...choose.options].some((o) => o.value === name)) choose.value = name
+flat.checked = view === '2d'
 flip.checked = side === '1'
 load(Number.isFinite(+ms) ? Math.max(0, Math.round(+ms)) : undefined)

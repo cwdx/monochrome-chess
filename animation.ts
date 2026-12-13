@@ -5,7 +5,7 @@ import { file, row } from './projection.ts'
 
 export type Leg = { from: Square; to: Square; piece: Piece }
 
-export function sequence({ pos, move }: Game['history'][number], battles: boolean) {
+export function sequence({ pos, move }: Game['history'][number], battles: boolean, flat = false) {
   const { from, to } = move
   const piece = pos.board.get(from)!
   const target = pos.board.get(to)
@@ -20,8 +20,8 @@ export function sequence({ pos, move }: Game['history'][number], battles: boolea
   const actor: Leg = { from, to: castle ? kingCastlesTo(piece.color, side) : to, piece }
   const rook = castle ? { from: to, to: rookCastlesTo(piece.color, side), piece: target } : undefined
   const distance = Math.hypot(file(from) - file(actor.to), row(from) - row(actor.to))
-  const travel = 270 + Math.round(distance * 100)
-  const duel = battles && victim !== undefined
+  const travel = flat ? 165 + Math.round(distance * 20) : 270 + Math.round(distance * 100)
+  const duel = !flat && battles && victim !== undefined
   return { actor, rook, victim, travel, duel, duration: travel + (duel ? 1050 : 0) }
 }
 

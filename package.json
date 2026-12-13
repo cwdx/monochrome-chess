@@ -1,5 +1,5 @@
 {
-  "name": "monochrome-chess",
+  "name": "rook-and-crown",
   "version": "1.0.0",
   "description": "One-bit medieval chess for Ghostty and the browser",
   "scripts": {

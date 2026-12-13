@@ -7,7 +7,7 @@ import { preview } from 'vite'
 import { parseSquare as sq } from 'chessops/util'
 import { Game } from './game.ts'
 import { Scene } from './scene.ts'
-import { center, W, H } from './projection.ts'
+import { center, flatCenter, orient, framedWidth, W, H } from './projection.ts'
 
 const server = process.env.BASE_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 5195 } })
 const baseURL = process.env.BASE_URL ?? server!.resolvedUrls!.local[0]
@@ -40,10 +40,21 @@ try {
       { expected, w: W, h: H },
       { timeout: 6000 },
     )
+    // A correct backing store can still be clipped or scaled a second time.
+    const frame = await page.locator('main').boundingBox()
+    const image = await page.locator('canvas.term-image').boundingBox()
+    assert.ok(frame && image)
+    assert.ok(Math.abs(frame.x + frame.width / 2 - image.x - image.width / 2) < 1, name + ' centered')
+    assert.ok(Math.abs(frame.y - image.y) < 1 && Math.abs(frame.height - image.height) < 1, name + ' fills height')
+    assert.ok(Math.abs(image.width / image.height - W / H) < 0.001, name + ' square pixels')
     await shot(name)
     console.log(name, 'matches the shared renderer')
   }
+  await page.goto('/?view=2d')
+  g.flat = true
+  await verify('flat')
   await page.goto('/')
+  g.flat = false
   await verify('opening')
   await tap(175, 10)
   await page.waitForTimeout(100)
@@ -73,11 +84,60 @@ try {
   await page.setViewportSize({ width: 844, height: 390 })
   await shot('landscape')
   await page.setViewportSize({ width: 390, height: 844 })
-  const board = await page.locator('main').boundingBox()
-  assert.ok(board)
-  await page.touchscreen.tap(board.x + (board.width * 175) / W, board.y + (board.height * 10) / H)
+  const touch = async (x: number, y: number) => {
+    const frame = await page.locator('main').boundingBox()
+    assert.ok(frame)
+    const w = g.flat ? framedWidth : W
+    assert.ok(Math.abs(frame.width / frame.height - w / H) < 0.001)
+    await page.touchscreen.tap(frame.x + (frame.width * x) / w, frame.y + (frame.height * y) / H)
+  }
+  const touchSquare = async (square: number) => {
+    const { x, y } = flatCenter(orient(square, g.flip))
+    await touch(x - (W - framedWidth) / 2, y)
+    g.choose(square)
+  }
+  await touch(175, 10)
   await page.waitForTimeout(180)
   await shot('touch')
+  await touch(190, 95)
+  g.flat = true
+  await verify('flat-midgame')
+
+  // Start a move on the flipped 2D board, change views twice with the
+  // knight selected, then finish the move by touch and undo it in 3D.
+  await touchSquare(sq('g8'))
+  assert.equal(g.selected, sq('g8'))
+  await verify('flat-selected')
+  await touch(175, 10)
+  await touch(190, 116)
+  g.flat = false
+  await verify('perspective-selected')
+  await page.keyboard.press('2')
+  g.flat = true
+  await verify('flat-reselected')
+  await touchSquare(sq('f6'))
+  assert.equal(g.history.at(-1)?.san, 'Nf6')
+  await verify('flat-move')
+  await page.setViewportSize({ width: 1280, height: 864 })
+  await page.keyboard.press('3')
+  g.flat = false
+  await verify('perspective-move')
+  await page.keyboard.press('u')
+  g.undo()
+  await verify('perspective-undo')
+  await page.keyboard.press('v')
+  g.flat = true
+  await verify('flat-undo')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?view=2d')
+  g.reset()
+  g.flat = true
+  g.flip = false
+  await verify('phone')
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.waitForFunction(() => document.querySelector('main')!.clientWidth > 500)
+  await verify('flat-landscape')
   await page.setViewportSize({ width: 1280, height: 864 })
   await page.goto('/study.html')
   for (const role of ['Pawn', 'Knight', 'Bishop', 'Rook', 'Queen', 'King']) {
@@ -85,6 +145,12 @@ try {
     await page.waitForURL('**/study.html#' + role + '/**', { timeout: 2500 })
     await shot('study-' + role)
   }
+  await page.getByLabel('2D').check()
+  await page.waitForURL('**/study.html#King/*/0/2d')
+  await page.reload()
+  assert.equal(await page.getByLabel('2D').isChecked(), true)
+  await shot('study-flat')
+  await page.getByLabel('2D').uncheck()
   await page.locator('input[type=file]').setInputFiles('shots/opening.png')
   await page.locator('img').waitFor()
   await shot('compare')

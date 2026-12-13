@@ -76,10 +76,31 @@ function soldier(s: Surface, { black, back, step, strike }: Pose) {
     s.shape(c, x - 4, 81, x + 4, 81, x + 2, y - 5, x + 5, y - 2, x + 5, y, x - 5, y, x - 5, y - 2, x - 2, y - 5)
     s.line(trim, x - 2, 83, x - 1, y - 5, x - 3, y - 3)
     s.rect(x - 4, y - 2, 8, 1, MID)
-    s.rect(x - 5, y - 1, 11, 2, K)
+    // Raised heel and pointed, articulated sabatons.
+    s.shape(
+      K,
+      x - 3,
+      y - 7,
+      x + 3,
+      y - 7,
+      x + 6 * d,
+      y - 4,
+      x + 8 * d,
+      y - 2,
+      x + 8 * d,
+      y,
+      x - 4 * d,
+      y,
+      x - 4 * d,
+      y - 4,
+    )
+    s.line(P, x - 2 * d, y - 5, x + 2 * d, y - 5, x + 5 * d, y - 2, x + 6 * d, y - 2)
+    s.line(P, x - 3 * d, y - 2, x + 1 * d, y - 2)
     s.oval(x, 82, 4, 4, c, K)
     s.line(P, x - 2, 81, x, 79, x + 1, 79)
     s.line(LIGHT, x - 4, 76, x + 4, 76)
+    s.line(trim, x + 3, 81, x + 2, 85, x - 2, 85)
+    s.rect(x + 1, 87, 2, Math.max(1, y - 94), black ? P : MID)
   }
   s.shape(c, 29, 57, 51, 57, 54, 72, 47, 75, 33, 75, 26, 72)
   s.line(trim, 28, 70, 34, 73, 46, 73, 52, 70)
@@ -91,7 +112,9 @@ function soldier(s: Surface, { black, back, step, strike }: Pose) {
   s.rect(37, 62, 6, 3, P)
   s.rect(38, 63, 3, 1, K)
   if (back) {
-    s.line(K, 40, 49, 40, 60)
+    s.poly(black ? DARK : MID, 31, 50, 37, 56, 45, 57, 49, 51, 48, 58, 40, 62, 33, 59)
+    s.poly(trim, 39, 49, 41, 49, 40, 59)
+    s.line(trim, 32, 56, 38, 59, 42, 59, 48, 56)
     s.line(K, 32, 50, 36, 54, 40, 55, 44, 54, 48, 50)
   } else {
     s.line(P, 32, 51, 35, 55, 40, 58, 45, 55, 48, 51)
@@ -108,13 +131,22 @@ function soldier(s: Surface, { black, back, step, strike }: Pose) {
     s.oval(hand, y, 4, 5, c, K)
     s.rect(hand - 3, y - 1, 6, 2, MID)
     s.oval(x, 49, 6, 7, c, K)
+    s.poly(MID, x + 2, 44, x + 5, 46, x + 5, 51, x, 54, x + 3, 49)
     s.line(P, x - 4, 48, x - 1, 44, x + 2, 44)
+    s.line(trim, x - 4, 47, x - 2, 45, x + 2, 45)
     for (let i = 0; i < 2; i++) s.line(black ? P : K, x - 5, 50 + 3 * i, x, 52 + 3 * i, x + 5, 50 + 3 * i)
   }
   s.oval(40, 44, 11, 5, c, K)
   s.line(trim, 32, 44, 37, 47, 44, 47, 48, 44)
-  plume(s, 40, 27, trim)
-  helm(s, 40, 34, back, c)
+  const head = 40 + (back ? 2 : 0)
+  plume(s, head, 27, trim)
+  helm(s, head, 34, back, c)
+  if (back) {
+    s.line(trim, head - 8, 36, head - 5, 38, head + 4, 38, head + 8, 36)
+    s.line(trim, head - 8, 40, head - 5, 42, head + 4, 42, head + 7, 40)
+    s.poly(MID, head + 1, 26, head + 6, 29, head + 7, 34, head + 4, 37, head + 1, 37)
+    s.line(P, head - 6, 32, head - 3, 29, head + 2, 28)
+  }
   if (black) {
     s.poly(MID, 31, 49, 36, 52, 45, 52, 49, 49, 47, 56, 40, 59, 33, 56)
     s.line(P, 30, 53, 32, 57, 37, 59, 43, 59, 48, 57, 50, 53)
@@ -135,12 +167,56 @@ function soldier(s: Surface, { black, back, step, strike }: Pose) {
     s.line(P, 32, 33, 35, 28, 41, 26, 44, 27)
     s.line(P, 32, 50, 35, 48, 45, 48, 48, 50)
   }
+  // A small heater shield on the guard's left arm.
+  const panel = (y: number) => y + Math.round(step * 2 - strike * 5)
+  s.shape(
+    K,
+    16,
+    panel(55),
+    24,
+    panel(51),
+    32,
+    panel(53),
+    32,
+    panel(66),
+    29,
+    panel(72),
+    24,
+    panel(76),
+    18,
+    panel(71),
+    16,
+    panel(65),
+  )
+  s.poly(
+    c,
+    18,
+    panel(56),
+    24,
+    panel(53),
+    30,
+    panel(55),
+    30,
+    panel(66),
+    28,
+    panel(70),
+    24,
+    panel(73),
+    20,
+    panel(69),
+    18,
+    panel(64),
+  )
+  s.line(P, 18, panel(56), 24, panel(53), 30, panel(55), 30, panel(65))
+  s.line(P, 19, panel(67), 24, panel(73), 28, panel(69))
+  s.poly(trim, 18, panel(62), 24, panel(57), 30, panel(62), 30, panel(66), 24, panel(61), 18, panel(66))
+  s.oval(24, panel(67), 1, 1, trim)
   // Guard's lance dips during the charge.
-  const x = 58 + strike * 32,
-    y = 11 + strike * 28 - step
+  const x = 58 + strike * 28,
+    y = 11 + strike * 37 - step
   for (let i = -1; i <= 1; i++) s.line(i === 0 ? P : K, 58 + i - strike * 17, 91 - strike * 27, x + i, y)
-  s.shape(P, x - 4, y + 3, x + strike * 8, y - 9 + strike * 4, x + 4, y + 3, x, y + 7)
-  s.poly(K, x + strike * 8, y - 8 + strike * 4, x + 3, y + 3, x, y + 6)
+  s.shape(P, x - 4, y + 3, x + strike * 6, y - 9 + strike * 4, x + 4, y + 3, x, y + 7)
+  s.poly(K, x + strike * 6, y - 8 + strike * 4, x + 3, y + 3, x, y + 6)
   s.oval(57, 62 - strike * 8, 3, 3, c, K)
   s.line(trim, 55, 61 - strike * 8, 58, 61 - strike * 8)
 }
@@ -167,14 +243,42 @@ function tower(s: Surface, { black, strike }: Pose) {
     }
   }
   for (const x of [32, 47]) {
+    s.line(P, x - 4, 54, x - 2, 51, x + 1, 50, x + 4, 53)
     s.oval(x, 55, 3, 4, K)
     s.rect(x - 3, 55, 7, 9)
     s.line(P, x - 3, 54, x - 3, 63, x + 3, 63)
   }
+  // The arch is built from voussoirs. The gate lifts when the rook strikes.
+  s.oval(40, 81, 11, 13, K)
+  s.oval(40, 81, 10, 12, c)
+  s.rect(30, 81, 21, 12, c)
+  for (let i = 0; i <= 8; i++) {
+    const a = (i * Math.PI) / 8
+    s.line(K, 40 + 7 * Math.cos(a), 81 - 9 * Math.sin(a), 40 + 11 * Math.cos(a), 81 - 13 * Math.sin(a))
+  }
+  s.rect(29, 81, 1, 12)
+  s.rect(50, 81, 1, 12)
+  for (const y of [85, 90]) {
+    s.rect(30, y, 4, 1, K)
+    s.rect(47, y, 4, 1, K)
+  }
   s.oval(40, 81, 7, 9, K)
   s.rect(33, 81, 15, 13)
   s.line(P, 33, 93, 33, 79, 36, 74, 40, 72, 44, 74, 47, 79, 47, 93)
-  for (let i = -4; i <= 4; i += 4) s.rect(40 + i, 77, 1, 14, HATCH)
+  const gate = 89 - Math.round(10 * strike)
+  for (let i = -4; i <= 4; i += 4) {
+    s.rect(40 + i, 77, 1, gate - 76, P)
+    s.line(P, 39 + i, gate, 40 + i, gate + 2, 41 + i, gate)
+  }
+  for (let y = gate - 3; y >= 77; y -= 5) s.rect(35, y, 11, 1, P)
+  s.line(P, 25, 91, 34, 95, 48, 95, 55, 92)
+  // The far merlons show above the inside of the parapet.
+  for (let i = -2; i <= 2; i++) {
+    const x = 40 + 8 * i,
+      y = 15 + Math.round(i * i * 1.6) - strike * 3
+    s.shape(black ? K : MID, x - 3, y, x + 2, y, x + 2, 29, x - 3, 29)
+    s.rect(x - 2, y + 1, 4, 1, P)
+  }
   s.oval(40, 37, 20, 6, K)
   s.oval(40, 35, 21, 6, c, K)
   s.oval(40, 32, 22, 6, K)
@@ -184,123 +288,129 @@ function tower(s: Surface, { black, strike }: Pose) {
     const x = 40 + 9 * d,
       y = 34 - d * d - strike * 4
     s.shape(c, x - 4, y - 9, x + 3, y - 9, x + 3, y, x - 4, y)
-    s.rect(x - 3, y - 8, 5, 2, P)
+    s.rect(x - 3, y - 8, 5, black ? 1 : 2, P)
     s.rect(x - 3, y - 6, 1, 5, P)
     s.rect(x + 1, y - 7, 2, 7, HATCH)
+    s.line(black ? P : K, x - 3, y - 1, x - 2, y - 1)
   }
+}
+
+// The hock and knee bend opposite ways. Near and far legs take alternate
+// strides, and the foremost hoof paws the air during the charge.
+function steedLeg(s: Surface, c: number, front: boolean, near: boolean, step: number, strike: number) {
+  const gait = near === front ? step : -step
+  const lift = Math.max(0, gait * 7) + strike * (near ? 21 : 15)
+  const hip = (front ? 51 : 20) + (near ? -2 : 4)
+  const top = 61 - strike * 10
+  const knee = hip + (front ? 1 + lift * 0.9 : -4) + gait * 5
+  const y = 80 - Math.round(lift * 0.69)
+  const rest = front ? (near ? -2 : 4) : near ? -6 : 3
+  const foot = hip + rest + gait * 8 + strike * (near ? 14 : 19)
+  const h = 99 - (near ? 0 : 3) - lift
+  const coat = near ? c : K
+  s.shape(coat, hip - 6, top, hip + 5, top, knee + 3, y - 2, knee + 2, y + 2, knee - 3, y + 2, hip - 5, top + 6)
+  s.shape(coat, knee - 3, y, knee + 3, y, foot + 2, h - 6, foot + 3, h - 3, foot - 3, h - 3, foot - 2, h - 7)
+  s.oval(knee, y, 2, 2, coat)
+  s.line(1 - coat, hip, top + 10, knee - 1, y - 1)
+  if (near) s.line(1 - c, knee, y + 3, foot, h - 7)
+  s.shape(K, foot - 2, h - 5, foot + 3, h - 5, foot + 5, h - 1, foot + 5, h, foot - 3, h)
+  s.line(P, foot - 1, h - 4, foot + 2, h - 4, foot + 3, h - 3)
 }
 
 function rider(s: Surface, { black, step, strike }: Pose) {
   const c = black ? K : P,
-    t = 1 - c
-  // Horse in three-quarter profile. Near and far pairs break stride in turn.
-  for (const [x, d] of [
-    [22, -1],
-    [54, 1],
-    [28, 1],
-    [48, -1],
-  ]) {
-    const dx = step * d * 6,
-      y = 98 - Math.max(0, -step * d) * 6 - (x > 30 ? strike * 12 : 0)
-    s.shape(
-      c,
-      x - 4,
-      64,
-      x + 5,
-      64,
-      x + 2 + dx,
-      81,
-      x + 3 + dx,
-      y - 5,
-      x + 7 + dx,
-      y,
-      x - 1 + dx,
-      y,
-      x - 2 + dx,
-      84,
-      x - 6,
-      76,
-    )
-    s.line(t, x - 2, 78, x + dx, 83, x + dx + 1, y - 5)
-    s.poly(K, x + dx - 1, y - 4, x + dx + 4, y - 4, x + dx + 7, y + 1, x + dx - 2, y + 1)
-    s.rect(x + dx, y - 3, 3, 1, P)
+    t = 1 - c,
+    shade = black ? DARK : MID
+  const rise = Math.round(9 * strike)
+  const lift = (dy: number, ...points: number[]) => points.map((v, i) => (i % 2 ? v - dy : v))
+  for (const near of [false, true]) {
+    steedLeg(s, c, false, near, step, 0)
+    steedLeg(s, c, true, near, step, strike)
   }
-  s.shape(K, 26, 48, 17, 46, 12, 49, 9, 55, 7, 70, 2, 79, 9, 76, 8, 80, 15, 72, 16, 62, 25, 55)
-  s.line(P, 19, 49, 15, 53, 11, 68, 9, 72)
-  s.oval(35, 60, 21, 15, c, K)
-  s.oval(25, 61, 11, 13, c, K)
-  s.poly(MID, 18, 68, 31, 73, 43, 71, 51, 65, 46, 74, 29, 76)
-  s.shape(c, 18, 50, 32, 44, 47, 44, 50, 60, 44, 74, 32, 68, 23, 71, 25, 52)
-  s.line(t, 26, 53, 25, 68, 32, 66, 43, 72, 47, 61)
-  // Mane and chamfron.
-  s.shape(
-    c,
-    42,
-    49,
-    47,
-    37,
-    57,
-    29,
-    61,
-    28,
-    62,
-    21,
-    65,
-    27,
-    70,
-    24,
-    68,
-    32,
-    70,
-    39,
-    76,
-    48,
-    75,
-    53,
-    70,
-    55,
-    61,
-    50,
-    58,
-    44,
-    57,
-    59,
-    53,
-    70,
-    43,
-    73,
-    37,
-    64,
-  )
-  s.poly(K, 41, 52, 39, 42, 43, 44, 42, 36, 45, 38, 49, 31, 55, 27, 61, 28, 56, 31, 51, 39, 48, 54)
-  for (let i = 0; i < 4; i++) s.line(P, 46 + i, 43 - i * 2, 49 + i, 37 - i * 2, 54 + i, 33 - i)
-  s.line(t, 65, 29, 62, 32, 60, 37, 58, 39, 54, 55, 51, 61)
-  s.line(t, 61, 34, 68, 37, 67, 41, 62, 40, 61, 34)
-  s.rect(64, 37, 3, 2, K)
-  s.dot(65, 37, P)
-  s.line(t, 66, 34, 73, 48, 75, 49)
-  s.line(t, 66, 51, 72, 44)
-  s.oval(72, 50, 1, 1, t)
-  s.line(K, 70, 54, 60, 56, 50, 54, 44, 49)
-  s.line(P, 68, 54, 61, 55, 51, 53, 45, 48)
-  s.shape(K, 30, 36, 41, 38, 44, 52, 39, 57, 41, 69, 46, 72, 45, 75, 36, 75, 34, 60, 28, 54)
-  s.line(P, 35, 60, 38, 70, 42, 72)
-  s.oval(38, 59, 4, 4, c, K)
-  s.shape(c, 28, 27, 36, 24, 43, 31, 41, 45, 28, 50, 25, 34)
-  s.oval(41, 36, 6, 7, c, K)
-  s.oval(46, 43, 4, 4, c, K)
-  s.line(P, 40, 34, 43, 36, 47, 42)
-  plume(s, 33, 17, t)
-  helm(s, 34, 23, false, c)
-  // Heater shield.
-  s.shape(t, 20, 39, 31, 35, 42, 39, 42, 52, 38, 58, 31, 63, 24, 58, 20, 52)
-  s.shape(K, 22, 40, 31, 37, 40, 40, 40, 51, 37, 56, 31, 61, 25, 56, 22, 51)
-  s.rect(30, 38, 3, 21, P)
-  s.rect(23, 44, 17, 3, P)
-  s.line(K, 46, 45, 54 + 36 * strike, 7 + 32 * strike)
-  s.line(P, 47, 45, 55 + 36 * strike, 7 + 32 * strike)
-  s.line(K, 48, 45, 56 + 36 * strike, 7 + 32 * strike)
-  s.line(K, 43, 35, 52, 37)
+  // Streaming tail and the caparison over the haunches.
+  const swing = step * 4 - rise
+  s.shape(K, 19, 49, 12, 47, 7, 49, 4, 54, ...lift(-swing, 4, 68, 1, 76, 6, 72, 5, 78, 10, 71), 12, 54, 20, 54)
+  s.line(P, 5, 66 + swing, 6, 55, 9, 51, 12, 50)
+  s.line(P, 7, 70 + swing, 9, 63 + swing, 9, 57)
+  const chest = lift(rise, 53, 42, 58, 50, 58, 62, 52, 70)
+  s.shape(c, 10, 57, 13, 51, 19, 47, 27, 46, 38, 47, ...chest, 42, 74, 32, 75, 25, 72, 18, 77, 11, 69)
+  s.poly(shade, 11, 62, 12, 56, 16, 52, 18, 52, 15, 58, 15, 64, 18, 70, 14, 67)
+  s.line(t, 11, 63, 18, 72, 25, 67, 32, 71, 43, 70, 49, 66 - rise)
+  s.line(t, 12, 67, 18, 75, 25, 70, 32, 73, 41, 72)
+  s.line(t, 17, 55, 19, 52, 22, 51)
+  s.line(t, 23, 58, 24, 63, 28, 66)
+  // Arched neck and layered mane.
+  const neck = lift(rise, 43, 42, 51, 30, 59, 27, 66, 29, 61, 39, 59, 54, 61, 60, 58, 66, 53, 70)
+  s.shape(c, 37, 55, ...neck, 44, 70, 39, 65)
+  const mane = lift(rise, 38, 40, 42, 42, 42, 34, 45, 36, 48, 29, 52, 26, 61, 25, 65, 29, 57, 32, 51, 38, 48, 49)
+  s.poly(K, 38, 53, ...mane, 42, 56)
+  for (let i = 0; i < 3; i++) s.line(P, 43 + i, 46 - rise - 4 * i, 49 + i, 35 - rise - 2 * i, 56 + i, 30 - rise - i)
+  s.poly(shade, 49, 61, 54, 50 - rise, 58, 44 - rise, 56, 57 - rise, 58, 61 - rise, 54, 67 - rise, 48, 68)
+  s.line(t, 46, 53 - rise, 51, 58 - rise, 58, 57 - rise)
+  s.line(t, 46, 56 - rise, 51, 61 - rise, 58, 60 - rise)
+  s.oval(52, 60 - rise, 2, 2, t, K)
+  // Ears, eye, cheek plate, bridle and muzzle.
+  const r = rise - step
+  const ears = lift(r, 54, 35, 58, 29, 58, 21, 63, 27, 68, 22, 67, 30)
+  s.shape(c, ...ears, ...lift(r, 71, 33, 71, 36, 78, 45, 77, 50, 72, 52, 62, 45, 57, 44, 54, 40))
+  s.line(t, 60, 26 - r, 62, 30 - r, 67, 32 - r, 75, 44 - r)
+  s.line(t, 57, 36 - r, 60, 32 - r, 63, 31 - r)
+  s.shape(c, 56, 36 - r, 61, 34 - r, 65, 39 - r, 63, 44 - r, 58, 43 - r, 56, 40 - r)
+  s.line(t, 58, 39 - r, 59, 41 - r, 62, 42 - r)
+  s.poly(P, 62, 32 - r, 68, 33 - r, 69, 36 - r, 65, 38 - r)
+  s.poly(K, 62, 33 - r, 67, 34 - r, 69, 36 - r, 65, 37 - r)
+  s.rect(65, 35 - r, 2, 1, P)
+  s.line(t, 61, 39 - r, 68, 45 - r, 73, 42 - r)
+  s.line(t, 67, 48 - r, 74, 42 - r)
+  s.oval(74, 46 - r, 1, 1, t)
+  s.line(t, 72, 48 - r, 74, 49 - r, 77, 48 - r)
+  s.line(K, 70, 49 - r, 64, 53 - r, 55, 54 - r, 44, 47)
+  s.line(P, 70, 48 - r, 64, 52 - r, 55, 53 - r, 44, 46)
+  s.oval(69, 48 - r, 2, 2, P, K)
+  // Greave, sabaton and stirrup.
+  s.shape(K, 28, 45, 39, 48, 45, 55, 41, 67, 46, 70, 45, 73, 35, 73, 35, 68, 37, 58, 30, 53)
+  s.line(P, 39, 59, 37, 67, 39, 70, 44, 71)
+  s.oval(41, 55, 4, 4, c, K)
+  s.line(t, 38, 55, 41, 53, 43, 53)
+  s.line(P, 36, 71, 36, 74, 43, 74, 43, 72)
+  // The blade pivots about the extended gauntlet.
+  const angle = strike * 1.67 + 0.15
+  const x = 46 + 5 * strike,
+    y = 39 + 4 * strike
+  const dx = Math.sin(angle),
+    dy = -Math.cos(angle)
+  const tip = x + 43 * dx,
+    top = y + 38 * dy
+  const u = tip - 4 * dx,
+    v = top - 4 * dy
+  s.shape(P, x - 2 * dy, y + 2 * dx, u - dy, v + dx, tip, top, u + dy, v - dx, x + 2 * dy, y - 2 * dx)
+  s.line(K, x + 5 * dx - 6 * dy, y + 5 * dy + 6 * dx, x + 5 * dx + 6 * dy, y + 5 * dy - 6 * dx)
+  // Gorget, overlapping pauldrons and gauntlet.
+  s.shape(c, 24, 32, 30, 26, 38, 26, 43, 32, 43, 43, 35, 48, 25, 45)
+  s.oval(39, 33, 6, 6, c, K)
+  s.line(t, 36, 29, 40, 29, 43, 32)
+  s.line(t, 39, 35, 43, 34)
+  s.shape(c, 38, 38, 43, 33, x + 1, y - 4, x - 2, y + 4, 41, 44)
+  s.oval(x, y, 4, 4, c, K)
+  s.line(t, x - 2, y - 2, x + 2, y - 2)
+  s.line(t, x - 1, y, x + 3, y)
+  // Swept plume and pointed visor in profile.
+  s.shape(t, 30, 16, 27, 10, 23, 9, 19, 12, 15, 21, 14, 16, 9, 20, 11, 10, 17, 4, 22, 2, 28, 3, 33, 8, 34, 16)
+  s.line(c, 12, 14, 16, 8, 22, 5, 27, 6, 31, 10)
+  s.line(c, 16, 14, 19, 9, 23, 7)
+  s.oval(32, 21, 8, 9, c, K)
+  s.poly(shade, 25, 24, 26, 18, 29, 15, 31, 15, 29, 21, 29, 25, 33, 28)
+  s.line(P, 29, 17, 32, 14, 35, 14, 38, 17)
+  s.rect(32, 15, 2, 2, P)
+  s.shape(K, 31, 19, 40, 19, 44, 24, 40, 29, 36, 31, 29, 27)
+  s.line(P, 32, 20, 38, 20, 40, 21)
+  for (let i = 0; i < 4; i++) s.line(P, 32 + i * 2, 23, 32 + i * 2, 26 + (i % 2))
+  s.oval(30, 22, 1, 1, P)
+  // Heater shield with counterchanged cross.
+  s.shape(t, 19, 36, 29, 32, 39, 36, 39, 48, 36, 54, 29, 60, 22, 54, 19, 48)
+  s.shape(c, 21, 37, 29, 34, 37, 37, 37, 47, 34, 53, 29, 57, 24, 53, 21, 47)
+  s.rect(28, 35, 3, 21, t)
+  s.rect(22, 41, 15, 3, t)
 }
 
 function face(s: Surface, back: boolean, beard: boolean) {
@@ -312,7 +422,16 @@ function face(s: Surface, back: boolean, beard: boolean) {
       s.line(P, x - 1, 31 + j * 4, x + 1, 30 + j * 4)
     }
   }
-  if (back) return
+  if (back) {
+    // Shining locks curl around the collar.
+    for (let j = 0; j < 5; j++) {
+      const x = 32 + j * 4,
+        y = 37 - (j % 2) * 3
+      s.line(P, x - 1, y - 7, x + 1, y - 5, x, y - 1, x + 2, y)
+      s.line(P, x - 1, y + 1, x, y + 3, x + 2, y + 3)
+    }
+    return
+  }
   s.shape(P, 33, 27, 34, 24, 42, 21, 47, 25, 47, 33, 43, 39, 39, 40, 34, 36)
   s.line(K, 34, 28, 37, 28, 38, 29)
   s.line(K, 42, 29, 43, 28, 46, 28)
@@ -320,6 +439,16 @@ function face(s: Surface, back: boolean, beard: boolean) {
   s.rect(43, 30, 2, 2, K)
   s.line(K, 40, 30, 39, 33, 41, 33)
   s.line(K, 38, 36, 41, 36, 42, 35)
+  if (!beard) {
+    for (const x of [31, 49]) {
+      s.oval(x, 37, 2, 3, P, K)
+      s.dot(x, 38)
+    }
+    s.line(K, 34, 29, 37, 29, 38, 30)
+    s.line(K, 42, 30, 43, 29, 46, 29)
+    s.line(K, 38, 36, 42, 36)
+    s.line(MID, 35, 33, 37, 34)
+  }
   if (beard) {
     s.shape(P, 32, 31, 37, 35, 40, 34, 43, 35, 48, 31, 47, 42, 44, 46, 40, 50, 36, 46, 33, 41)
     s.line(K, 35, 38, 39, 36, 40, 37, 41, 36, 45, 38)
@@ -391,7 +520,59 @@ function monarch(s: Surface, { black, back, step, strike }: Pose, king: boolean)
     if (back) {
       s.shape(c, 24, 38, 56, 38, 60, 79, 65, 93, 54, 97, 40, 99, 26, 97, 15, 93, 20, 79)
       s.poly(black ? HATCH : LIGHT, 48, 44, 55, 57, 62, 92, 55, 94)
-      for (const x of [22, 29, 51, 58]) s.line(t, (x + 40) / 2, 49, x, 91)
+      // Broad folds, with a contrasting embroidered rook on the train.
+      for (const d of [-1, 1]) {
+        s.poly(black ? HATCH : MID, 40 + 14 * d, 51, 40 + 23 * d, 92, 40 + 17 * d, 94)
+        s.poly(t, 40 + 8 * d, 54, 40 + 16 * d, 94, 40 + 12 * d, 94)
+        s.line(t, 40 + 7 * d, 58, 40 + 11 * d, 92)
+        s.line(t, 40 + 5 * d, 79, 40 + 6 * d, 91)
+        s.line(t, 40 + d, 81, 40 + 2 * d, 89)
+      }
+      s.line(t, 20, 88, 33, 92, 47, 92, 60, 88)
+      s.poly(t, 30, 55, 40, 58, 50, 55, 49, 69, 45, 76, 40, 79, 35, 76, 31, 69)
+      s.line(c, 32, 60, 33, 69, 36, 74, 40, 77, 44, 74, 47, 69, 48, 60)
+      s.poly(
+        c,
+        34,
+        61,
+        36,
+        61,
+        36,
+        64,
+        39,
+        64,
+        39,
+        61,
+        41,
+        61,
+        41,
+        64,
+        44,
+        64,
+        44,
+        61,
+        46,
+        61,
+        46,
+        66,
+        44,
+        67,
+        44,
+        71,
+        45,
+        72,
+        35,
+        72,
+        36,
+        71,
+        36,
+        67,
+        34,
+        66,
+      )
+      s.rect(39, 69, 3, 4, t)
+      s.dot(40, 68, t)
+      s.rect(34, 66, 13, 1, t)
     }
     s.shape(P, 18, 41, 23, 33, 32, 30, 48, 30, 57, 33, 62, 41, 58, 48, 51, 46, 40, 51, 29, 46, 22, 48)
     for (const d of [-1, 1]) {
@@ -400,9 +581,32 @@ function monarch(s: Surface, { black, back, step, strike }: Pose, king: boolean)
         s.line(K, x, 35 + (i % 2) * 6, x + 1, 37 + (i % 2) * 6)
       }
     }
+    for (const d of [-1, 1]) {
+      s.line(K, 40 + 20 * d, 43, 40 + 16 * d, 46, 40 + 13 * d, 44, 40 + 6 * d, 47, 40 + 2 * d, 48)
+      for (let j = 0; j < 3; j++) {
+        const x = 40 + d * (10 + j * 4),
+          y = 42 - j * 3
+        s.rect(x, y, 1, 2)
+        s.rect(x - 1, y + 2, 3, 1)
+      }
+    }
     s.shape(P, 15, 89, 25, 93, 38, 95, 52, 94, 65, 89, 66, 94, 58, 98, 44, 100, 34, 100, 22, 98, 14, 94)
     for (let x = 18; x <= 62; x += 5) s.rect(x, 96 - Math.round(((x - 40) / 11) ** 2), 1, 2, K)
   } else {
+    // Brocade panels on either side of the queen's overskirt.
+    for (const d of [-1, 1]) {
+      const edge = 40 + step + 15 * d
+      s.poly(black ? HATCH : LIGHT, 40 + d * 8, 60, edge, 91, 40 + step + 9 * d, 94, 40 + d * 5, 69)
+      s.line(t, 40 + d * 6, 62, 40 + d * 10 + step, 93)
+      for (let j = 0; j < 4; j++) {
+        const x = 40 + d * (9 + j) + step,
+          y = 70 + j * 6
+        s.oval(x, y, 1, 2, t)
+        s.dot(x, y, c)
+      }
+      s.line(t, 40 + d * 4, 79, 40 + d * 5 + step, 94)
+    }
+    s.line(t, 25 + step, 91, 33, 94, 47, 94, 55 + step, 91)
     s.shape(P, 20, 24, 31, 30, 40, 43, 49, 30, 60, 24, 54, 40, 40, 49, 26, 40)
     for (const d of [-1, 1])
       for (let j = 0; j < 4; j++) s.line(K, 40 + d * (17 - j * 2), 30 + j * 3, 40 + d * (12 - j * 2), 36 + j * 3)
@@ -415,7 +619,12 @@ function monarch(s: Surface, { black, back, step, strike }: Pose, king: boolean)
       s.oval(39 + (i % 2) * 2, 39 + i * 3, 4 - i * 0.25, 3, K)
       s.line(P, 38, 39 + i * 3, 41, 38 + i * 3)
     }
-    s.line(K, 38, 65, 40, 62, 42, 65)
+    s.poly(K, 37, 60, 40, 64, 43, 60, 42, 66, 40, 68, 38, 66)
+    s.line(P, 38, 61, 42, 61)
+    for (const d of [-1, 1]) {
+      s.line(t, 40 + d * 11, 46, 40 + d * 8, 54, 40 + d * 4, 57)
+      s.line(t, 40 + d * 9, 60, 40 + d * 5, 62)
+    }
   }
   crown(s, king)
   if (!back || strike) {
@@ -442,7 +651,16 @@ function prelate(s: Surface, { black, back, step, strike }: Pose) {
   }
   s.shape(c, 21, 43, 28, 35, 52, 35, 59, 43, 47, 60, 40, 65, 33, 60)
   s.shape(t, 26, 37, 40, 50, 54, 37, 53, 43, 43, 55, 43, 93, 37, 93, 37, 55, 27, 43)
+  for (const d of [-1, 1]) {
+    const x = 40 + 13 * d
+    s.line(t, x, 45, x + 3 * d, 62, x + 6 * d, 60)
+    s.poly(black ? HATCH : LIGHT, x, 53, x - 4 * d, 61, x, 64, x + 2 * d, 60)
+    s.line(t, x - 4 * d, 55, x - 3 * d, 59, x, 62)
+    s.line(t, 40 + 4 * d, 56, 40 + 4 * d, 90)
+    s.line(t, 40 + 9 * d, 74, 40 + 12 * d, 91)
+  }
   s.rect(39, 63, 2, 12, c)
+  for (const y of [80, 87]) s.oval(40, y, 1, 2, c)
   s.rect(36, 66, 8, 2, c)
   face(s, back, true)
   s.shape(c, 29, 27, 27, 19, 30, 11, 40, 2, 50, 11, 53, 19, 51, 27)
@@ -451,7 +669,11 @@ function prelate(s: Surface, { black, back, step, strike }: Pose) {
   s.rect(35, 14, 11, 2, t)
   s.rect(30, 23, 21, 2, t)
   if (back) {
-    for (const x of [34, 43]) s.shape(P, x, 27, x + 5, 27, x + 4, 55, x + 2, 52, x - 1, 55)
+    for (const x of [33, 43]) {
+      s.shape(P, x, 27, x + 5, 27, x + 5, 50, x + 3, 54, x + 2, 51, x - 1, 55)
+      s.rect(x, 45, 5, 2, K)
+      s.line(K, x + 2, 30, x + 2, 42)
+    }
   }
   const x = 60 + strike * 17,
     y = 25 - strike * 9

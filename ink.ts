@@ -6,6 +6,7 @@ export const K = 0,
   MID = 3,
   DARK = 4,
   HATCH = 5,
+  TWILL = 6,
   CLEAR = 255
 
 export class Surface {
@@ -36,6 +37,7 @@ export class Surface {
       if (color === LIGHT) color = y & 1 || pattern ? P : K
       if (color === DARK) color = y & 1 || pattern ? K : P
       if (color === HATCH) color = (x + y) % 4 === 0 ? P : K
+      if (color === TWILL) color = (x + y) % 4 === 1 && (x + 3 * y) % 8 !== 1 ? K : (x + y) & 1
     }
     this.bits[y * this.width + x] = color
   }

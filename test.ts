@@ -157,3 +157,16 @@ test('settings, flipped drag and keyboard moves work with the same session', () 
   app.press('enter')
   assert.equal(g.history.length, 0)
 })
+
+test('releasing a captured drag beyond the image cannot wrap into another sprite', () => {
+  const g = new Game()
+  g.mode = '2P'
+  play(g, 'e2e4', 'd7d5')
+  const { opts, app } = terminal(g)
+  const e4 = center(sq('e4'))
+  opts.pointer(Math.round(e4.x), Math.round(e4.y), 'press')
+  assert.equal(g.selected, sq('e4'))
+  opts.pointer(914, 143, 'release')
+  app.settle()
+  assert.equal(g.history.length, 2)
+})
