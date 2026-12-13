@@ -1,0 +1,28 @@
+{
+  "name": "monochrome-chess",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test.ts",
+    "start": "node cli.ts",
+    "check": "tsc --noEmit --module nodenext --target esnext --strict --allowImportingTsExtensions --types node app.ts game.ts test.ts",
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "dependencies": {
+    "@wterm/dom": "0.6.1",
+    "@wterm/ghostty": "0.6.1",
+    "chessops": "0.15.1",
+    "tui": "0.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}
