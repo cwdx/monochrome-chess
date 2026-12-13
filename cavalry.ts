@@ -6,154 +6,205 @@ function offset(x: number, y: number) {
   return (...points: number[]) => points.map((n, i) => n + (i % 2 ? y : x))
 }
 
-// The long axis of the horse runs obliquely across the board. The two
-// hooves nearest the viewer always straddle x=40, even when seen from behind.
+// The far pair steps between the near pair. The two near hooves straddle x=40.
 function legs(s: Surface, { black, back, step, strike }: Pose, near: boolean) {
+  // The knees tuck before the forelegs extend to full reach.
   const front = near !== back
+  const rear = front ? strike : 0
+  const heel = near ? 40 : back ? 52 : 24
+  const kick = Math.max(0, 2 * rear - 1)
   for (const d of [-1, 1]) {
-    const stride = (front ? d : -d) * step
-    const rear = front ? strike : 0
-    const x = (near ? 40 : back ? 50 : 28) + d * (near ? 10 : 7)
-    const floor = near ? 100 : 90 + 10 * strike
-    const hip = x + (front ? -2 : 3) + rear * 5
-    // Bend the forelegs as the horse rears. Extend only on the second beat.
-    const jointX = x + (front ? 1 : -4) + stride * 4 + 18 * rear
-    const jointY = floor - 19 - Math.max(0, stride * 6) - (d > 0 ? 32 : 20) * rear
-    const kick = Math.max(0, rear * 2 - 1)
-    const hoof = x + stride * 6 + rear * 18 + kick * 17
-    const y = floor - Math.max(0, stride * 9) - rear * (d > 0 ? 28 : 16) - kick * 13
-    const dark = black
-    limb(s, hip, near ? 59 - 16 * rear : 58, 7, jointX, jointY, 3, dark)
-    limb(s, jointX, jointY, 3, hoof, y - 5, 2, dark)
-    orb(s, jointX, jointY, 3, 3, dark, false)
-    s.line(dark ? P : K, jointX - 2, jointY - 3, jointX, jointY - 2, jointX + 2, jointY - 3)
-    s.line(dark ? P : K, jointX - 2, jointY + 1, jointX, jointY + 2, jointX + 2, jointY + 1)
-    if (kick) {
-      s.poly(K, hoof - 5, y - 8, hoof + 1, y - 8, hoof + 4, y - 2, hoof + 2, y, hoof - 3, y - 1)
-      s.line(P, hoof - 3, y - 6, hoof - 1, y - 6, hoof + 2, y - 2)
-    } else {
-      s.poly(K, hoof - 3, y - 6, hoof + 2, y - 6, hoof + 4, y - 1, hoof + 4, y, hoof - 4, y)
-      s.line(P, hoof - 2, y - 5, hoof + 1, y - 5, hoof + 2, y - 4)
+    const stride = step * d * (front ? 1 : -1)
+    const lift = Math.max(0, stride)
+    const x = heel + d * (near ? 10 : 6)
+    const y = near ? 100 : 90 + 10 * Math.min(1, 3 * strike)
+    const hip = x + (front ? 0 : 3) + 4 * rear
+    const knee = x + (front ? 1 : -5) + 4 * stride + 17 * rear
+    const hock = y - 22 - 6 * lift - (d > 0 ? 30 : 23) * rear
+    const foot = x + 5 * stride + 12 * rear + 22 * kick
+    const floor = y - 10 * lift - (d > 0 ? 29 : 18) * rear - 11 * kick
+    const ankle = foot - 2 + 2 * kick
+    limb(s, hip, near ? 57 - rear * 17 : 52, 7, knee, hock, 3.5, black)
+    limb(s, knee, hock, 3, ankle, floor - 8, 2.5, black)
+    orb(s, knee, hock, 3, 4, black, false)
+    orb(s, ankle, floor - 7, 3, 3, black)
+    if (black) {
+      s.line(P, knee - 2, hock - 4, knee - 2, hock, ankle - 1, floor - 11)
+      s.line(P, ankle - 2, floor - 7, ankle, floor - 8)
+      s.line(P, hip + 3, near ? 66 - rear * 18 : 66, knee + 1, hock - 4)
     }
+    const at = offset(foot, floor)
+    s.poly(K, ...at(-4, -7, 1, -7, 4, -1, 4, 0, -4, 0))
+    s.line(P, ...at(-3, -5, 1, -5, 2, -2))
   }
 }
 
 function tail(s: Surface, { back, step, strike }: Pose) {
-  const x = back ? 37 : 22,
-    y = back ? 59 : 51
-  const end = x - (back ? 16 : 9) - step * 4 - strike * 4,
-    drop = y + 28 - strike * 8
-  const tip = offset(end, drop)
+  const x = back ? 38 : 21,
+    y = back ? 57 : 48
+  const tip = offset(x - (back ? 17 : 10) - step * (back ? 5 : 2) - strike * 2, y + 34 - strike * 6)
   const root = offset(x, y)
-  const locks = tip(8, -4, 2, -2, 5, -6, -1, -3, -2, 0, -3, -9, 0, -14)
-  s.poly(K, ...root(6, 5, 4, 14), ...locks, ...root(-6, 7, -3, 0, 1, -1))
-  s.line(P, ...root(1, 2, -1, 8), ...tip(1, -12, -1, -7))
-  s.line(P, ...root(-2, 3, -5, 9), ...tip(-1, -14))
-  s.line(P, ...root(4, 4, 2, 12), ...tip(5, -9))
+  s.poly(
+    K,
+    ...root(6, 4, 5, 10, 2, 17, -5, 22),
+    ...tip(2, -6, 3, -2, 7, 0, 1, 0, -4, -3, -6, -9, 0, -14),
+    ...root(-5, 13, -6, 7, -5, 2, 0, -1),
+  )
+  s.line(P, ...root(-4, 6, -3, 12, -5, 17), ...tip(-3, -9, -3, -5))
+  s.line(P, ...root(-2, 2, 0, 6, 0, 13, -3, 18), ...tip(0, -7, 0, -3, 2, -2))
+  s.line(P, ...root(4, 6, 3, 13, -1, 19))
 }
 
-// Swept mane, chamfron, bit and reins. Bob the muzzle independently.
-function neck(s: Surface, { black, step, strike, back }: Pose) {
+// A dark headstall frames the blaze. Long ears, a deep cheek and a low bit
+// give the horse a separate silhouette even behind the rider's shoulder.
+function head(s: Surface, { black, back, step, strike }: Pose) {
+  const x = (back ? 54 : 52) + 6 * strike
+  const y = (back ? 24 : 31) + step * 2 - strike * 12
+  const h = offset(x, y)
   const c = black ? K : P,
     t = 1 - c
-  const x = 55 + strike * 3,
-    y = 29 - (back ? 7 : 0) - strike * 12 + step * 2
-  const base = 59 - 13 * strike
-  const path = offset(x, y)
-  s.poly(K, 29, base, ...path(-18, 5, -14, 6, -10, -2, -6, -5, 4, -6, 0, 5, -5, 21), 36, base + 5)
-  for (let i = 0; i < 3; i++) s.line(P, ...path(-9 - i * 3, 9 + i * 3, -6 - i * 3, 3 + i * 3, -1 - i * 3, -2 + i * 3))
-  limb(s, 43, base - 1, 12, x - 2, y + 7, 8, black)
-  orb(s, 43, base, 13, 11, black, false)
-  s.line(t, 34, base - 8, 42, base - 4, 51, base - 4, 55, base - 7)
-  s.line(t, 34, base - 5, 42, base - 1, 51, base - 1, 55, base - 4)
-  s.oval(47, base - 2, 3, 3, t, c)
-  s.dot(47, base - 2, c)
-  const ears = path(-6, 1, -7, -11, -4, -9, -1, -5, 3, -5, 8, -10, 7, -3)
-  const muzzle = path(9, 1, 9, 6, 15, 16, 15, 19, 13, 22, 9, 22, 3, 19, -1, 14, -6, 12, -8, 7)
-  s.shape(c, ...ears, ...muzzle)
-  s.poly(tone(black ? 0.21 : 0.9), ...path(-5, 0, -4, 4, -1, 7, 1, 13, 8, 20, -2, 13, -6, 12, -7, 7))
-  s.line(t, ...path(-5, -7, -4, 0, -5, 3, -5, 7, -2, 10))
-  s.line(t, ...path(-4, 0, 1, -3, 6, -2, 7, 0))
-  s.line(t, ...path(6, 1, 7, 6, 11, 12))
-  s.line(t, ...path(-6, -7, -3, -3, 0, -5))
-  s.poly(K, ...path(-3, 1, 7, 2, 8, 5, 4, 8, 0, 7))
-  s.line(P, ...path(-1, 2, 3, 3, 6, 3))
-  s.rect(x + 3, y + 5, 2, 2, P)
-  s.line(t, ...path(-5, 4, -3, 8, 2, 12, 6, 15, 11, 12))
-  s.line(t, ...path(5, 17, 12, 12))
-  s.oval(x + 12, y + 16, 1, 1, t)
-  s.line(t, ...path(10, 19, 13, 19))
-  s.line(K, 32, base - 19, 43, base - 11, x + 1, y + 21, x + 5, y + 17)
-  s.line(P, 32, base - 18, 43, base - 10, x + 1, y + 22, x + 5, y + 18)
-  s.oval(x + 5, y + 17, 2, 2, P, K)
+  const base = (back ? 53 : 62) - 17 * strike
+  const mane = h(-20, 21, -16, 9, -18, 12, -15, 2, -12, -3, -8, -6, -1, -4, -7, 17)
+  s.poly(K, 31, base, ...mane, 41, base + 1)
+  s.line(P, ...h(-15, 10, -12, 1, -9, -2, -5, -3))
+  s.line(P, ...h(-13, 17, -10, 3, -8, 0))
+  const neck = h(-12, 13, -9, 4, -6, 0, 4, 3, 5, 15, 2, 17, 0, 23)
+  s.shape(c, 31, base - 2, ...neck, 53, base + 1, 49, base + 5, 40, base + 6)
+  s.poly(tone(black ? 0.18 : 0.8), ...h(-5, 11, 2, 16, 1, 21), 47, base + 4, 51, base - 2)
+  s.line(t, ...h(-10, 13, -6, 19, -3, 20))
+  if (black) s.line(P, ...h(-8, 17, -5, 22, -1, 24))
+  s.line(t, 31, base - 5, 42, base, 50, base, 54, base - 3)
+  s.line(t, 31, base - 2, 42, base + 3, 49, base + 3, 54, base)
+  orb(s, 46, base + 2, 3, 3, !black)
+  // Brow, ears, cheek and tapered nose.
+  const ears = h(-7, 3, -7, -10, -4, -8, -2, -4, 3, -4, 8, -10, 7, -4, 8, 0)
+  const nose = h(10, 3, 10, 7, 17, 17, 17, 21, 14, 24, 10, 23, 3, 16, -2, 15, -6, 12, -7, 7)
+  s.shape(c, ...ears, ...nose)
+  s.poly(tone(black ? 0.2 : 0.84), ...h(-6, 4, -1, 10, 3, 12, 3, 15, -2, 14, -6, 10))
+  s.line(t, ...h(-5, -6, -5, -3, -4, -2))
+  s.line(t, ...h(-5, 1, 1, -1, 7, 0))
+  s.line(t, ...h(-4, 1, 0, 9, 7, 19))
+  s.poly(K, ...h(-1, 4, 4, 2, 6, 3, 5, 6, 2, 7, 1, 6))
+  s.line(P, ...h(1, 4, 3, 3, 5, 3))
+  s.rect(x + 2, y + 5, 2, 1, P)
+  s.line(t, ...h(7, 4, 9, 9, 13, 14))
+  if (black) {
+    s.line(P, ...h(-5, 8, -4, 11, -1, 13, 3, 13))
+    s.line(P, ...h(-2, -2, 4, -3, 5, -2))
+    s.line(P, ...h(4, 8, 7, 11))
+  }
+  s.line(t, ...h(6, 16, 13, 12))
+  s.line(t, ...h(7, 18, 14, 14))
+  s.line(t, ...h(14, 17, 13, 19, 15, 18))
+  s.line(t, ...h(10, 21, 14, 21, 15, 20))
+  s.line(K, 35, base - 18, 45, base - 9, ...h(7, 19))
+  s.line(P, 35, base - 17, 45, base - 8, ...h(7, 20))
+  orb(s, x + 7, y + 19, 2, 2, false)
 }
 
 function armour(s: Surface, { black, back, step, strike }: Pose) {
   const c = black ? K : P,
     t = 1 - c
-  const x = 35 + strike * 3,
+  const x = (back ? 36 : 31) + strike * 2,
     y = 21 - strike * 2 - step
   const path = offset(x, y)
-  // High plume and burnished close helm.
-  const crest = path(-1, -7, -6, -11, -11, -10, -17, -2, -17, -7, -24, -1)
-  s.shape(
-    black ? P : tone(0.42),
-    ...crest,
-    ...path(-23, -8, -20, -13, -15, -16, -10, -17, -6, -17, -1, -14, 1, -10, 2, -7),
-  )
-  s.line(c, ...path(-21, -6, -17, -12, -12, -14, -7, -14, -3, -12))
-  s.line(c, ...path(-17, -8, -14, -11, -11, -12))
-  orb(s, x, y - 10, 3, 2, false)
-  orb(s, x, y + 17, 12, 14, black)
-  orb(s, x - 10, y + 13, 7, 6, black)
-  orb(s, x, y, 9, 10, black)
-  s.poly(c, ...path(-8, 3, 0, 4, 9, 1, 9, 6, 3, 9, -4, 9, -8, 6))
-  s.line(t, ...path(-8, 3, -2, 5, 4, 4, 9, 1))
-  s.line(t, ...path(-8, 6, -2, 8, 4, 7, 9, 4))
-  if (!back) {
-    s.shape(K, ...path(-6, -2, 8, -3, 12, 2, 10, 7, 5, 11, -3, 9))
-    s.line(P, ...path(-4, -1, 6, -1, 10, 1))
-    if (black) s.line(P, ...path(-6, -3, -2, -5, 5, -5, 8, -4))
-    for (let i = -2; i <= 7; i += 3) s.line(P, ...path(i, 4, i, 7))
-    s.oval(x - 6, y, 1, 1, P)
-  }
-  // A curved heater shield with a counterchanged cross.
-  const shieldX = x + (back ? 4 : 0)
-  const shield = offset(shieldX, y)
-  s.shape(t, ...shield(-20, 18, -10, 14, 0, 17, 0, 27, -2, 33, -9, 39, -17, 34, -20, 28))
-  s.shape(c, ...shield(-18, 19, -10, 16, -2, 18, -2, 27, -4, 32, -9, 37, -15, 33, -18, 27))
-  s.rect(shieldX - 11, y + 17, 3, 18, t)
-  s.rect(shieldX - 17, y + 23, 15, 3, t)
 
-  const hand = 49 + strike * 7,
-    h = 38 + strike * 4
-  limb(s, x + 9, y + 11, 5, hand, h, 4, black)
-  orb(s, hand, h, 4, 4, black)
-  s.line(t, hand - 3, h, hand + 2, h - 1)
-  orb(s, x + 9, y + 11, 6, 6, black)
-  s.line(t, x + 5, y + 13, x + 10, y + 14, x + 14, y + 12)
+  // Plume, turned helm and shoulders.
+  const plume = path(4, -9, -2, -12, -10, -10, -17, -1, -17, -5, -24, 1)
+  s.shape(t, ...plume, ...path(-23, -8, -18, -13, -12, -16, -5, -17, 1, -15, 5, -11))
+  s.line(c, ...path(-22, -5, -15, -12, -9, -14, -5, -14, 0, -13))
+  s.line(c, ...path(-17, -6, -12, -11, -9, -12))
+  orb(s, x + 3, y - 10, 3, 3, false)
+  orb(s, x, y + 18, 11, 14, black)
+  orb(s, x - 10, y + 15, 7, 7, black)
+  s.line(t, ...path(-15, 15, -13, 17, -8, 18, -5, 17))
+  if (black) s.line(P, ...path(-15, 11, -12, 9, -9, 9))
+
+  orb(s, x, y + 9, 10, 4, !black)
+  orb(s, x, y, 9, 10, black)
+  if (back) {
+    s.line(t, ...path(-8, 4, -4, 6, 4, 6, 8, 4))
+    s.line(t, ...path(-8, 1, -3, 3, 4, 3, 9, 1))
+    s.line(t, ...path(1, -8, 0, -4, 0, 1))
+    if (black) s.line(P, ...path(-6, -5, -3, -8, 1, -8))
+  } else {
+    s.shape(K, ...path(-6, -1, 8, -3, 12, 2, 8, 9, 5, 11, -2, 9))
+    s.line(P, ...path(-5, 1, 2, -1, 8, -1, 10, 1))
+    s.line(P, ...path(-4, 3, 3, 2, 10, 3))
+    for (let i = -1; i <= 7; i += 3) s.line(P, ...path(i, 4, i, 7))
+    orb(s, x - 6, y, 2, 2, false)
+    if (black) {
+      s.line(P, ...path(-6, -4, -4, -6, 0, -8, 4, -8))
+      s.line(P, ...path(-1, -5, 6, -6))
+      s.line(P, ...path(1, 9, 5, 10, 9, 7))
+    }
+  }
+  const arm = back ? 48 : 42
+  limb(s, arm, 34, 6, arm + 5, 43, 4, black)
+  orb(s, arm, 34, 7, 6, black)
+  s.line(t, arm - 5, 35, arm - 2, 37, arm + 3, 37, arm + 5, 35)
+  orb(s, arm + 5, 44, 4, 5, black)
+  s.line(t, arm + 3, 43, arm + 7, 43)
+  if (black) {
+    s.line(P, arm - 3, 30, arm, 29, arm + 4, 31)
+    s.line(P, arm + 4, 39, arm + 7, 41)
+  }
+}
+
+function escutcheon(s: Surface, { black, back, step, strike }: Pose) {
+  const c = black ? K : P,
+    t = 1 - c
+  // The shield curves around the shoulder.
+  const sx = (back ? 34 : 24) - strike
+  const sy = (back ? 48 : 49) - step - strike * 6
+  const shield = offset(sx, sy)
+  s.shape(K, ...shield(-12, -9, -1, -13, 11, -10, 11, 0, 9, 7, 0, 14, -9, 8, -12, 1))
+  s.line(P, ...shield(-11, -8, -1, -12, 10, -9, 10, 0, 8, 6, 0, 12, -8, 7, -11, 0, -11, -8))
+  s.shape(c, ...shield(-10, -7, -1, -11, 9, -8, 9, 0, 7, 6, 0, 11, -7, 6, -10, 0))
+  s.rect(sx - 2, sy - 10, 4, 20, t)
+  s.rect(sx - 9, sy - 4, 18, 4, t)
+}
+
+// The cloth covers the croup and flares at the knee.
+function cloth(s: Surface, { black, back, step }: Pose) {
+  const c = black ? K : P,
+    t = 1 - c
+  const left = back ? 22 : 12,
+    right = back ? 57 : 39
+  const length = back ? 73 : 70
+  const center = back ? 41 : 24
+  const hip = offset(center, length)
+  const top = [left, 50, left + 6, 44, right - 8, 43, right, 52]
+  s.shape(c, ...top, right + step, length - 9, ...hip(6, -2, 0, 1, -9, -1), left + step, length - 7)
+  s.line(t, left + step + 1, length - 12, ...hip(-8, -5, 0, -3, 6, -5), right + step - 1, length - 13)
+  s.line(t, left + step + 1, length - 10, ...hip(-8, -3, 0, -1, 6, -3), right + step - 1, length - 11)
 }
 
 export function rider(s: Surface, p: Pose) {
   const { black, back, strike } = p
-  legs(s, p, false)
   if (!back) tail(s, p)
-  limb(s, back ? 49 : 28, 59, 13, 40, 60 - strike * 13, 15, black)
+  legs(s, p, false)
+  limb(s, back ? 51 : 24, 51, 12, 40, 56 - 15 * strike, 15, black)
+  if (back) head(s, p)
   legs(s, p, true)
-  if (back) neck(s, p)
-  orb(s, 40, 60 - strike * 13, 16, 14, black, false)
-  if (back) {
-    s.line(black ? P : K, 24, 60, 29, 65, 38, 68, 45, 67, 51, 64, 56, 58)
-    s.line(black ? P : K, 24, 63, 29, 68, 38, 71, 45, 70, 51, 67, 56, 61)
-    tail(s, p)
+  orb(s, 40, 57 - 15 * strike, 16, 12, black, false)
+  cloth(s, p)
+
+  const knee = back ? 52 : 27,
+    height = 52 - 7 * strike
+  const boot = offset(back ? 52 : 26, height)
+  limb(s, 34, 46 - 5 * strike, 6, knee, height, 4, black)
+  limb(s, knee, height, 4, back ? 51 : 24, 63 - 7 * strike, 3, black)
+  orb(s, knee, height, 5, 5, black)
+  s.shape(K, ...boot(-4, 9, 1, 9, 5, 12, 5, 15, -5, 15))
+  s.line(P, ...boot(-4, 13, 3, 13))
+  if (black) {
+    s.line(P, ...boot(-3, -3, -1, -4, 2, -3, 3, -1))
+    s.line(P, ...boot(-4, 1, -3, 3, 2, 2))
+    s.line(P, ...boot(-3, 5, -3, 9, 1, 10))
   }
-  // Saddle, greave and stirrup.
-  s.shape(black ? K : tone(0.72), 20, 43, 36, 47, 42, 53, 35, 62, 25, 59, 20, 53)
-  s.line(P, 22, 50, 26, 56, 34, 59, 39, 54)
-  limb(s, 24, 52, 5, 21, 66, 3, black)
-  orb(s, 24, 53, 5, 5, black)
-  s.oval(23, 67, 5, 3, K)
-  s.line(P, 19, 65, 20, 68, 26, 68)
+  if (back) tail(s, p)
   armour(s, p)
-  if (!back) neck(s, p)
+  if (!back) head(s, p)
+  escutcheon(s, p)
 }

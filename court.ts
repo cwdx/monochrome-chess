@@ -1,24 +1,22 @@
 import { Surface, K, P, MID, LIGHT, TWILL } from './ink.ts'
 import { W, H, project } from './projection.ts'
 
-// Shallow courses of ashlar. The long horizontal lines leave the silhouette
-// of each distant figure intact, with just the step below it in heavy shade.
+// A narrow plinth below courses of dressed stone. The light pavements
+// and stepped moulding keep the strongest blacks on the figures and board.
 function wall(s: Surface) {
   s.bits.fill(P)
-  for (let j = 0; j < 4; j++) {
-    const y = 25 + j * 15
-    s.rect(0, y, W, 1, MID)
-    s.rect(0, y + 1, W, 1, LIGHT)
-    for (let x = j % 2 ? 46 : 0; x < W; x += 92) {
-      s.line(MID, x, y + 2, x, y + 14)
-      s.line(K, x - 1, y + 13, x - 2, y + 14)
-    }
-  }
-  for (const y of [84, 94, 104]) {
+  for (let j = 0; j < 5; j++) {
+    const y = 26 + j * 10
     s.rect(0, y, W, 1)
-    s.rect(0, y + 4, W, 2, LIGHT)
-    s.rect(0, y + 6, W, 2, MID)
-    s.rect(0, y + 8, W, 1)
+    s.rect(0, y + 1, W, 1, MID)
+    s.rect(0, y + 2, W, 2, LIGHT)
+    for (let x = 40 + (j % 2) * 70; x < W; x += 140) s.line(LIGHT, x, y + 3, x, y + 9)
+  }
+  for (const y of [74, 80]) {
+    s.rect(0, y, W, 1)
+    s.rect(0, y + 2, W, 3, LIGHT)
+    s.rect(0, y + 5, W, 1, MID)
+    s.rect(0, y + 6, W, 1)
   }
 }
 
@@ -38,9 +36,17 @@ function floor(s: Surface, u: number, v: number, span: number, c: number) {
 export function courtyard() {
   const s = new Surface(W, H)
   wall(s)
+  // A double black rule around the outer paving.
+  for (const side of [-1, 1]) {
+    const x = (v: number) => project(4 + side * 5.5, v).x
+    const y = project(0, -1.5).y
+    s.line(K, x(-1.5) - 4 * side, y - 4, x(8), H)
+    s.line(K, x(-1.5) + 4 * side, y - 4, x(8) + 4 * side, H)
+    s.line(K, x(-1.5) + 4 * side, y - 4, W / 2, y - 4)
+  }
   // Inlay around the playing field shares the board's vanishing point.
-  for (let j = -1; j <= 16; j++) {
-    for (let i = -5; i <= 20; i++) {
+  for (let j = -3; j <= 16; j++) {
+    for (let i = -3; i <= 18; i++) {
       if (i >= 0 && i < 16 && j >= 0 && j < 16) continue
       floor(s, i / 2, j / 2, 0.5, (i + j) % 2 ? LIGHT : P)
     }

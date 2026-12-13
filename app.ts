@@ -181,7 +181,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       }
     } else cpuAt = undefined
     const elapsed = f.time - (startAt ?? f.time)
-    const tick = Math.floor(elapsed / (g.flat ? 24 : 55))
+    const tick = Math.floor(elapsed / (g.flat ? 24 : 40))
     if (dirty || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
       scene.paint(g, cursor, motion, elapsed)
       menu.draw(scene, g, now, !!motion)

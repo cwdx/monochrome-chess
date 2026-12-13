@@ -1,6 +1,6 @@
 import { stipple } from './model.ts'
 import type { Piece, Square, Role } from 'chessops/types'
-import { Surface, K, P, MID, CLEAR } from './ink.ts'
+import { Surface, K, P, CLEAR } from './ink.ts'
 import { file, row, orient, project, center, H, W } from './projection.ts'
 import { sprite, crozier } from './sprites.ts'
 import { drawFlat } from './flat.ts'
@@ -23,14 +23,17 @@ type Figure = {
   strike: number
   lift: number
   fall: number
+  awake: number
+  spin: number
   active: boolean
+  profile: boolean
 }
 
-function cel({ piece, back, step, strike }: Figure) {
-  const key = [piece.color, piece.role, back, step, strike].join('/')
+function cel({ piece, back, step, strike, awake, profile }: Figure) {
+  const key = [piece.color, piece.role, back, step, strike, awake, profile].join('/')
   let s = cache.get(key)
   if (!s) {
-    s = sprite(piece.role, { black: piece.color === 'black', back, step, strike })
+    s = sprite(piece.role, { black: piece.color === 'black', back, step, strike, awake, profile })
     cache.set(key, s)
   }
   return s
@@ -41,7 +44,7 @@ function cel({ piece, back, step, strike }: Figure) {
 function stance(square: Square, piece: Piece) {
   const v = row(square)
   const u = file(square) + 0.5
-  const spread = v < 4 ? 0.15 : 0.12
+  const spread = v < 4 ? 0.18 : 0.11
   if (v === 0 || v === 7) return { u, v: v + 0.5 + (v === 0 ? -spread : spread) }
   if (piece.role === 'pawn' && (v === 1 || v === 6)) return { u, v: v + 0.5 + (v === 1 ? spread : -spread) }
   return { u, v: v + 0.5 }
@@ -52,8 +55,26 @@ function stand(sq: Square, piece: Piece, flip: boolean): Figure {
   const { x, y, size } = project(u, v)
   const back = (piece.color === 'white') !== flip
   const sign = piece.role === 'knight' ? (x < W / 2 ? 1 : -1) : back ? 1 : -1
-  const scale = (0.56 + (0.44 * size) / 74) * (piece.role === 'pawn' ? 0.96 : 1)
-  return { sq, piece, x, y, scale, back, sign, step: 0, strike: 0, lift: 0, fall: 0, active: false }
+  // Leave the court portraits at full width so neither eye drops out.
+  const portrait = ['king', 'queen', 'bishop'].includes(piece.role)
+  const scale = portrait ? 1 : (0.64 + (0.36 * size) / 74) * (piece.role === 'pawn' ? 0.98 : 1)
+  return {
+    sq,
+    piece,
+    x,
+    y,
+    scale,
+    back,
+    sign,
+    step: 0,
+    strike: 0,
+    lift: 0,
+    fall: 0,
+    spin: 0,
+    awake: 0,
+    active: false,
+    profile: false,
+  }
 }
 
 function march(f: Figure, to: Square, flip: boolean, m: Motion) {
@@ -66,6 +87,7 @@ function march(f: Figure, to: Square, flip: boolean, m: Motion) {
   f.scale += (dest.scale - f.scale) * m.progress
   f.active = true
   f.step = m.step
+  if (f.piece.role === 'rook') f.awake = m.awake
   f.lift = m.leap * 37 + (f.piece.role === 'rook' ? 0 : Math.abs(m.step) * 2)
   if (f.piece.role === 'knight' && end.u !== start.u) f.sign = Math.sign(end.u - start.u)
 }
@@ -73,25 +95,41 @@ function march(f: Figure, to: Square, flip: boolean, m: Motion) {
 function duel(actor: Figure, victim: Figure, m: Motion, flip: boolean, destination: Figure) {
   const sign =
     victim.x < 80 ? -1 : victim.x > W - 80 ? 1 : orient(actor.sq, flip) % 8 <= orient(victim.sq, flip) % 8 ? 1 : -1
-  const distance = actor.piece.role === 'knight' ? 63 : 51
+  const distance = actor.piece.role === 'knight' ? 63 : actor.piece.role === 'rook' ? 59 : 51
   // The two silhouettes hold beside one another until the defender yields.
   const weight = m.progress * (1 - m.settle)
   actor.x += (victim.x - destination.x - sign * distance) * weight
   actor.y += (victim.y - destination.y) * weight
-  actor.sign = sign
   actor.strike = Math.round(m.strike * 4) / 4
-  if (m.t >= 0 && m.settle === 0) actor.back = false
+  if (m.t >= 0 && m.settle < 0.5) actor.back = false
   // Ease into the flourish, then turn back onto the destination file.
   const windup = m.phase === 'windup' ? Math.sin((Math.PI * m.t) / 220) : 0
   actor.x += sign * (m.strike * 8 - windup * 5)
-  if (actor.piece.role === 'rook') actor.lift = Math.round(21 * Math.sin(Math.PI * m.strike))
+  if (actor.piece.role === 'rook') actor.lift = Math.round(6 * Math.sin(Math.PI * m.strike))
   if (actor.piece.role === 'queen') actor.lift = m.strike * 14
-  victim.sign = -sign
+  actor.profile = actor.piece.role === 'pawn' && m.progress > 0.66 && m.settle < 0.32
+  victim.profile = victim.piece.role === 'pawn' && m.progress > 0.44
+  if (actor.profile || (actor.piece.role !== 'pawn' && m.settle < 0.5)) actor.sign = sign
+  if (m.progress > 0.44) victim.sign = -sign
   victim.active = true
-  if (m.t >= 0) victim.back = false
-  victim.lift = m.phase === 'impact' ? Math.max(0, 7 * Math.sin((Math.PI * (m.t - 390)) / 270)) : 0
+  if (m.progress > 0.44) victim.back = false
   victim.fall = m.fall
-  victim.x += sign * (m.fall * 11 + (m.phase === 'impact' ? 6 : 0))
+  if (!m.fall) return
+  const role = actor.piece.role
+  const arc = 4 * m.fall * (1 - m.fall)
+  if (role === 'bishop' || role === 'king' || role === 'queen') {
+    victim.lift = m.fall * (role === 'queen' ? 28 : 9)
+    victim.x += role === 'bishop' ? 3 * Math.sin(m.t * 0.15) : 0
+  } else {
+    // Rotate about the waist. As the figure lands, its weight transfers
+    // from the heels to the shoulder. Leave room at the edge of the board.
+    const flight = role === 'knight' ? 37 : role === 'rook' ? 24 : 8
+    const tilt = (Math.min(1, m.fall * 1.25) * Math.PI) / 2
+    victim.spin = sign * tilt
+    victim.lift = arc * flight - 23 * (1 - Math.cos(tilt))
+    victim.x = Math.max(56, Math.min(W - 56, victim.x + sign * 30 * m.fall))
+    victim.step = 1
+  }
 }
 
 function star(s: Surface, x: number, y: number, r: number) {
@@ -146,18 +184,11 @@ function effect(s: Surface, a: Figure, b: Figure, m: Motion) {
         s.line(P, orbX + d, orbY, to + d, ry)
       }
       star(s, orbX, orbY, 7)
-    } else if (role === 'rook') {
-      for (let i = 0; i < 6; i++) {
-        const p = ((i + 1) * m.strike) / 6
-        const xx = x + (rx - x) * p,
-          yy = y - 58 - 33 * Math.sin(Math.PI * p)
-        s.oval(xx, yy, 5, 4, MID, K)
-      }
     } else if (role === 'knight') {
       for (const j of [0, 4, 8]) s.line(K, x - 16 * d, y - 44 + j, x - 42 * d, y - 39 + j)
     }
   }
-  if (m.t >= 340 && m.t < 550) {
+  if (m.t >= 340 && m.t < 550 && a.piece.role !== 'queen') {
     const p = (m.t - 340) / 210
     star(s, rx, ry, Math.round(16 * Math.sin(p * Math.PI)))
     for (let j = 0; j < 6; j++) {
@@ -171,10 +202,72 @@ function effect(s: Surface, a: Figure, b: Figure, m: Motion) {
       s.line(P, x, y - 1, x + dx * 6, y + dy * 6 - 1)
     }
   }
-  if (m.fall > 0 && m.t < 860) {
-    for (let i = -3; i <= 3; i++) {
-      const r = Math.round((1 - (m.t - 410) / 450) * 7)
-      s.oval(rx + i * 10 * m.fall, b.y - 4 - ((i * i) % 5) * 4, r + 1, r + 1, i % 2 ? P : MID, K)
+  if (!m.fall || m.t >= 910) return
+  const dt = (m.t - 410) / 500
+  if (a.piece.role === 'queen') {
+    // The enchanted piece scatters into a flock of swifts.
+    for (let i = 0; i < 6; i++) {
+      const t = (dt - i * 0.05) / 0.75
+      if (t < 0 || t >= 1) continue
+      const x = rx + (i % 2 ? 1 : -1) * (12 + t * (24 + i * 8))
+      const y = b.y - 15 - i * 11 - 56 * t * t
+      const wing = 9 * Math.sin(t * 13 + i)
+      const w = 10 - 5 * t
+      for (const k of [1, 0]) {
+        const tip = y + wing - k
+        s.poly(
+          k ? P : K,
+          x - w - k,
+          tip,
+          x - 3,
+          y - 4 - k,
+          x,
+          y - 1 - k,
+          x + 3,
+          y - 4 - k,
+          x + w + k,
+          tip,
+          x + 3,
+          y - 1 + k,
+          x,
+          y + 4 + k,
+          x - 3,
+          y - 1 + k,
+        )
+      }
+    }
+  } else if (a.piece.role === 'bishop' || a.piece.role === 'king') {
+    for (let i = 0; i < 8; i++) {
+      const t = (dt - i * 0.04) / 0.72
+      if (t >= 0 && t < 1)
+        star(s, rx + Math.sin(i * 2.7 + t * 3) * 26, b.y - 12 - i * 9 - 36 * t, Math.round(5 * Math.sin(t * Math.PI)))
+    }
+  } else if (dt > 0.36) dust(s, rx, b.y, (dt - 0.36) / 0.64)
+}
+
+// A low rolling cloud splits at the point of impact. Join the outlines
+// before filling each bank, then flick a few chips above the leading edge.
+function dust(s: Surface, x: number, y: number, t: number) {
+  const swell = Math.sin(Math.PI * t)
+  for (const d of [-1, 1]) {
+    const cx = x + d * (13 + 24 * t)
+    const cy = y - 5 - 10 * t - (d === 1 ? 4 * t : 0)
+    const r = Math.round((10 + d) * swell)
+    if (!r) continue
+    for (const k of [1, 0]) {
+      const c = k ? K : P
+      s.oval(cx, cy, r + 3 + k, r + k, c)
+      s.oval(cx + d * r, cy + 2, Math.ceil(0.7 * r) + k, Math.ceil(0.65 * r) + k, c)
+      s.oval(cx - d * r, cy + 4, r + 3 + k, Math.ceil(0.55 * r) + k, c)
+    }
+    if (r > 5) {
+      s.line(K, cx - 4 * d, cy - 2, cx - 2 * d, cy - 5, cx + 2 * d, cy - 5)
+      s.line(K, cx + d * r, cy + 5, cx + d * (r + 3), cy + 3)
+    }
+    for (const j of [0, 1, 2]) {
+      const u = cx + d * (10 + j * 7) * t
+      const v = y - 3 - (19 + 9 * j) * swell
+      s.shape(P, u - 2, v, u, v - 3, u + 2, v - 2, u, v + 1)
     }
   }
 }
@@ -209,21 +302,26 @@ export class Scene extends Surface {
     const art = cel(f)
     const width = art.width,
       pixels = art.bits
+    if (f.spin) {
+      this.tumble(f, art)
+      return
+    }
     // Preserve the full height of a cel, including single-pixel features
     // like eyes. Perspective squeezes its width with distance.
-    const sy = 1 - 0.65 * f.fall
     const top = baseline(f)
+    const left = Math.round(f.x)
     const dx = (i: number) => Math.round(i / f.scale)
-    for (let j = Math.ceil(-101 * sy); j < 3 * sy; j++) {
-      const offset = (100 + Math.round(j / sy)) * width + 40
-      const above = (100 + Math.round((j - 1) / sy)) * width + 40
-      const below = (100 + Math.round((j + 1) / sy)) * width + 40
-      const left = Math.round(f.x + j * f.fall * f.sign)
+    for (let j = -101; j < 3; j++) {
+      const offset = (100 + j) * width + 40
+      const above = (99 + j) * width + 40
+      const below = (101 + j) * width + 40
       for (let i = Math.ceil(-39 * f.scale); i < 54 * f.scale; i++) {
         const col = dx(i),
           x = left + i * f.sign,
           y = top + j
         if (x < 0 || x >= W || y < 22 || y >= H) continue
+        // Enchantment eats away at the sprite from the ground up.
+        if (f.fall && -j + ((x * 7 + y * 3) & 15) < f.fall * 116) continue
         const color = pixels[offset + col] ?? CLEAR,
           dest = y * W + x
         const l = pixels[offset + dx(i - 1)] ?? CLEAR,
@@ -234,6 +332,37 @@ export class Scene extends Surface {
           this.bits[dest] = l === CLEAR || r === CLEAR || a === CLEAR || b === CLEAR ? K : stipple(color, i, j)
           this.ids[dest] = f.sq
         } else if (l !== CLEAR || r !== CLEAR || a !== CLEAR || b !== CLEAR) this.bits[dest] = P
+      }
+    }
+  }
+
+  private tumble(f: Figure, art: Surface) {
+    const cos = Math.cos(f.spin),
+      sin = Math.sin(f.spin)
+    const cx = Math.round(f.x),
+      cy = Math.round(f.y - 45 - f.lift)
+    const ink = (i: number, j: number) => {
+      const u = 40 + Math.round((f.sign * (cos * i + sin * j)) / f.scale)
+      const v = 55 + Math.round(cos * j - sin * i)
+      return u < 0 || u >= art.width || v < 0 || v >= art.height ? CLEAR : art.bits[u + art.width * v]
+    }
+    for (let j = -67; j <= 67; j++) {
+      const y = cy + j
+      if (y < 22 || y >= H) continue
+      for (let i = -67; i <= 67; i++) {
+        const x = cx + i
+        if (x < 0 || x >= W) continue
+        const pixel = ink(i, j)
+        if (pixel !== CLEAR) {
+          this.dot(x, y, stipple(pixel, i, j))
+          this.ids[y * W + x] = f.sq
+        } else if (
+          ink(i - 1, j) !== CLEAR ||
+          ink(i + 1, j) !== CLEAR ||
+          ink(i, j - 1) !== CLEAR ||
+          ink(i, j + 1) !== CLEAR
+        )
+          this.dot(x, y, P)
       }
     }
   }
@@ -260,7 +389,9 @@ export class Scene extends Surface {
         duel(actor, victim, m, game.flip, stand(seq.actor.to, actor.piece, game.flip))
       }
     }
-    men.sort((a, b) => Number(a.active) - Number(b.active) || a.y - b.y)
+    // Keep the striking hand visible as it crosses the defender.
+    const layer = (f: Figure) => (f.strike ? 2 : Number(f.active))
+    men.sort((a, b) => layer(a) - layer(b) || a.y - b.y)
     for (const f of men) {
       // A short contact shadow and a foreshortened cast of the moving figure.
       if (f.fall === 1) continue
@@ -270,6 +401,7 @@ export class Scene extends Surface {
           for (let i = -r; i <= r; i++) {
             if ((i * i) / (r * r) + (j * j) / 10 < 1 && (j + i + 48) % 3 !== 1) this.dot(f.x + i, f.y + j)
           }
+      if (f.fall) continue
       const celArt = cel(f)
       // Pull the cast inward, particularly under the broad horse.
       const castScale = f.scale * (f.piece.role === 'knight' ? 0.64 : 0.86)

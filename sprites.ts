@@ -11,6 +11,8 @@ export interface Pose {
   back: boolean
   step: number
   strike: number
+  awake?: number
+  profile?: boolean
 }
 
 // The pole turns in the hand. Its haft and leaf share a local coordinate system.
@@ -26,75 +28,187 @@ function pike(s: Surface, x: number, y: number, strike: number) {
   orb(s, x + sin * (tip - 2), y - cos * (tip - 2), 2, 2, false)
 }
 
-function soldier(s: Surface, { black, back, step, strike }: Pose) {
-  const shine = black ? P : K
-  const x = 39 + Math.round(7 * strike),
-    y = Math.round(5 * strike)
+// The soldiers carry their weight on the rear leg. Shorter bodies leave
+// the arms and faces of the court visible even before the first move.
+function soldier(s: Surface, pose: Pose) {
+  if (pose.profile || pose.strike) return guard(s, pose)
+  const { black, back, step } = pose
+  const c = black ? K : P,
+    t = 1 - c
+  const x = 39 + Math.round(step)
+  const y = -5 - Math.abs(step)
   for (const d of [-1, 1]) {
-    const knee = 40 + 8 * d + Math.round(step * 2),
-      foot = 40 + 9 * d + Math.round(6 * d * strike)
-    const bottom = 99 + d - Math.max(0, d * step) * 7
-    limb(s, 40 + d * 7, 68, 6, knee, 82, 5, true)
-    limb(s, knee, 81, 4.5, foot, bottom - 5, 3, false)
-    orb(s, foot + d, bottom - 4, 5, 4, false)
-    s.line(K, foot - 4, bottom - 2, foot + 4, bottom - 2)
-    if (back) s.rect(knee - 4, 80, 9, 2)
-    else orb(s, knee, 82, 5, 4, black)
+    const stride = Math.max(0, d * step)
+    const knee = 40 + 7 * d + 3 * step,
+      shoe = 40 + 8 * d + 2 * step
+    const z = 99 + d - 7 * stride
+    limb(s, 40 + 5 * d, 73, 5, knee, 83 - 3 * stride, 4, true)
+    limb(s, knee, 83 - 3 * stride, 4, shoe, z - 5, 3, false)
+    if (back) {
+      s.oval(knee, 82 - 3 * stride, 4, 3, K)
+      s.line(P, knee - 2, 82 - 3 * stride, knee, 83 - 3 * stride, knee + 2, 82 - 3 * stride)
+    } else orb(s, knee, 83 - 3 * stride, 4, 3, black)
+    orb(s, shoe + d, z - 4, 5, 4, false)
+    s.line(K, shoe + d - 4, z - 2, shoe + d + 4, z - 2)
+    s.line(K, shoe - 3, z - 9, shoe, z - 8, shoe + 3, z - 9)
   }
-  // Flared fauld under a cinched leather belt.
-  orb(s, x, 68, 15, 7, black)
-  if (black) s.line(P, x - 12, 70, x - 7, 72, x + 7, 72, x + 12, 70)
-  if (black) orb(s, x, 65, 13, 6, true)
-  orb(s, x, 61, 12, 6, true)
-  orb(s, x, y + 49, 14, 14, black)
-  if (back && !black) s.poly(P, x - 9, 48, x - 2, 47, x + 8, 47, x + 9, 55, x + 4, 59, x - 6, 58)
-  if (black) s.line(P, x - 10, 59 + y, x - 5, 61 + y, x + 4, 61 + y, x + 9, 59 + y)
+
+  // Tassets, belt and a curved breastplate.
+  s.shape(black ? tone(0.26) : P, x - 10, 62, x + 10, 62, x + 13, 74, x + 6, 77, x - 5, 77, x - 13, 74)
+  s.line(t, x - 10, 73, x - 4, 75, x + 6, 75, x + 11, 73)
+  s.poly(K, x - 11, 63, x + 11, 63, x + 11, 68, x + 4, 72, x - 6, 72, x - 11, 68)
+  orb(s, x, y + 56, 12, 15, black)
+  if (!black) s.poly(P, x - 10, 48, x + 10, 48, x + 9, 60, x + 5, 64, x - 5, 64, x - 9, 60)
+  if (black) {
+    s.poly(K, x - 11, 47, x + 11, 46, x + 10, 59, x + 5, 65, x - 7, 65, x - 11, 60)
+    s.poly(tone(0.32), x - 10, 49, x - 4, 54, x + 3, 54, x + 9, 49, x + 6, 61, x, 64, x - 7, 61)
+    s.line(P, x - 8, 58, x - 5, 61, x - 3, 61)
+  }
+  if (black) s.line(P, x - 10, 64, x - 5, 66, x + 5, 66, x + 9, 64)
   if (!back) {
-    s.rect(x - 3, 62, 7, 5, P)
-    s.rect(x - 2, 63, 5, 3)
-    s.rect(x - 1, 64, 3, 1, P)
+    s.rect(x - 2, 67, 6, 4, P)
+    s.rect(x - 1, 68, 4, 2, K)
   }
-  // The free hand rests at the hip. Riveted pauldrons pivot over the elbows.
+  // Crook of the free arm, knuckles curled against the hip.
+  const hand = x - 16 - step
+  limb(s, x - 13, 52 + y, 4, x - 19, 63 + y, 4, black)
+  limb(s, x - 19, 63 + y, 4, hand, 66 + step, 3, black)
+  orb(s, hand, 66 + step, 4, 4, black)
+  s.line(t, hand - 2, 65 + step, hand + 1, 66 + step)
+  const hx = 59,
+    hy = 61 - step
+  limb(s, x + 12, 50 + y, 4, x + 15, 61, 4, true)
+  limb(s, x + 15, 61, 4, hx, hy, 4, black)
   for (const d of [-1, 1]) {
-    const reach = d === 1 ? strike : 0
-    const elbow = x + d * (18 - strike * 3)
-    const hy = 61 - 9 * reach - step * d
-    const hx = d === 1 ? 62 - 2 * reach : x - 16 - step - strike * 5
-    limb(s, x + 13 * d, 46 + y, 5, elbow, 55 + y, 4, true)
-    limb(s, elbow, 55 + y, 5, hx, hy, 4, black)
-    orb(s, x + 14 * d, 47 + y, 7, 6, false)
-    orb(s, x + 14 * d, 43 + y, 7, 6, black)
-    if (d === 1) pike(s, hx, hy, strike)
-    orb(s, hx, hy, 4, 5, black)
-    s.line(shine, hx - 2, hy, hx + 2, hy - 1)
-    s.line(shine, hx - 2, hy + 2, hx + 2, hy + 1)
+    const arm = x + 13 * d,
+      base = 52 + y - d
+    orb(s, arm, base + 2, 6, 5, false)
+    orb(s, arm, base, 6, 5, black)
+    if (black) {
+      s.oval(arm, base, 5, 4, K)
+      s.line(P, arm - 4, base - 1, arm, base - 3, arm + 2, base - 3)
+    }
+    s.line(t, arm - 4, base + 1, arm, base + 2, arm + 4, base + 1)
   }
-  // Ring gorget and smooth steel sallet with a barred face.
-  orb(s, x, 41 + y, 13, 6, black)
-  orb(s, x, 39 + y, 12, 6, false)
-  if (black) s.line(P, x - 10, 45 + y, x - 5, 47 + y, x + 5, 47 + y, x + 10, 45 + y)
-  orb(s, x, 31 + y, 10, 11, false)
-  orb(s, x, 29 + y, 10, 10, false, false)
+  pike(s, hx, hy, 0)
+  orb(s, hx, hy, 4, 5, black)
+  for (const j of [-1, 1]) s.line(t, hx - 2, hy + j, hx + 2, hy + j - 1)
+  // Rounded sallet, with a narrow sight slit and a fluted visor.
+  const h = x
+  orb(s, h, 49 + y, 12, 5, black)
+  if (black) s.oval(h, 49 + y, 11, 5, K)
+  orb(s, h, 47 + y, 10, 5, false)
+  if (!black) s.line(K, h, 56 + y, h, 68 + y)
+  orb(s, h, 41 + y, 9, 9, black)
   if (back) {
-    s.oval(x, 35 + y, 8, 3, black ? K : P)
-    s.line(K, x - 7, 38 + y, x - 5, 39 + y, x + 5, 39 + y, x + 7, 38 + y)
+    s.line(t, h - 7, 44 + y, h - 3, 46 + y, h + 4, 46 + y, h + 8, 44 + y)
   } else {
-    orb(s, x + 1, 34 + y, 9, 8, false)
-    for (let i = -6; i <= 6; i += 3) s.line(K, x + i + 1, 33 + y, x + i + 1, 39 + y - Math.abs(i) / 3)
-    s.line(P, x - 7, 32 + y, x, 31 + y, x + 8, 32 + y)
+    orb(s, h + 2, 44 + y, 8, 6, false)
+    for (let i = -4; i <= 5; i += 3) s.line(K, h + i + 2, 43 + y, h + i + 2, 47 + y)
+    s.line(K, h - 6, 41 + y, h + 8, 41 + y, h + 9, 43 + y)
+    s.line(K, h - 6, 42 + y, h + 7, 42 + y)
   }
-  orb(s, x, 29 + y, 12, 4, false)
-  orb(s, x, 26 + y, 10, 7, black, black)
-  if (black) s.line(P, x + 8, 26 + y, x + 8, 28 + y, x - 6, 28 + y)
-  s.line(K, x - 10, 30 + y, x - 7, 31 + y, x + 7, 31 + y, x + 10, 30 + y)
-  s.line(P, x - 7, 25 + y, x - 4, 22 + y, x - 2, 22 + y)
-  // Short curled feather in a gilt socket.
-  orb(s, x, 19 + y, 3, 3, false)
-  const w = step * 2
-  limb(s, x, 17 + y, 2, x + 2 + w, 11 + y, 4, false)
-  limb(s, x + 2 + w, 11 + y, 4, x + 4 + w, 9 + y, 5, false)
-  orb(s, x + 4 + w, 10 + y, 6, 6, false)
-  s.line(K, x, 16 + y, x + 4 + w, 11 + y, x + 4 + w, 8 + y)
+  orb(s, h, 38 + y, 10, 3, black)
+  orb(s, h, 37 + y, 9, 7, black, false)
+  if (black)
+    s.poly(tone(0.52), h - 8, 36 + y, h - 5, 32 + y, h + 2, 31 + y, h + 7, 35 + y, h + 8, 37 + y, h - 7, 37 + y)
+  if (black) s.line(P, h - 7, 37 + y, h, 37 + y, h + 7, 37 + y)
+  s.line(t, h - 8, 38 + y, h - 1, 39 + y, h + 9, 38 + y)
+  s.line(P, h - 6, 35 + y, h - 3, 32 + y, h - 1, 32 + y)
+  // A swept brush crest catches the light along its spine.
+  const tail = h - 8 - step * 2
+  orb(s, h, 30 + y, 3, 2, false)
+  s.shape(
+    black ? tone(0.36) : P,
+    h - 2,
+    29 + y,
+    tail + 4,
+    22 + y,
+    tail,
+    24 + y,
+    tail - 3,
+    27 + y,
+    tail - 2,
+    20 + y,
+    tail + 2,
+    16 + y,
+    h - 1,
+    13 + y,
+    h + 4,
+    17 + y,
+    h + 3,
+    24 + y,
+    h + 1,
+    29 + y,
+  )
+  s.line(t, h, 27 + y, h, 21 + y, tail + 4, 19 + y, tail + 1, 21 + y)
+  s.dot(h + 1, 24 + y, t)
+}
+
+// A separate three-quarter pose for the instant the soldiers face off.
+// Bend the forward knee under the visor, and let the plume trail behind.
+function guard(s: Surface, { black, step, strike: q }: Pose) {
+  const x = 39 + Math.round(q * 8),
+    y = 32 + Math.round(q * 7)
+  const c = black ? K : P,
+    t = 1 - c
+  for (const d of [-1, 1]) {
+    const shoe = 40 + d * (11 + 5 * q) + step * 3
+    const knee = shoe + 4
+    const z = 99 + d - Math.max(0, 6 * step * d)
+    limb(s, 40 + d * 4, 71, 5, knee, 82, 4, true)
+    limb(s, knee, 82, 4, shoe, z - 4, 4, false)
+    orb(s, knee, 82, 5, 4, black)
+    s.shape(P, shoe - 4, z - 5, shoe + 3, z - 7, shoe + 9, z - 3, shoe + 9, z, shoe - 4, z)
+    s.line(K, shoe + 3, z - 5, shoe + 4, z - 2)
+  }
+  limb(s, x + 7, y + 19, 5, 56, 63, 4, true)
+  s.shape(c, 29, 63, 49, 63, 55, 75, 38, 79, 24, 76)
+  s.line(t, 26, 74, 38, 76, 52, 73)
+  s.poly(K, 28, 63, 50, 63, 51, 69, 38, 72, 27, 69)
+  s.rect(45, 67, 5, 3, P)
+  limb(s, x, y + 18, 11, 40, 58, 9, black)
+  s.line(t, x + 9, y + 20, 47, 63, 43, 65)
+  const hx = 57 + q * 3,
+    hy = 60 - q * 3 - step
+  pike(s, hx, hy, q)
+  orb(s, hx, hy, 4, 5, black)
+  s.line(t, hx - 3, hy, hx + 2, hy)
+  const elbow = x - 12 - 5 * q
+  limb(s, x - 9, y + 20, 5, elbow, 63, 4, black)
+  limb(s, elbow, 63, 4, x - 2, 65, 4, black)
+  orb(s, x - 1, 65, 4, 4, false)
+  orb(s, x - 8, y + 17, 9, 7, black)
+  s.line(t, x - 16, y + 17, x - 11, y + 21, x - 4, y + 21)
+  orb(s, x + 1, y, 10, 10, black)
+  s.shape(P, x - 3, y + 1, x + 10, y - 1, x + 14, y + 6, x + 8, y + 13, x, y + 10)
+  s.poly(K, x - 2, y + 2, x + 10, y, x + 11, y + 2, x + 1, y + 4)
+  for (let i = 2; i <= 10; i += 3) s.line(K, x + i, y + 6, x + i + 1, y + 9)
+  orb(s, x - 3, y + 3, 2, 2, false)
+  s.line(t, x - 8, y, x - 6, y - 4, x - 2, y - 6, x + 4, y - 6)
+  s.shape(
+    c,
+    x - 3,
+    y - 9,
+    x - 9,
+    y - 15,
+    x - 16,
+    y - 14,
+    x - 22,
+    y - 9,
+    x - 19,
+    y - 18,
+    x - 13,
+    y - 22,
+    x - 5,
+    y - 21,
+    x + 2,
+    y - 16,
+    x + 1,
+    y - 9,
+  )
+  s.line(t, x - 1, y - 13, x - 7, y - 18, x - 13, y - 19, x - 17, y - 16)
+  orb(s, x - 1, y - 10, 3, 2, false)
 }
 
 // A garment is turned around its spine with an elliptical hem. The folds
@@ -111,8 +225,8 @@ function drape(s: Surface, { black, step }: Pose, profile: number[][], folds: nu
         const u = i / r,
           z = Math.sqrt(1 - u * u)
         const pleat = Math.sin(folds * u * Math.PI + 0.06 * y)
-        const light = 0.75 * z - 0.52 * u + (folds ? 0.29 * pleat : 0)
-        const ink = black ? tone((light - 0.76) * 1.05) : tone(0.4 + light)
+        const light = 0.77 * z - 0.54 * u + (folds ? 0.38 * pleat : 0)
+        const ink = black ? tone((light - 0.85) * 1.2) : tone(0.32 + light)
         s.dot(40 + i + sway, y + Math.round(4 * z), r - Math.abs(i) < 1 ? K : ink)
       }
     }
@@ -130,76 +244,98 @@ function hem(s: Surface, r: number, step: number, spotted: boolean) {
   }
 }
 
-function portrait(s: Surface, back: boolean, beard: boolean) {
-  // Face framed by rolls of hair falling behind the ears.
-  orb(s, 40, 29, 12, 13, true)
-  for (const d of [-1, 1]) {
-    for (let j = 0; j < 3; j++) orb(s, 40 + d * (10 + (j % 2)), 27 + j * 5, 4, 5, true)
-  }
-  if (back) {
-    s.oval(40, 30, 12, 10, K)
-    for (let i = -1; i <= 1; i++) {
-      const x = 40 + i * 6
-      s.line(P, x - 2, 29, x + 1, 31, x, 35, x - 2, 37, x, 39)
-      s.line(P, x - 1, 29, x + 2, 31, x + 1, 35)
+// Heads are inked at their displayed resolution. Leave a pixel of paper
+// around an eye or a mouth so its expression survives the board pattern.
+function kingFace(s: Surface) {
+  s.oval(40, 29, 15, 14, K)
+  for (const d of [-1, 1])
+    for (let i = 0; i < 3; i++) {
+      const x = 40 + d * (12 + (i % 2)),
+        y = 26 + i * 6
+      orb(s, x, y, 5, 5, true)
+      s.line(P, x - 2, y + 1, x, y + 2, x + 2, y, x + 1, y - 1)
+    }
+  s.shape(P, 31, 21, 49, 21, 51, 29, 49, 35, 42, 42, 33, 36, 30, 27)
+  s.poly(tone(0.53), 31, 22, 35, 22, 33, 28, 35, 32, 31, 31)
+  s.line(K, 33, 26, 36, 25, 41, 27, 43, 27, 47, 25, 49, 26)
+  s.rect(37, 28, 2, 2)
+  s.rect(46, 28, 2, 2)
+  s.line(K, 42, 27, 45, 32, 43, 33, 40, 33)
+  s.line(K, 33, 30, 36, 31, 37, 31)
+  // Two curls of swept moustache and a forked beard.
+  const beard = [29, 32, 35, 36, 41, 34, 48, 36, 52, 32, 51, 43, 47, 49, 45, 47, 41, 55, 35, 47, 34, 49, 30, 42]
+  s.shape(P, ...beard)
+  s.poly(tone(0.52), 30, 35, 34, 41, 39, 49, 35, 45, 34, 47, 31, 41)
+  s.poly(K, 32, 38, 36, 38, 40, 34, 43, 34, 48, 37, 51, 36, 49, 39, 45, 38, 42, 36, 38, 39, 35, 40)
+  s.line(K, 39, 40, 42, 39, 45, 40)
+  s.line(K, 37, 42, 38, 46)
+  s.line(K, 47, 41, 45, 44, 44, 46)
+  s.line(K, 41, 44, 41, 49)
+}
+
+function queenFace(s: Surface, back: boolean, black: boolean) {
+  // A fall of pale ringlets below the circlet.
+  if (!black && back) {
+    s.shape(P, 27, 20, 53, 20, 54, 33, 51, 40, 45, 44, 35, 44, 28, 39, 26, 33)
+    for (let i = -2; i <= 2; i++) {
+      const x = 40 + 5 * i
+      s.line(K, x, 26, x - 2, 31, x + 1, 35, x - 1, 40, x - 3, 41)
+      s.line(tone(0.4), x + 1, 31, x + 3, 36, x + 2, 38)
     }
     return
   }
-  s.shape(P, 31, 23, 48, 22, 49, 30, 46, 37, 42, 40, 38, 40, 32, 34)
+  s.oval(40, 28, 13, 13, K)
   for (const d of [-1, 1]) {
-    const x = 40 + 4 * d
-    s.line(K, x - 2 * d, 28, x + d, 26, x + 3 * d, 27)
-    s.rect(x - 1, 29, 2, 2)
-    s.line(K, x - d, 29, x + d, 29)
-    if (!beard) orb(s, 40 + d * 11, 37, 2, 3, false)
+    for (let i = 0; i < 3; i++) {
+      const x = 40 + d * (11 - (i % 2)),
+        y = 25 + 5 * i
+      s.oval(x, y, 4, 5, K)
+      s.line(P, x - 2, y, x, y - 2, x + 2, y - 1)
+    }
   }
-  s.line(K, 40, 29, 39, 33, 41, 33)
-  if (!beard) {
-    s.line(K, 37, 35, 39, 36, 42, 36, 44, 35)
-    s.dot(40, 37)
+  if (back) {
+    for (let i = -2; i <= 2; i++) {
+      const x = 40 + 4 * i
+      s.line(P, x - 1, 26, x + 1, 28, x, 31, x - 2, 34)
+      s.dot(x - 1, 35, P)
+    }
     return
   }
-  s.shape(
-    P,
-    30,
-    30,
-    35,
-    35,
-    40,
-    34,
-    45,
-    35,
-    49,
-    30,
-    49,
-    40,
-    47,
-    44,
-    46,
-    42,
-    44,
-    48,
-    43,
-    46,
-    40,
-    52,
-    36,
-    47,
-    35,
-    43,
-    34,
-    45,
-    31,
-    40,
-  )
-  s.line(K, 34, 38, 38, 36, 40, 37, 42, 36, 46, 38)
-  s.line(K, 38, 39, 42, 39)
-  s.line(K, 34, 39, 36, 42)
-  s.line(K, 40, 43, 40, 47)
-  s.line(K, 46, 39, 44, 43)
+  s.shape(P, 33, 23, 38, 24, 44, 21, 50, 25, 49, 32, 44, 39, 41, 40, 35, 36, 32, 31)
+  s.line(K, 31, 29, 34, 27, 38, 27)
+  s.line(K, 43, 27, 46, 26, 49, 27)
+  // Arched brows and side glance.
+  s.line(K, 34, 29, 36, 30, 39, 30)
+  s.line(K, 44, 30, 47, 29, 48, 28)
+  s.dot(38, 31)
+  s.dot(46, 30)
+  s.line(K, 42, 29, 43, 33, 41, 33)
+  s.line(K, 39, 35, 42, 36, 45, 35)
+  s.rect(41, 37, 2, 1)
+  for (const x of [30, 52]) orb(s, x, 35, 2, 3, false)
 }
 
-function crown(s: Surface, king: boolean) {
+// A long nose above a worried, clean-shaven chin and tiny round lenses.
+function bishopFace(s: Surface) {
+  s.oval(40, 31, 12, 14, K)
+  s.shape(P, 31, 22, 49, 21, 50, 35, 47, 40, 44, 43, 38, 42, 34, 39, 32, 34)
+  s.poly(tone(0.56), 31, 25, 35, 26, 35, 34, 40, 41, 36, 39, 33, 34)
+  s.oval(30, 31, 3, 4, P, K)
+  s.line(K, 33, 26, 35, 25, 38, 25)
+  s.line(K, 44, 25, 47, 25, 49, 27)
+  s.line(K, 29, 30, 49, 30)
+  for (const x of [37, 47]) {
+    s.oval(x, 30, 4, 4, K)
+    s.oval(x, 30, 3, 3, P)
+    s.rect(x, 29, 2, 2, K)
+  }
+  s.shape(P, 41, 29, 44, 33, 46, 35, 42, 36, 40, 35)
+  s.line(K, 39, 39, 42, 38, 45, 38)
+  s.line(K, 31, 32, 32, 34)
+  s.line(P, 29, 27, 28, 31, 29, 35, 32, 36)
+}
+
+function crown(s: Surface, king: boolean, silver: boolean) {
   if (king) {
     s.oval(40, 16, 16, 10, K)
     for (const d of [-1, 1]) {
@@ -207,6 +343,12 @@ function crown(s: Surface, king: boolean) {
         const x = 40 + w * d
         s.line(P, 40 + 2 * d, 8, x - 3 * d, 10, x, 13, x, 16, x - 3 * d, 20)
         s.line(P, 40 + 3 * d, 8, x - 2 * d, 10, x + d, 13, x + d, 16, x - 2 * d, 20)
+      }
+    }
+    if (silver) {
+      for (const d of [-1, 1]) {
+        s.line(P, 40 + 9 * d, 10, 40 + 11 * d, 13, 40 + 11 * d, 17, 40 + 10 * d, 18)
+        s.line(P, 40 + 2 * d, 10, 40 + 3 * d, 13, 40 + 3 * d, 17)
       }
     }
     s.rect(38, 1, 4, 9)
@@ -222,130 +364,160 @@ function crown(s: Surface, king: boolean) {
   for (let i = -2; i <= 2; i++) s.oval(40 + i * 5, 22, i === 0 ? 3 : 2, i === 0 ? 3 : 2, P, K)
 }
 
-// The king's heavy mantle closes at the breast. The queen wears a standing
-// collar and a fitted gown with a long braid tied in a ribbon.
-function monarch(s: Surface, p: Pose, king: boolean) {
+// The velvet mantle hangs in a single long sweep at the back. In front,
+// two broad rolls of ermine frame the hands beneath the beard.
+function king(s: Surface, p: Pose) {
   const { black, back, step, strike } = p
-  const contrast = black ? P : K
-  const r = king ? 24 : 20
-  hem(s, r, step, true)
+  const trim = black ? P : K
+  hem(s, 24, step, true)
+  for (const d of [-1, 1]) {
+    const ex = 40 + (back ? 20 : 19) * d,
+      ey = (back ? 60 : 57) + step * d - 7 * (d === 1 ? strike : 0)
+    limb(s, 40 + 16 * d, 42, 8, ex, ey, 7, black)
+    s.line(trim, ex + 4 * d, ey - 6, ex + 2 * d, ey - 3, ex + 3 * d, ey + 1)
+    if (back) {
+      orb(s, ex - d, ey + 4, 6, 5, false)
+      s.line(K, ex - 5, ey + 1, ex, ey + 2, ex + 5, ey)
+    }
+  }
   drape(
     s,
     p,
-    king
-      ? [
-          [35, 13],
-          [43, 18],
-          [58, 17],
-          [75, 16],
-          [83, 17],
-          [92, 22],
-        ]
-      : [
-          [35, 10],
-          [44, 13],
-          [57, 8],
-          [63, 12],
-          [68, 12],
-          [78, 10],
-          [86, 13],
-          [92, 18],
-        ],
-    king ? 0 : 3,
+    [
+      [35, 13],
+      [44, 22],
+      [52, 22],
+      [62, 17],
+      [71, 15],
+      [82, 16],
+      [92, 21],
+    ],
+    0,
   )
   for (const d of [-1, 1]) {
-    const x = 40 + (king ? 18 : 15) * d
-    const reach = d === 1 ? strike : 0
-    const ex = x + 2 * d + reach * 3,
-      ey = 56 + step * d - 8 * reach
-    limb(s, x, 44, 6, ex, ey, king ? 6 : 4, black)
-    if (!king) {
-      orb(s, x, 42, 7, 8, black)
-      s.line(contrast, x - 4, 47, x, 49, x + 4, 47)
-    }
-    if (!back) {
-      const hx = 40 + d * (king ? 5 : 10) + reach * 22,
-        hy = king ? 56 - 18 * reach : 54 - 25 * reach
-      limb(s, ex, ey, king ? 7 : 5, hx, hy, 5, black)
-      const cuffX = hx + (ex - hx) * 0.42,
-        cuffY = hy + (ey - hy) * 0.42
-      orb(s, cuffX, cuffY, 6, 6, false)
-      if (d === 1 && strike && king) {
-        const xx = hx + 6 * strike
-        for (const i of [-1, 1, 0]) s.line(i ? K : P, hx - 4 + i, hy + 10, xx + i, hy - 14)
-        orb(s, xx, hy - 14, 6, 6, true)
-        s.rect(xx - 3, hy - 15, 7, 2, P)
-        s.rect(xx - 1, hy - 17, 2, 7, P)
+    if (back) {
+      const hemX = 40 + step * 4 + 17 * d
+      // The cloak falls over the sleeves, then gathers at the waist.
+      s.line(trim, 40 + 18 * d, 52, 40 + 16 * d, 56, 40 + 14 * d, 66, 40 + 14 * d, 72)
+      s.line(black ? tone(0.36) : tone(0.48), 40 + 15 * d, 54, 40 + 11 * d, 66, 40 + 11 * d, 76, hemX, 91)
+    } else {
+      const bend = 40 + step * 4
+      for (let i = 6; i >= 0; i--) {
+        const r = d * i
+        s.line(
+          i === 0 || i === 6 ? K : P,
+          40 + d * 10 + r,
+          40,
+          40 + r,
+          58,
+          40 + d * 2 + r,
+          74,
+          bend + 6 * d + r,
+          86,
+          bend + d * 12 + r,
+          93,
+        )
       }
-      orb(s, hx, hy, 5, 5, false)
-      s.line(K, hx - 2, hy, hx + 2, hy + 1)
     }
   }
-  if (king) {
-    if (back) {
-      // One large light-catching plane across his back.
-      drape(
-        s,
-        p,
-        [
-          [33, 12],
-          [42, 21],
-          [52, 20],
-          [61, 17],
-          [75, 15],
-          [83, 17],
-          [91, 22],
-        ],
-        0,
-      )
-    } else {
-      for (const d of [-1, 1]) {
-        for (let i = 0; i < 4; i++)
-          s.line(
-            i === 0 || i === 3 ? K : P,
-            40 + d * (8 + i),
-            43,
-            40 + d * (1 + i),
-            62,
-            40 + d * (4 + i),
-            79,
-            40 + step * 4 + d * (13 + i),
-            92,
-          )
-      }
+  orb(s, 40, 38, 24, 10, false)
+  for (let i = -4; i <= 4; i++) {
+    const x = 40 + i * 5,
+      y = 44 - Math.round((i * i) / 3)
+    s.line(K, x, y - 1, x + 1, y + 1)
+  }
+  if (back) {
+    s.oval(40, 28, 14, 11, K)
+    for (let i = -2; i <= 2; i++) {
+      const x = 40 + 5 * i
+      s.line(P, x - 1, 28, x + 1, 31, x, 33, x - 2, 32)
     }
-    orb(s, 40, 39, 23, 9, false)
-    for (let i = -4; i <= 4; i++) {
-      const x = 40 + i * 5,
-        y = 44 - Math.round((i * i) / 3)
-      s.line(K, x, y - 1, x + 1, y + 1)
+    s.shape(P, 17, 38, 21, 34, 30, 35, 40, 36, 54, 34, 61, 35, 64, 39, 60, 46, 52, 49, 41, 50, 28, 49, 20, 46)
+    for (let i = -3; i <= 3; i++) {
+      const x = 40 + i * 6,
+        y = 44 - Math.round((i * i) / 2)
+      s.poly(K, x - 1, y + 1, x, y - 2, x + 1, y + 1)
     }
   } else {
+    kingFace(s)
     for (const d of [-1, 1]) {
-      s.shape(P, 40, 44, 40 + 20 * d, 23, 40 + 17 * d, 34, 40 + 13 * d, 41, 40 + 5 * d, 46, 40, 47)
-      for (let k = 0; k < 3; k++) s.line(K, 40 + d * (17 - k * 4), 29 + k * 4, 40 + d * (13 - k * 4), 37 + k * 3)
+      const reach = d === 1 ? strike : 0
+      const x = 40 + d * (5 + 22 * reach),
+        y = 55 + d - 18 * reach
+      const elbow = 40 + 19 * d
+      limb(s, elbow, 59 - reach * 9, 8, x, y, 6, black)
+      orb(s, x + 6 * d * (1 - 2 * reach), y + 2 + 4 * reach, 5, 6, false)
+      if (reach) {
+        const top = x + 6 * reach
+        for (const i of [-1, 1, 0]) s.line(i ? K : P, x - 4 + i, y + 10, top + i, y - 14)
+        orb(s, top, y - 14, 6, 6, true)
+        s.rect(top - 3, y - 15, 7, 2, P)
+        s.rect(top - 1, y - 17, 2, 7, P)
+      }
+      orb(s, x, y, 4, 4, false)
+      s.line(K, x - 2, y, x + 2, y + d)
     }
-    s.line(contrast, 32, 58, 40, 60, 48, 58)
-    for (let y = 65; y < 90; y += 5) s.dot(40 + (step * (y - 55)) / 11, y, contrast)
+  }
+  crown(s, true, !black)
+}
+
+function queen(s: Surface, p: Pose) {
+  const { black, back, step, strike } = p
+  const t = black ? P : K
+  hem(s, 20, step, true)
+  // Flared train of brocade and the long point of the bodice.
+  drape(
+    s,
+    p,
+    [
+      [33, 9],
+      [42, 13],
+      [50, 10],
+      [55, 8],
+      [62, 13],
+      [70, 13],
+      [79, 11],
+      [86, 13],
+      [92, 18],
+    ],
+    3,
+  )
+  const swing = 4 * step
+  for (const d of [-1, 1]) {
+    s.line(t, 40 + d * 7, 58, 40 + d * 10, 66, 40 + d * 8 + swing, 79, 40 + d * 13 + swing, 91)
+    s.line(t, 40, 60, 40 + d * 8, 56)
+    const reach = d === 1 ? strike : 0
+    const elbow = 40 + 19 * d + reach * 5,
+      y = 54 + 4 * d + step * d - 12 * reach
+    const hand = back ? 40 + d * 12 : 40 + d * (5 + 27 * reach)
+    const hy = back ? 60 + 2 * d : 54 - d * 4 - 19 * reach
+    limb(s, 40 + 13 * d, 42, 5, elbow, y, 4, black)
+    orb(s, 40 + d * 14, 41, 7, 7, black)
+    s.line(t, 40 + d * 10, 44, 40 + d * 14, 46, 40 + d * 18, 44)
+    limb(s, elbow, y, 4, hand, hy, 3, black)
+    orb(s, hand, hy, 4, 4, false)
+    s.line(K, hand - 2, hy - 1, hand + 1, hy)
+  }
+  for (const d of [-1, 1]) {
+    s.shape(P, 40, 44, 40 + 22 * d, 24, 40 + 19 * d, 35, 40 + 13 * d, 41, 40 + 4 * d, 46, 40, 48)
+    for (let k = 0; k < 4; k++) s.line(K, 40 + d * (19 - k * 4), 29 + k * 4, 40 + d * (15 - k * 4), 37 + k * 3)
+  }
+  queenFace(s, back, black)
+  if (back) {
+    // The braid follows the hip with a lag, ending in a velvet bow.
+    let x = 40
+    for (let i = 0; i < 9; i++) {
+      x = 39 + 2 * (i % 2) + 4 * Math.sin(i * 0.51 - step * 0.65)
+      const y = 37 + 3 * i
+      s.oval(x, y, i < 5 ? 4 : 3, 3, black ? K : P, K)
+      s.line(t, x - 2, y, x + 1, y - 1)
+    }
+    s.poly(K, x - 5, 61, x, 64, x + 6, 61, x + 5, 68, x, 65, x - 5, 68)
+    s.line(P, x - 2, 64, x + 2, 64)
+  } else {
     orb(s, 40, 46, 3, 4, false)
   }
-  if (king && back) {
-    s.oval(40, 31, 13, 12, K)
-    orb(s, 40, 38, 22, 7, false)
-    for (let i = -3; i <= 3; i++) s.line(K, 40 + i * 5, 41 - Math.abs(i), 41 + i * 5, 43 - Math.abs(i))
-  } else portrait(s, back, king)
-  if (back && !king) {
-    for (let i = 0; i < 8; i++) {
-      const x = 39 + 2 * (i % 2) + (step * i) / 3,
-        y = 39 + 3 * i
-      s.oval(x, y, 4 - Math.floor(i / 4), 3, K)
-      s.line(P, x - 2, y, x + 1, y - 1)
-    }
-    const x = 40 + step * 3
-    s.poly(K, x - 6, 61, x, 63, x + 6, 61, x + 5, 68, x, 65, x - 5, 68)
-    s.line(P, x - 2, 64, x + 2, 64)
-  }
-  crown(s, king)
+  crown(s, false, !black)
 }
 
 export function crozier(strike: number) {
@@ -356,7 +528,13 @@ function prelate(s: Surface, p: Pose) {
   const { black, back, step, strike } = p
   const c = black ? K : P,
     trim = black ? P : K
-  hem(s, 18, step, false)
+  for (const d of [-1, 1]) {
+    const z = Math.min(100, 99 + step * d * 6)
+    const x = 40 + d * 10 + step * 2
+    s.rect(x - 4, 81, 9, z - 83)
+    orb(s, x + d, z - 3, 6, 3, black)
+    s.line(trim, x - 4, z - 2, x + 4, z - 2)
+  }
   drape(
     s,
     p,
@@ -364,13 +542,19 @@ function prelate(s: Surface, p: Pose) {
       [38, 13],
       [55, 13],
       [71, 14],
-      [92, 16],
+      [84, 17],
     ],
     5,
   )
-  for (let i = -3; i <= 3; i++) {
-    const x = 40 + i * 4
-    s.line(trim, x, 69, x + step * 4, 94 - Math.abs(i))
+  for (let u = -17; u <= 17; u++) {
+    const y = 88 - Math.floor((u * u) / 63)
+    s.line(K, 40 + step * 3 + u, y - 2, 40 + step * 3 + u, y)
+    s.dot(40 + step * 3 + u, y - 1, P)
+  }
+  for (let i = -2; i <= 2; i++) {
+    const x = 40 + i * 6
+    s.line(trim, x, 66, x - 1, 76, x + step * 3, 86 - Math.abs(i))
+    s.line(trim, x + 2, 71, x + 1, 78, x + 1 + step * 3, 84 - Math.abs(i))
   }
   for (const d of [-1, 1]) {
     const x = 40 + d * 15,
@@ -380,27 +564,35 @@ function prelate(s: Surface, p: Pose) {
   // A cope with a pointed orphrey falls over the pleated alb.
   for (let u = -18; u <= 18; u++) {
     const z = Math.sqrt(1 - (u / 18) ** 2)
-    const hemline = Math.round(62 + 11 * z - 0.15 * Math.abs(u))
+    const hemline = Math.round(64 + 8 * z - 0.27 * u + 2 * Math.sin(u * 0.63))
     const start = Math.round(39 - 6 * z)
     for (let i = start; i <= hemline; i++) {
       const edge = hemline - i
-      const light = z * 0.8 - u / 28
+      const light = z * 0.7 - u / 29 + 0.19 * Math.cos((u + i * 0.1) * 0.61)
       const fill = tone(black ? light - 0.76 : light + 0.41)
       s.dot(40 + u, i, edge === 1 ? c : edge < 4 || Math.abs(u) === 18 ? trim : fill)
     }
   }
   if (back) {
-    s.line(trim, 25, 48, 28, 60, 40, 69, 52, 60, 55, 48)
     for (const d of [-1, 1]) {
-      const x = 40 + 5 * d,
-        y = d === 1 ? 58 : 54
-      s.shape(P, x - 3, 21, x + 3, 21, x + 3 + step, y - 2, x + step, y, x - 3 + step, y - 2)
-      s.line(K, x, 28, x + step, y - 5)
+      s.line(trim, 40 + 16 * d, 41, 40 + 13 * d, 48, 40 + 14 * d, 56, 40 + 13 * d, 62 - 4 * d)
+      s.line(trim, 40 + 10 * d, 47, 40 + 11 * d, 57, 40 + 8 * d, 64 - 3 * d)
+    }
+    s.oval(40, 32, 11, 5, K)
+    s.oval(40, 31, 9, 4, P)
+    s.line(trim, 40, 57, 40, 67)
+    s.rect(37, 60, 7, 2, trim)
+    for (const d of [-1, 1]) {
+      const x = 40 + 6 * d,
+        y = d === 1 ? 56 : 61
+      const dx = step * 2 + d
+      s.shape(P, x - 3, 21, x + 3, 21, x + 3 - d, 38, x + 3 + dx, y - 2, x + dx, y, x - 3 + dx, y - 2, x - 3 - d, 38)
+      s.rect(x - 3 + dx, y - 5, 7, 1, K)
     }
   } else {
     s.rect(37, 48, 6, 24, trim)
     s.rect(39, 48, 2, 22, c)
-    portrait(s, false, true)
+    bishopFace(s)
     limb(s, 24, 56, 6, 34, 61, 5, black)
     orb(s, 34, 60, 5, 5, false)
     orb(s, 40, 59, 5, 4, false)
@@ -412,8 +604,13 @@ function prelate(s: Surface, p: Pose) {
   s.poly(tone(black ? 0.34 : 0.56), 40, 3, 51, 15, 52, 23, 48, 21, 46, 14)
   s.rect(26, 21, 29, 5, K)
   s.rect(28, 22, 25, 2, P)
-  s.rect(38, 8, 4, 12, trim)
-  s.rect(34, 12, 12, 3, trim)
+  if (!back) {
+    s.rect(38, 8, 4, 12, trim)
+    s.rect(34, 12, 12, 3, trim)
+  } else {
+    s.line(trim, 29, 18, 40, 5, 50, 18)
+    s.line(trim, 32, 18, 40, 9, 47, 18)
+  }
   // A crozier swings forward from the hand.
   const { x, y } = crozier(strike)
   for (const i of [-1, 1, 0]) s.line(i ? K : P, 60 + i, 92 - 9 * strike, x + i, y)
@@ -434,8 +631,8 @@ const cels = {
   rook: tower,
   knight: rider,
   bishop: prelate,
-  queen: (s: Surface, p: Pose) => monarch(s, p, false),
-  king: (s: Surface, p: Pose) => monarch(s, p, true),
+  queen,
+  king,
 }
 
 export function sprite(role: Role, pose: Pose) {

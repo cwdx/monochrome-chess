@@ -23,6 +23,7 @@
         user-select: none;
       }
       #terminal {
+        container-type: inline-size;
         --term-bg: black;
         --term-row-height: 16px;
         --term-font-size: 16px;
@@ -48,6 +49,14 @@
         height: 100% !important;
         image-rendering: pixelated;
         image-rendering: crisp-edges;
+      }
+      /* Below 1:1, dropping a whole pixel column can erase a face or a staff. */
+      @media (max-resolution: 1dppx) {
+        @container (width < 640px) {
+          #terminal .term-image {
+            image-rendering: auto;
+          }
+        }
       }
     </style>
   </head>

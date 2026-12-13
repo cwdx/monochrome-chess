@@ -12,6 +12,7 @@ import { center, file, hit, orient, project, row, W, H } from './projection.ts'
 import { Scene } from './scene.ts'
 import { sprite } from './sprites.ts'
 import { CLEAR } from './ink.ts'
+import { samples } from './examples.ts'
 
 function play(game: Game, ...moves: string[]) {
   for (const uci of moves) {
@@ -115,14 +116,23 @@ test('every step and strike has space around it for its one-pixel outline', () =
   for (const role of ROLES)
     for (const back of [false, true])
       for (const black of [false, true]) {
-        for (const strike of back ? [0] : [0, 0.25, 0.5, 0.75, 1]) {
-          for (const step of strike ? [0] : [-1, 0, 1]) {
-            const { bits, width } = sprite(role, { back, black, step, strike })
-            for (let i = 0; i < bits.length; i++) {
-              if (bits[i] === CLEAR) continue
-              const x = i % width,
-                y = Math.floor(i / width)
-              assert.ok(x >= 2 && x <= 92 && y >= 1 && y <= 100, role)
+        const phases = [0, 0.25, 0.5, 0.75, 1]
+        for (const strike of back ? [0] : phases) {
+          for (const step of strike ? [0] : [-1, -0.5, 0, 0.5, 1]) {
+            const poses =
+              role === 'rook'
+                ? (strike ? [1] : phases).map((awake) => ({ awake }))
+                : role === 'pawn'
+                  ? [{ profile: true }, { profile: false }]
+                  : [{}]
+            for (const pose of poses) {
+              const { bits, width } = sprite(role, { back, black, step, strike, ...pose })
+              for (let i = 0; i < bits.length; i++) {
+                if (bits[i] === CLEAR) continue
+                const x = i % width,
+                  y = Math.floor(i / width)
+                if (x < 2 || x > 92 || y < 1 || y > 100) assert.fail(role + ' at ' + [x, y, step, strike])
+              }
             }
           }
         }
@@ -153,6 +163,42 @@ test('motion clocks can seek or replay through approach, attack, fall and arriva
   assert.deepEqual(s.paint(game, false, seq, t + 360).bits, a)
 })
 
+test('rook unfolds before travel, stays awake at impact and returns to stone on arrival', () => {
+  const g = new Game()
+  g.pos = Chess.fromSetup(parseFen('k7/8/8/3p4/8/8/3R4/6K1 w - - 0 1').unwrap()).unwrap()
+  const capture = play(g, 'd2d5')
+  const seq = sequence(capture, true)
+  const { travel, duration } = seq
+  const at = (elapsed: number) => sample(seq, elapsed)
+  assert.equal(at(100).progress, 0)
+  assert.deepEqual(
+    [0, 100, 200, travel, travel + 390, duration - 100, duration].map((ms) => at(ms).awake),
+    [0, 0.5, 1, 1, 1, 0.5, 0],
+  )
+  assert.ok(at(travel - 100).progress < 1)
+  assert.equal(at(travel).progress, 1)
+  const flat = sequence(capture, true, true)
+  assert.equal(sample(flat, flat.travel / 2).awake, 0)
+})
+
+test('falls, spells and transformations redraw exactly when scrubbed backwards', () => {
+  const scene = new Scene()
+  for (const [board, from] of samples) {
+    const g = new Game()
+    g.pos = Chess.fromSetup(parseFen(board + ' w - - 0 1').unwrap()).unwrap()
+    const seq = sequence(play(g, from + 'd5'), true)
+    const frame = (t: number) => scene.paint(g, false, seq, t).bits.slice()
+    const times = [seq.travel + 365, seq.travel + 575, seq.travel + 740]
+    const frames = times.map(frame)
+    assert.deepEqual(frame(seq.duration), scene.paint(g).bits)
+    for (let i = times.length - 1; i >= 0; i--) {
+      assert.ok(frames[i].every((n) => n === 0 || n === 1))
+      assert.deepEqual(frame(times[i]), frames[i])
+      assert.notDeepEqual(frames[i], frames[(i + 1) % times.length])
+    }
+  }
+})
+
 test('knight leap, en passant and both castling paths', () => {
   const knight = sequence(play(new Game(), 'g1f3'), true)
   assert.equal(sample(knight, knight.travel / 2).leap, 1)
@@ -169,6 +215,8 @@ test('knight leap, en passant and both castling paths', () => {
     assert.equal(seq.actor.to, sq(end))
     assert.equal(seq.rook!.to, sq(rook))
     assert.equal(seq.duel, false)
+    assert.equal(sample(seq, seq.travel / 2).awake, 1)
+    assert.equal(sample(seq, seq.travel).awake, 0)
   }
 })
 

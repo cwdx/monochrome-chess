@@ -20,9 +20,10 @@ export function sequence({ pos, move }: Game['history'][number], battles: boolea
   const actor: Leg = { from, to: castle ? kingCastlesTo(piece.color, side) : to, piece }
   const rook = castle ? { from: to, to: rookCastlesTo(piece.color, side), piece: target } : undefined
   const distance = Math.hypot(file(from) - file(actor.to), row(from) - row(actor.to))
-  const travel = flat ? 165 + Math.round(distance * 20) : 270 + Math.round(distance * 100)
+  const unfold = !flat && (rook || piece.role === 'rook') ? 200 : 0
+  const travel = flat ? 165 + Math.round(distance * 20) : 270 + Math.round(distance * 100) + 2 * unfold
   const duel = !flat && battles && victim !== undefined
-  return { actor, rook, victim, travel, duel, duration: travel + (duel ? 1050 : 0) }
+  return { actor, rook, victim, flat, travel, unfold, duel, duration: travel + (duel ? 1050 : 0) }
 }
 
 export type Sequence = ReturnType<typeof sequence>
@@ -35,7 +36,12 @@ function part(t: number, length: number) {
 // earlier frames, including the moment a defending piece leaves the board.
 export function sample(seq: Sequence, elapsed: number) {
   const t = elapsed - seq.travel
-  const progress = part(elapsed, seq.travel)
+  // A capturing rook folds on the last step of the duel. A quiet move
+  // (including castling) reserves that time at the end of the walk.
+  const walking = seq.travel - (seq.duel ? 1 : 2) * seq.unfold
+  const path = part(elapsed - seq.unfold, walking)
+  const progress = seq.flat ? path : path * path * (3 - 2 * path)
+  const awake = seq.unfold ? Math.round(4 * part(Math.min(elapsed, seq.duration - elapsed), seq.unfold)) / 4 : 0
   const phase =
     t < 0
       ? 'walk'
@@ -52,9 +58,11 @@ export function sample(seq: Sequence, elapsed: number) {
   const settle = part(t - 770, 280)
   const fall = seq.duel ? part(t - 410, 330) : 0
   const walk = phase === 'walk' || phase === 'settle'
-  const step = walk ? [0, 1, 0, -1][Math.floor(elapsed / 75) % 4] : 0
+  const strides = Math.max(1, Math.round(walking / 320))
+  const beat = phase === 'settle' ? settle : path * strides
+  const step = walk ? Math.round(2 * Math.sin(beat * 2 * Math.PI)) / 2 : 0
   const leap = seq.actor.piece.role === 'knight' ? Math.sin(progress * Math.PI) : 0
-  return { progress, phase, strike, settle, step, leap, fall, t }
+  return { progress, phase, strike, settle, step, leap, fall, t, awake }
 }
 
 export type Motion = ReturnType<typeof sample>
