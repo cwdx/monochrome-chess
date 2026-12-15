@@ -9,7 +9,7 @@ export default defineTool({
   description: 'Inspect a FEN and optionally follow up to six SAN moves on a copy. Returns legal moves and a shallow two-ply suggestion.',
   inputSchema: z.object({ fen: z.string().max(120), line: z.array(z.string().max(10)).max(6) }),
   execute({ fen, line }) {
-    const parsed = parseFen(fen).chain(Chess.fromSetup)
+    const parsed = parseFen(fen).chain(setup => Chess.fromSetup(setup))
     if (parsed.isErr || parsed.value.board.occupied.size() > 32) return { error: 'Invalid position' }
     const pos = parsed.value
     for (const san of line) {

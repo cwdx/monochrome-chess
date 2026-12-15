@@ -38,7 +38,7 @@ export default defineChannel({
       if (Number(headers.get('content-length')) > 4096) return new Response(null, { status: 413 })
       if (!admit(requestIp ?? 'local')) return new Response(null, { status: 429 })
       const body = input.safeParse(await request.json().catch(() => null))
-      if (!body.success || parseFen(body.data.fen).chain(Chess.fromSetup).isErr)
+      if (!body.success || parseFen(body.data.fen).chain(setup => Chess.fromSetup(setup)).isErr)
         return new Response(null, { status: 400 })
       const { thread, question, ...snapshot } = body.data
       const turn = await from(thread).send(question, {
