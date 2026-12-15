@@ -37,6 +37,16 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     quit = () => {}
   let press: { from: number; x: number; y: number; tapAgain: boolean } | undefined
   let drag: DragPreview | undefined
+  // A drop has already travelled to its destination. Keep a display-only
+  // position while choosing a promotion or waiting for the server to echo it.
+  let dropped: Game | undefined
+  function previewDrop(move: Game['history'][number]['move']) {
+    const copy = new Game()
+    copy.pos = g.pos.clone()
+    copy.pos.play(move)
+    if (g.promotion) copy.pos.board.set(move.to, { role: 'pawn', color: g.pos.turn })
+    dropped = copy
+  }
   const cancelDrag = () => { press = drag = undefined }
   function redrawInput() {
     dirty = true
@@ -46,6 +56,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     startAt: number | undefined,
     lastFrame = -1
   let shownClocks: string | undefined
+  let shownPanel = 0
   let cpuAt: number | undefined
 
   function command(k: string) {
@@ -54,6 +65,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     if (k === 'escape') {
       if (!menu.sheet || menu.sheet === 'lobby') fics?.cancelSeek()
       g.clearInput()
+      if (!fics?.awaitingMove) dropped = undefined
       menu.close()
       cursor = false
       return
@@ -66,9 +78,13 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       const promotion = promotions[k === 'enter' ? menu.role : k.length === 1 ? 'qrbn'.indexOf(k) : -1]
       if (promotion) {
         const previous = g.history.at(-1)
+        const move = { ...g.promotion, promotion }
         g.promote(promotion)
         menu.close()
-        if (previous !== g.history.at(-1)) begin()
+        if (dropped) {
+          if (fics?.awaitingMove) previewDrop(move)
+          else dropped = undefined
+        } else if (previous !== g.history.at(-1)) begin()
       }
       return
     }
@@ -189,10 +205,14 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   function select(square: number, snap = false) {
     if (g.flat || fics) motion = undefined
     const before = g.history.length
+    const from = g.selected
     g.choose(square)
     if (g.promotion) {
       menu.sheet = 'promote'
       menu.role = 0
+    }
+    if (snap && from !== undefined && (fics?.awaitingMove || (g.promotion && g.pos.turn === g.pos.board.get(from)?.color))) {
+      previewDrop({ from, to: square, promotion: g.promotion ? 'queen' : undefined })
     }
     if (before !== g.history.length && !snap) begin()
   }
@@ -233,7 +253,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
         return
       }
       const target = farEnough || drag ? dropTarget(x, y, from) : tapAgain ? from : undefined
-      const snap = !!drag && g.flat
+      const snap = farEnough || !!drag
       cancelDrag()
       if (target !== undefined) select(target, snap)
       onChanges?.()
@@ -317,9 +337,16 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     const tick = Math.floor(elapsed / (g.flat ? 24 : 40))
     const clocks = fics?.clocks()
     const clockKey = clocks && clocks.white + '/' + clocks.black + '/' + clocks.turn
-    if (dirty || clockKey !== shownClocks || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
+    const panelTick = desk?.tick(Date.now()) ?? 0
+    const repaint = dirty || clockKey !== shownClocks || minute !== now.getMinutes() || (motion && lastFrame !== tick)
+    if (repaint) {
       const board = desk?.board ?? g
-      scene.paint(board, !desk?.study && cursor, desk?.study ? undefined : motion, elapsed, desk?.study ? undefined : drag)
+      if (dropped && !g.promotion && !fics?.awaitingMove) dropped = undefined
+      if (dropped && !desk?.study) {
+        dropped.flat = g.flat
+        dropped.flip = g.flip
+        scene.paint(dropped)
+      } else scene.paint(board, !desk?.study && cursor, desk?.study ? undefined : motion, elapsed, desk?.study ? undefined : drag)
       menu.draw(scene, board, now, !desk?.study && !!motion, clocks, desk && { open: desk.open, study: !!desk.study })
       shownClocks = clockKey
       if (width !== menu.width(g)) {
@@ -327,6 +354,9 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
         onCrop?.(width)
       }
       scene.rgba(rgba)
+    }
+    if (repaint || panelTick !== shownPanel) {
+      shownPanel = panelTick
       if (desk?.open && expanded) {
         expanded.set(rgba)
         desk.draw(width).rgba(expanded.subarray(rgba.length))
@@ -388,9 +418,11 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       if (fics?.phase === 'playing' && menu.sheet === 'lobby') menu.close()
       if (!g.promotion && menu.sheet === 'promote') menu.close()
       if (press && (!g.canSelect() || g.selected !== press.from || !g.canPick(press.from))) cancelDrag()
-      if (g.history.at(-1) && previous !== g.history.at(-1)) {
-        if (!press) begin()
+      const last = g.history.at(-1)
+      if (last && previous !== last) {
+        if (!press && !(dropped && last.pos.turn === fics?.side)) begin()
       } else if (!g.history.length) motion = undefined
+      if (!fics?.awaitingMove && !g.promotion) dropped = undefined
       dirty = true
       redraw()
     },
@@ -406,6 +438,15 @@ export function start(flat = false, onCrop?: (width: number) => void, g = new Ga
   const opts = options(g, undefined, onCrop, onChanges, onMode, desk)
   const app = runApp(opts)
   const timer = setInterval(app.redraw, fics ? 100 : 15000)
+  if (desk) {
+    // Wake the terminal only for visible activity or a caret blink.
+    let tick = 0
+    const panelTimer = setInterval(() => {
+      const next = desk.tick(Date.now())
+      if (tick !== next) { tick = next; app.redraw() }
+    }, 125)
+    void app.done().then(() => clearInterval(panelTimer))
+  }
   opts.bindQuit(app.stop)
   void app.done().then(() => clearInterval(timer))
   return { ...app, invalidate: opts.invalidate, invoke: opts.invoke, sync: opts.sync, pointer: opts.pointer, setPortrait: opts.setPortrait }

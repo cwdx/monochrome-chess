@@ -2,126 +2,234 @@ import { evaluateStaticSpec, type Spec } from '@json-render/core'
 import { Surface, P, K, MID } from '../ink.ts'
 import { label, width } from '../font.ts'
 import { W } from '../projection.ts'
+import type { Activity } from './stream.ts'
 
 export const panelHeight = 160
+export const inputTop = 125
+export const inputRight = (visible: number) => (W + visible) / 2 - 164
 export type Action = [label: string, value: string]
-export type Line = { title: string; body: string; actions: Action[]; graph?: number[]; index?: number }
+export type Line = {
+  title: string; body: string; actions: Action[]; graph?: number[]; index?: number
+  question?: string; activity?: Activity; variation?: string[]; tool?: string; footer?: string
+}
 export type AudioSettings = { sounds: boolean; speech: boolean }
-export type PanelState = AudioSettings & { draft: string; mic: string; listening: boolean; partial: string; busy: boolean; page: number; focus: number }
+export type PanelState = AudioSettings & {
+  draft: string; mic: string; listening: boolean; partial: string; busy: boolean; page: number; focus: number
+  focused: boolean; start: number; end: number; backward: boolean; blinkAt: number
+  active?: boolean; preparing?: boolean; progress?: number
+}
 
-// The board is a Kitty image in a tui frame. Use json-render's framework-free
-// evaluator, then paint the resolved nodes with the very same bitmap alphabet.
+// Resolve a bounded catalog into the same one-bit Kitty surface as the board.
+// Buttons carry local action IDs only. Model text never becomes a command.
 export function specification(line: Line): Spec {
-  const children = ['text']
-  const elements: Spec['elements'] = {
-    root: { type: 'Stack', props: {}, children },
-    text: { type: 'Transcript', props: { title: line.title, body: line.body } },
-  }
-  if (line.graph) {
-    children.push('graph')
-    elements.graph = { type: 'Evaluation', props: { scores: line.graph, index: line.index } }
-  }
-  line.actions.forEach(([caption, command], i) => {
-    const key = 'action' + i
+  const children: string[] = []
+  const elements: Spec['elements'] = { root: { type: 'Stack', props: {}, children } }
+  const add = (key: string, type: string, props: Record<string, unknown>) => {
     children.push(key)
-    elements[key] = { type: 'Button', props: { caption, command } }
-  })
+    elements[key] = { type, props }
+  }
+  if (line.question) add('prompt','Question',{ text: line.question })
+  add('text','Transcript',{ title: line.title, body: line.body })
+  if (line.activity || line.tool) add('tool','ToolCall',{ ...line.activity, tool: line.tool })
+  if (line.footer) add('footer','Footer',{text:line.footer})
+  if (line.graph) add('graph','Evaluation',{ scores: line.graph, index: line.index })
+  if (line.variation?.length) add('line','Variation',{ moves: line.variation, index: line.index })
+  line.actions.forEach(([caption, command], i) => add('action' + i, 'Button', { caption, command }))
   return { root: 'root', elements }
 }
 
 const glyphs = (s: string) => s.normalize('NFKD').replace(/\p{Mark}/gu, '').replace(/\.\.\./g, '…')
   .replace(/[‐‑−]/g, '-').replace(/→/g, ' to ').replace(/[•⋅]/g, '·').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ')
-function fit(value: string, space: number, tail = false) {
+function fit(value: string, space: number) {
   if (width(value) <= space) return value
   let shortened = ''
-  for (const c of tail ? [...value].reverse() : value) {
+  for (const c of value) {
     if (width(shortened + c + '…') > space) break
-    shortened = tail ? c + shortened : shortened + c
+    shortened += c
   }
-  return tail ? '…' + shortened : shortened + '…'
+  return shortened + '…'
+}
+
+function wrap(text: string, room: number) {
+  const rows: string[] = []
+  let line = ''
+  for (const word of glyphs(text).split(' ')) {
+    if (line && width(line + ' ' + word) > room) { rows.push(line); line = '' }
+    if (line) line += ' '
+    for (const c of word) {
+      if (width(line + c) > room) { rows.push(line); line = '' }
+      line += c
+    }
+  }
+  return [...rows, line]
+}
+
+const stages: Record<string, string> = {
+  connecting: 'Connecting to Eve', accepted: 'Waiting for Eve', thinking: 'Thinking',
+  study: 'study_position   Checking moves', checked: 'study_position   Complete', failed: 'study_position   Failed',
 }
 
 export class Panel extends Surface {
-  hits: { x: number; y: number; w: number; id: string }[] = []
+  hits: { x: number; y: number; w: number; h: number; id: string }[] = []
   pages = 1
+  private stops: { x: number; index: number }[] = []
   constructor() { super(W, panelHeight) }
 
   hit(x: number, y: number) {
-    return this.hits.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + 24)?.id
+    return this.hits.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)?.id
   }
 
-  paint(spec: Spec, state: PanelState, visible: number) {
+  caretAt(x: number) {
+    const stops = this.stops
+    for (let i = 1; i < stops.length; i++) if (x < (stops[i-1].x + stops[i].x) / 2) return stops[i-1].index
+    return stops.at(-1)?.index ?? 0
+  }
+
+  private editor(state: PanelState, left: number, right: number, now: number) {
+    const y = inputTop + 12, x = left + 24, room = right - x - 8
+    const editing = state.focused && state.focus < 0
+    const cursor = state.backward ? state.start : state.end
+    // DOM selection offsets are UTF-16. Preserve offsets across surrogate
+    // pairs, whitespace and bitmap substitutions, including long drafts.
+    let index = 0, advance = 0
+    const chars = Array.from(state.draft, c => {
+      const text = glyphs(c)
+      const item = { text, index, advance }
+      index += c.length
+      advance += text ? width(text) + 1 : 0
+      return item
+    })
+    chars.push({text:'', index, advance})
+    const pos = chars.find(c => c.index >= cursor) ?? chars.at(-1)!
+    const offset = chars.find(c => c.advance >= pos.advance - room)!.advance
+    this.stops = []
+    this.line(P, left+9,y,left+14,y+5,left+9,y+10)
+    if (!state.draft) label(this, x+6, y, fit(glyphs(state.partial || (state.active && !state.preparing && state.mic ? state.mic : 'Move or ask Eve…')),room-6), P)
+    for (const c of chars) {
+      const at = x + c.advance - offset
+      if (at < x) continue
+      if (at + width(c.text) > right - 5) break
+      this.stops.push({ x: at, index: c.index })
+      const selected = editing && c.index >= state.start && c.index < state.end
+      if (selected) this.rect(at-1, y-3, width(c.text)+1, 17, P)
+      label(this, at, y, c.text, selected ? K : P)
+    }
+    if (editing && state.start === state.end && Math.floor((now - state.blinkAt) / 530) % 2 === 0)
+      this.rect(x + pos.advance - offset - 2, y-3, 2, 17, P)
+  }
+
+  paint(spec: Spec, state: PanelState, visible: number, now = Date.now()) {
     this.hits.length = 0
-    const margin = (W - visible) / 2
-    const left = margin + 10, right = W - left
-    this.bits.fill(P)
-    this.rect(0, 0, W, 3)
-    this.rect(0, 5, W, 1)
-    const hit = (x: number, y: number, w: number, id: string) => this.hits.push({ x, y, w, id })
-    const button = (x: number, y: number, w: number, caption: string, id: string, active = false) => {
-      hit(x, y, w, id)
-      this.rect(x, y + 1, w, 22)
-      this.rect(x + 1, y + 2, w - 2, 20, active ? K : P)
-      const text = fit(caption, w - 6)
-      label(this, x + ((w - width(text)) >> 1), y + 7, text, active ? P : K)
+    const left = (W - visible) / 2, right = W - left
+    const room = visible - 24
+    this.bits.fill(K)
+    const hit = (x: number, y: number, w: number, h: number, id: string) => this.hits.push({ x, y, w, h, id })
+    const text = (x: number, y: number, value: string) => label(this, x, y, value, P)
+    const button = (x: number, y: number, w: number, h: number, caption: string, id: string, active = false) => {
+      hit(x, y, w, h, id)
+      this.rect(x, y, 1, h, P)
+      if (active) this.rect(x+1, y+1, w-1, h-1, P)
+      const value = fit(caption, w-6)
+      label(this, x + ((w - width(value)) >> 1), y + ((h - 10) >> 1), value, active ? K : P)
     }
-    this.rect(left, 16, right - left, 6, MID)
-    this.rect(left, 10, 35, 17, P)
-    label(this, left, 13, 'Eve')
-    button(right - 155, 8, 72, state.speech ? 'Voice on' : 'Voice off', 'speech', state.speech)
-    button(right - 78, 8, 78, state.sounds ? 'Sound on' : 'Sound off', 'sound', state.sounds)
-    const tree = evaluateStaticSpec(spec, { hasComponent: name => ['Stack','Transcript','Button','Evaluation'].includes(name) })
+    for (const y of [0,24,96,inputTop,159]) this.rect(left, y, visible, 1, P)
+    for (const x of [left,right-1]) this.rect(x, 0, 1, panelHeight, P)
+    const tree = evaluateStaticSpec(spec, { hasComponent: name => ['Stack','Question','Transcript','Button','ToolCall','Footer','Evaluation','Variation'].includes(name) })
     if (tree.status !== 'ok' || tree.root?.status !== 'render') return
-    let x = left, count = 0
-    const nodes = tree.root.children ?? []
-    const n = nodes.filter(c => c.status === 'render' && c.type === 'Button').length
-    const bw = Math.floor((right - left + 5) / Math.max(1, n)) - 5
-    for (const node of nodes) {
-      if (node.status !== 'render') continue
-      const p = node.props
-      if (node.type === 'Transcript') {
-        const title = fit(state.mic || glyphs(String(p.title)), right - left - 263)
-        if (title !== 'Eve') {
-          this.rect(left + 27, 10, width(title) + 14, 17, P)
-          label(this, left + 33, 13, title)
-        }
-        const rows: string[] = []
-        let line = ''
-        for (const word of glyphs(String(p.body)).split(' ')) {
-          if (width(line + word) > right - left && line) { rows.push(line); line = '' }
-          line += fit(word, right - left) + ' '
-        }
-        rows.push(line)
-        this.pages = Math.ceil(rows.length / 3)
-        rows.slice(state.page * 3, state.page * 3 + 3).forEach((row, i) => label(this, left, 38 + i * 15, row))
-        if (this.pages > 1) {
-          button(right - 216, 8, 55, 'More', 'more')
-        }
-      } else if (node.type === 'Evaluation' && Array.isArray(p.scores)) {
-        const scores = p.scores
-        const dx = (right - left) / scores.length
-        this.rect(left, 77, right - left, 1)
-        scores.forEach((score, i) => {
-          const h = Math.min(11, Math.ceil(Math.abs(score) / 36))
-          this.rect(left + Math.floor(dx * i), score >= 0 ? 77 - h : 78, Math.max(1, Math.floor(dx)), h, MID)
-        })
-        this.rect(left + Math.floor((Number(p.index) + 0.5) * dx), 66, 2, 23)
-      } else if (node.type === 'Button') {
-        button(x, 94, bw, String(p.caption), String(p.command), count++ === state.focus)
-        x += bw + 5
-      }
+    const nodes = (tree.root.children ?? []).filter(c => c.status === 'render')
+    const actions = nodes.filter(c => c.type === 'Button')
+    const line = nodes.find(c => c.type === 'Variation')
+    const call = nodes.find(c => c.type === 'ToolCall')
+    const footer = nodes.find(c => c.type === 'Footer')
+    const graph = nodes.find(c => c.type === 'Evaluation')
+    const prompt = nodes.find(c => c.type === 'Question')
+    const reply = nodes.find(c => c.type === 'Transcript')!.props
+    const busy = state.busy || state.preparing
+    const phase = Math.floor(now / 125)
+    const rows = wrap(String(reply.body), room)
+    const capacity = graph ? 2 : 4 - Number(!!prompt) - Number(!!line || busy || !!call || !!footer)
+    this.pages = Math.max(1, Math.ceil(rows.length / capacity))
+    const page = Math.min(state.page, this.pages-1)
+    const more = this.pages > 1
+    const edge = right - 147 - (more ? 75 : 0)
+    const title = String(reply.title)
+    const status = state.mic && !state.preparing ? state.mic : title === 'Eve' ? '' : title
+    const heading = fit('Eve' + (status ? '  ·  ' + glyphs(status) : ''), edge-left-37)
+    // Horizontal rules and a small four-point star in the title strip.
+    for (let i = -6; i <= 6; i++) {
+      const half = [6,3,2,1,0,0,0][Math.abs(i)]
+      this.rect(left+14-half, 12+i, 2*half+1, 1, P)
     }
-    const y = 126
-    this.rect(left, y, right - left, 26)
-    this.rect(left + 1, y + 1, right - left - 2, 24, P)
-    const room = right - left - 175
-    hit(left, y, room + 14, 'focus')
-    const value = state.draft || state.partial || (state.busy ? 'Thinking…' : 'Move or ask Eve…')
-    const input = fit(glyphs(value), room, true)
-    label(this, left + 7, y + 8, input)
-    if (state.draft) this.rect(left + 9 + width(input), y + 6, 1, 14)
-    button(right - 156, y + 1, 46, state.busy ? 'Stop' : 'Send', 'send', true)
-    button(right - 106, y + 1, 43, 'Mic', 'mic', !!state.mic && !state.listening)
-    button(right - 59, y + 1, 57, state.listening ? 'Stop' : 'Listen', 'listen', state.listening)
+    text(left+27,7,heading)
+    const start = left+35+width(heading)
+    for (let y = 7; y <= 17; y += 2) this.rect(start,y,edge-start-6,1,P)
+    if (more) button(edge,0,75,24,'More '+(page+1)+'/'+this.pages,'more')
+    button(right-147,0,70,24, state.speech ? '✓ Voice' : 'Voice', 'speech')
+    button(right-77,0,77,24, state.sounds ? '✓ Sound' : 'Sound', 'sound')
+
+    let y = 33
+    if (prompt) {
+      text(left+11,y,fit('You   ' + glyphs(String(prompt.props.text)),room))
+      y += 15
+    }
+    rows.slice(page*capacity,(page+1)*capacity).forEach((row,i) => text(left+11,y+15*i,row))
+    if (busy) {
+      const progress = state.progress
+      const stage = String(call?.props.stage)
+      const message = state.preparing ? state.mic + (progress === undefined ? '' : '   ' + progress + '%') :
+        (stages[stage] ?? 'Thinking') + (stage === 'checked' ? '   ·   Writing reply' : '')
+      for (let i = 0; i < 8; i++) {
+        const a = Math.PI * (i + phase) / 4
+        this.rect(left+16+Math.round(6*Math.cos(a)),80+Math.round(6*Math.sin(a)),3,3,i < 4 ? P : MID)
+      }
+      const caption = fit(message,visible-115)
+      text(left+32,76,caption)
+      const x = left+43+width(caption), w = right-12-x
+      this.rect(x,78,w,7,MID)
+      if (progress !== undefined) this.rect(x,78,Math.floor(w*progress/100),7,P)
+      else this.rect(x + Math.round((w-17)*(1+Math.sin(phase/4))/2),78,17,7,P)
+    } else if (line && Array.isArray(line.props.moves)) {
+      const moves = line.props.moves
+      this.rect(left,70,visible,1,P)
+      const x0 = left+55
+      text(left+11,78,'Line')
+      moves.forEach((san,i) => {
+        const x = x0 + Math.floor((right-x0)*i/moves.length)
+        const end = x0 + Math.floor((right-x0)*(i+1)/moves.length)
+        button(x,70,end-x,26,String(san),'ply:'+(i+1),Number(line.props.index) === i+1)
+      })
+    } else if (graph && Array.isArray(graph.props.scores)) {
+      const scores = graph.props.scores
+      const dx = room/scores.length
+      this.rect(left+12,76,room,1,P)
+      scores.forEach((score,i) => {
+        const h = Math.min(13, Math.ceil(Math.abs(score)/36))
+        this.rect(left+12+Math.floor(dx*i),score >= 0 ? 76-h : 77,Math.max(1,Math.floor(dx)),h,MID)
+      })
+      this.rect(left+12+Math.floor((Number(graph.props.index)+0.5)*dx),63,2,28,P)
+      hit(left+12,62,room,32,'graph')
+    } else if (footer) {
+      text(left+11,76,fit(glyphs(String(footer.props.text)),room))
+    } else if (call) {
+      const {stage, legal, tool} = call.props
+      const caption = tool || (stages[String(stage)] + (typeof legal === 'number' ? '   ·   ' + legal + ' legal moves' : ''))
+      text(left+11,76,fit((stage === 'failed' ? '!  ' : '✓  ') + caption, room))
+    }
+    if (!actions.length && state.busy) {
+      const legal = call?.props.legal
+      const progress = typeof legal === 'number' ? '✓  study_position   ·   ' + legal + ' legal moves' : 'Esc to stop'
+      text(left+11,106,progress)
+    }
+    actions.forEach((node,i) => {
+      const x = left + Math.floor(visible*i/actions.length)
+      const end = left + Math.floor(visible*(i+1)/actions.length)
+      button(x,96,end-x,inputTop-96,String(node.props.caption),String(node.props.command),i === state.focus)
+    })
+    const end = inputRight(visible)
+    hit(left,inputTop,end-left,35,'focus')
+    this.editor(state,left,end,now)
+    button(end,inputTop,55,34,state.busy && !state.draft ? 'Stop' : 'Send','send',!!state.draft || state.busy)
+    button(end+55,inputTop,46,34,state.active && !state.listening ? 'Stop' : 'Mic','mic',state.active && !state.listening)
+    button(end+101,inputTop,63,34,state.listening ? 'Stop' : 'Listen','listen',state.listening)
   }
 }

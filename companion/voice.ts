@@ -17,26 +17,34 @@ export class Voice {
   private held = false
   private timeout?: number
   private stale = false
+  private ready = false
+  private preparing = false
+  private idleTimer?: number
+  private offered = false
 
   constructor(worker: Worker, audio: GameAudio) {
     this.channel = worker
     this.audio = audio
   }
   get active() { return !!this.context }
-  private status(mic: string, partial = '') {
-    this.channel.postMessage({type:'voice', mic, partial, listening: this.active && this.continuous})
+  private status(mic: string, partial = '', progress?: number) {
+    this.channel.postMessage({type:'voice', mic, partial, progress, active: this.active, preparing: this.preparing, listening: this.active && this.continuous})
   }
   changed() { if (this.talking || this.finishing) this.stale = true }
 
   stop(reason = '') {
     ++this.id
+    this.offered = false
     clearTimeout(this.timeout)
     this.input?.getTracks().forEach(track => track.stop())
     this.input = undefined
     void this.context?.close()
     this.context = undefined
     this.reset()
+    if (!this.ready) this.unload()
     this.status(reason)
+    clearTimeout(this.idleTimer)
+    if (this.engine) this.idleTimer = window.setTimeout(() => this.unload(), 300_000)
   }
   private reset() {
     this.chunks = []
@@ -50,61 +58,104 @@ export class Voice {
     else this.stop()
   }
 
+  private unload() {
+    this.engine?.terminate()
+    this.engine = undefined
+    this.offered = this.preparing = this.ready = false
+  }
+
+  warm() {
+    clearTimeout(this.idleTimer)
+    if (this.engine || this.active) return
+    try {
+      const size = localStorage.getItem('rook-parakeet')
+      if (size !== '1.26 GB' && size !== '670 MB') return
+      this.gpu = size === '1.26 GB'
+      this.boot(true)
+    } catch { this.unload() }
+  }
+
+  private boot(warm: boolean) {
+    const engine = this.engine = new Worker(new URL('./parakeet.ts', import.meta.url), {type:'module'})
+    this.preparing = true
+    engine.onerror = () => { if (engine === this.engine) this.failure() }
+    engine.onmessage = ({data}) => {
+      if (engine !== this.engine) return
+      if (data.failed) return this.failure()
+      if (data.miss) {
+        if (!this.active) { this.unload(); this.status(''); return }
+        if (data.warm || data.id !== this.id) return
+        this.preparing = this.held = false
+        this.offered = true
+        this.status('')
+        this.channel.postMessage({ type:'voice-setup', gpu:this.gpu })
+        return
+      }
+      if (data.progress !== undefined || data.stage) {
+        this.status(data.stage ?? 'Downloading Parakeet', '', data.progress)
+        return
+      }
+      if (data.ready) {
+        this.ready = true
+        this.preparing = false
+        try { localStorage.setItem('rook-parakeet', this.gpu ? '1.26 GB' : '670 MB') } catch {}
+        if (data.warm) {
+          if (!this.active) this.status('Mic ready')
+        } else if (this.id === data.id && this.active) void this.listen(data.id)
+        return
+      }
+      if (this.id !== data.id) return
+      this.decoding = false
+      if (data.final) {
+        const stale = this.stale
+        this.reset()
+        if (!this.continuous) this.stop()
+        else this.status('Listening…')
+        if (stale) this.status('Board changed. Repeat move.')
+        else if (data.text) this.channel.postMessage({type:'desk', key:'submit', value:data.text})
+        else this.status('No speech recognised.')
+      } else if (this.finishing) this.decode(true)
+      else this.status('Hearing…', data.text)
+    }
+    if (warm) engine.postMessage({id:this.id, gpu:this.gpu, warm:true})
+  }
+
   async start(continuous: boolean, held = false) {
     if (this.active) return this.stop()
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode)
       return this.status('Mic unavailable here')
+    clearTimeout(this.idleTimer)
     this.audio.interrupt()
     this.continuous = continuous
     this.held = held
     const id = ++this.id
     this.context = new AudioContext()
     void this.context.resume()
+    if (this.ready) return this.listen(id)
     this.status('Preparing Parakeet…')
     try {
       if (!this.engine) {
         const adapter = await navigator.gpu?.requestAdapter().catch(() => null)
         if (this.id !== id) return
         this.gpu = !this.cpuOnly && !!adapter?.features.has('shader-f16') && !/Android|iPhone|iPad/i.test(navigator.userAgent)
-        const size = this.gpu ? '1.26 GB' : '670 MB'
-        let allowed = false
-        try { allowed = localStorage.getItem('rook-parakeet') === size } catch {}
-        if (!allowed && !window.confirm('Load NVIDIA Parakeet from Hugging Face (' + size + ', cached when possible)? Speech is recognised on this device. Questions and board positions go to Eve on Vercel.')) return this.stop()
-        this.engine = new Worker(new URL('./parakeet.ts', import.meta.url), {type:'module'})
-        this.engine.onerror = () => this.failure()
-        this.engine.onmessage = ({data}) => {
-          if (data.failed) return this.failure()
-          if (data.progress !== undefined) {
-            if (this.active) this.status(data.progress < 100 ? 'Parakeet ' + data.progress + '%' : 'Starting Parakeet…')
-            return
-          }
-          if (this.id !== data.id) return
-          if (data.ready) {
-            try { localStorage.setItem('rook-parakeet', this.gpu ? '1.26 GB' : '670 MB') } catch {}
-            void this.listen(id)
-          } else {
-            this.decoding = false
-            if (data.final) {
-              const stale = this.stale
-              this.reset()
-              if (!this.continuous) this.stop()
-              else this.status('Listening…')
-              if (stale) this.status('Board changed. Repeat move.')
-              else if (data.text) this.channel.postMessage({type:'desk', key:'submit', value:data.text})
-              else this.status('No speech recognised.')
-            } else if (this.finishing) this.decode(true)
-            else this.status('Hearing…', data.text)
-          }
-        }
+        this.boot(false)
       }
-      this.engine.postMessage({id, gpu:this.gpu})
+      this.engine!.postMessage({id, gpu:this.gpu})
     } catch { this.failure() }
   }
 
+  download(cpu: boolean) {
+    if (!this.active || !this.offered) return
+    this.offered = false
+    this.preparing = true
+    if (cpu) this.gpu = false
+    this.engine?.postMessage({id:this.id, gpu:this.gpu, authorized:true})
+  }
+
   private failure() {
-    this.engine?.terminate()
-    this.engine = undefined
-    if (this.gpu && this.active && window.confirm('GPU speech unavailable. Try the 670 MB CPU model instead?')) {
+    this.unload()
+    if (!this.active) return this.status('')
+    if (this.gpu && !this.cpuOnly) {
       this.gpu = false
       this.cpuOnly = true
       const continuous = this.continuous
@@ -114,6 +165,7 @@ export class Voice {
   }
   private cpuOnly = false
   private async listen(id: number) {
+    this.status('Opening microphone…')
     try {
       const ctx = this.context!
       const input = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation:true, noiseSuppression:true, channelCount:1}})

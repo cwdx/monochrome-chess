@@ -3,6 +3,7 @@ import { makeSan } from 'chessops/san'
 import { Game, computer, moves, promotions } from '../game.ts'
 import { FicsGame, type BlitzControl } from '../fics-game.ts'
 import { clean, isLive, resolveMove, seekTime, type Choice } from './commands.ts'
+import { receive, type Activity } from './stream.ts'
 import { Study, opening } from './study.ts'
 import { Panel, specification, type Action, type AudioSettings, type Line, type PanelState } from './panel.ts'
 
@@ -23,16 +24,18 @@ export class Desk {
   port: Port
   open = false
   panel = new Panel()
-  state: PanelState = { sounds: true, speech: false, draft: '', mic: '', partial: '', listening: false, busy: false, page: 0, focus: -1 }
+  state: PanelState = { sounds: true, speech: false, draft: '', mic: '', partial: '', listening: false, busy: false, page: 0, focus: -1, focused: false, start: 0, end: 0, backward: false, blinkAt: 0 }
   study?: Study
   private log: Line[] = []
   private cursor = 0
   private puzzle = 0
   private choices: Choice[] = []
   private choiceBoard?: string
+  private proposed?: Study
   private version = ''
   private thread = crypto.randomUUID()
   private request?: AbortController
+  private setup?: Line
   private current = line('Chess companion', 'Type a move or ask about the board. Mic takes one turn. Listen stays on.', studyActions)
 
   constructor(port: Port, settings?: AudioSettings) {
@@ -52,15 +55,32 @@ export class Desk {
   private show(next: Line, speak = false) {
     if (!next.actions.some(([, action]) => action.startsWith('choice:'))) this.choices = []
     else this.choiceBoard = revision(this.board)
+    if (!next.variation) this.proposed = undefined
     this.current = next
     this.state.focus = -1
     this.state.page = 0
-    this.port.post({ type: 'announce', text: next.body, actions: next.actions, speak: speak && this.state.speech })
+    this.announce(speak)
+  }
+
+  private announce(speak = false) {
+    const {body, actions} = this.setup ?? this.current
+    this.port.post({ type: 'announce', text: body, actions, speak: !this.setup && speak && this.state.speech })
     this.port.draw()
   }
 
-  private reply(body: string, actions: Action[] = [], title = 'Eve') {
-    const answer = line(title, body, actions)
+  voiceSetup(gpu?: boolean) {
+    if (gpu === undefined && !this.setup) return
+    this.setup = gpu === undefined ? undefined : line('Voice setup',
+      'Download Parakeet from Hugging Face? Audio stays on this device. Questions and positions go to Eve on Vercel.',
+      gpu ? [['CPU 670 MB','cpu-model'],['GPU 1.26 GB','gpu-model'],['Cancel','stop-mic']] :
+        [['Load 670 MB','cpu-model'],['Cancel','stop-mic']])
+    this.state.focus = -1
+    this.state.page = 0
+    this.announce()
+  }
+
+  private reply(body: string, actions: Action[] = [], title = 'Eve', extra: Partial<Line> = {}) {
+    const answer = { ...line(title, body, actions), ...extra }
     this.log.push(answer)
     if (this.log.length > 40) this.log.splice(0, this.log.length - 40)
     this.cursor = this.log.length
@@ -73,6 +93,7 @@ export class Desk {
     this.open = visible
     if (!visible) {
       this.stop()
+      this.setup = undefined
       this.study = undefined
       this.choices = []
       this.state.draft = ''
@@ -87,8 +108,9 @@ export class Desk {
     const live = isLive(this.port.game())
     this.show(live ? line('Live Blitz', 'Moves and controls only. Coaching resumes after the game.',
       [['Flip','flip'], ['Moves','record'], ['Lobby','lobby'], ['Cancel','cancel']]) :
-      line('Chess companion', 'Type e4 or ask a question. Mic takes one turn. Listen stays on. Up for history.',
-        [['Hint','hint'],['Review','review'],['Study','study'],['History','history']]))
+      { ...line('Chess companion', 'Play e4, ask about the position or start a lesson.',
+        [['Hint','hint'],['Review','review'],['Study','study'],['History','history']]),
+        footer: 'Mic for one move  ·  Listen hands-free  ·  Up for history' })
   }
 
   changed() {
@@ -112,28 +134,39 @@ export class Desk {
       [['Hint','hint'],['Review','review'],['Study','study'],['History','history']], 'Board')
   }
 
+  tick(now: number) {
+    if (!this.open) return 0
+    if (this.state.preparing || this.state.busy) return Math.floor(now/125)
+    return this.state.focused && this.state.focus < 0 && this.state.start === this.state.end
+      ? Math.floor((now - this.state.blinkAt)/530) : 0
+  }
+
   draw(visible: number) {
-    this.panel.paint(specification(this.current), this.state, visible)
+    this.panel.paint(specification(this.setup ?? this.current), this.setup ? { ...this.state, busy:false } : this.state, visible)
     return this.panel
   }
 
   stop() {
+    if (this.state.busy) this.current.activity = undefined
     this.request?.abort()
     this.request = undefined
     this.state.busy = false
   }
 
   key(key: string) {
+    const actions = (this.setup ?? this.current).actions
     if (key === 'escape') {
-      if (this.port.game().premove) this.submit('cancel')
+      if (this.setup || this.state.preparing && this.state.active) return this.action('stop-mic')
+      if (this.state.busy) { this.stop(); this.home() }
+      else if (this.port.game().premove) this.submit('cancel')
       else if (this.study) this.home()
       else this.toggle(false)
     } else if (key === 'up' || key === 'down') this.history(key === 'up' ? -1 : 1)
     else if (key === 'tab' || key === 'left' || key === 'right') {
-      const n = this.current.actions.length
-      if (n) this.state.focus = (Math.max(-1, this.state.focus) + (key === 'left' ? n - 1 : 1)) % n
+      const n = actions.length
+      if (n) this.state.focus = (this.state.focus + 1 + (key === 'left' ? n : 1)) % (n + 1) - 1
       this.port.draw()
-    } else if (key === 'enter') this.action(this.current.actions[this.state.focus]?.[1] ?? 'send')
+    } else if (key === 'enter') this.action(actions[this.state.focus]?.[1] ?? 'send')
     else if (key === 'pagedown') this.action('more')
   }
 
@@ -153,6 +186,7 @@ export class Desk {
     if (isLive(g)) return this.home()
     if (kind === 'Review' && !g.history.length) return this.reply('Play a move first.', [['Back','home']])
     const source = kind === 'Review' ? g : this.board
+    this.proposed = undefined
     this.study = new Study(kind, source, kind === 'Puzzle' ? this.puzzle++ : 0)
     this.displayStudy()
   }
@@ -163,6 +197,7 @@ export class Desk {
       title: s.kind + (s.kind === 'Puzzle' ? '' : '   ' + s.index + '/' + s.length),
       body: s.caption,
       graph: s.scores.length ? s.scores : undefined, index: s.index,
+      variation: s.kind === 'Variation' ? s.line : undefined,
       actions: s.kind === 'Puzzle' ? [[s.solved ? 'Another' : 'Hint', s.solved ? 'puzzle' : 'hint'],['Return','home']] :
         [['Previous','prev'], ['Next','next'], ['Alternative','alternative'], ['Return','home']],
     })
@@ -186,7 +221,26 @@ export class Desk {
     }
   }
 
+  click(x: number, y: number) {
+    const id = this.panel.hit(x,y)
+    if (id === 'focus') {
+      this.state.focus = -1
+      this.port.post({ type:'caret', index:this.panel.caretAt(x) })
+    } else if (id === 'graph' && this.study?.kind === 'Review') {
+      const hit = this.panel.hits.find(h => h.id === id)!
+      this.study.go(Math.floor((x-hit.x)/hit.w*this.study.scores.length))
+      this.displayStudy()
+    } else if (id) this.action(id)
+  }
+
   action(id: string) {
+    if (id === 'stop-mic' || id === 'cpu-model' || id === 'gpu-model') {
+      if (!this.setup && id !== 'stop-mic') return
+      this.voiceSetup()
+      this.port.post(id === 'stop-mic' ? {type:'stop-mic'} : {type:'download', cpu:id === 'cpu-model'})
+      return
+    }
+    if (this.setup && id === 'send' && this.state.draft.trim()) this.action('stop-mic')
     const g = this.port.game()
     if (this.state.busy && !['sound','speech','mic','listen','send','focus'].includes(id)) this.stop()
     if (id === 'send') {
@@ -211,6 +265,15 @@ export class Desk {
       const entry = this.choices[Number(id.slice(7))]
       if (entry && revision(this.board) === this.choiceBoard) this.play(entry)
     } else if (isLive(g)) this.home()
+    else if (id.startsWith('ply:')) {
+      const study = this.proposed ?? this.study
+      const index = Number(id.slice(4))
+      if (study?.kind !== 'Variation' || !Number.isInteger(index) || index < 1 || index > study.length) return
+      this.proposed = undefined
+      this.study = study
+      study.go(index)
+      this.displayStudy()
+    }
     else if (id === 'study') { this.study = undefined; this.show(line('Study', 'Try a lesson, a puzzle or review your game.', studyActions)) }
     else if (id === 'puzzle') this.preview('Puzzle')
     else if (id === 'review') this.preview('Review')
@@ -220,6 +283,7 @@ export class Desk {
       if (id === 'alternative' && last) {
         const before = new Game()
         before.pos = last.pos.clone()
+        this.proposed = undefined
         this.study = new Study('Variation', before)
         this.displayStudy()
       } else this.preview('Variation')
@@ -270,6 +334,7 @@ export class Desk {
     if (!input) return
     this.stop()
     this.state.draft = ''
+    this.state.start = this.state.end = 0
     this.port.post({ type: 'clear-input' })
     const value = clean(input)
     const byName = this.choices.filter(c => c.move.promotion === value || c.label.toLowerCase() === value)
@@ -335,20 +400,27 @@ export class Desk {
     const at = revision(g)
     const request = this.request = new AbortController()
     this.state.busy = true
-    this.show(line('You', question))
+    const pending: Line = { ...line('Chess companion', 'You   ' + question), activity: {stage:'connecting'} }
+    this.show(pending)
+    let activity: Activity | undefined
     const previous = g.history.at(-1)
     const alternative = previous && computer(previous.pos, 2)
     const last = previous && alternative ? { fen: makeFen(previous.pos.toSetup()), move: previous.san, suggestion: makeSan(previous.pos, alternative) } : undefined
     try {
       const response = await fetch('/eve/v1/chess/ask', {
-        method: 'POST', headers: { 'content-type':'application/json', 'x-rook-crown':'1' },
+        method: 'POST', headers: { accept:'application/x-ndjson', 'content-type':'application/json', 'x-rook-crown':'1' },
         body: JSON.stringify({ thread: this.thread, question, fen: fen(g), mode: g.mode === 'FICS' ? 'finished' : g.mode,
           last, record: g.history.slice(-80).map(e => e.san) }),
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
       })
       if (response.status === 429) throw new Error('busy')
       if (!response.ok) throw new Error()
-      const {reply, panel, san} = await response.json()
+      const {reply, panel, san, line: continuation} = await receive(response, event => {
+        if (request.signal.aborted || this.current !== pending) return
+        if (event.stage === 'checked' || event.stage === 'failed') activity = event
+        pending.activity = event.stage === 'thinking' && activity ? activity : event
+        this.port.draw()
+      })
       if (request.signal.aborted || isLive(this.port.game()) || this.board !== g || revision(g) !== at) return
       if (typeof reply !== 'string' || !reply) throw new Error()
       const actions: Action[] = []
@@ -359,14 +431,30 @@ export class Desk {
           actions.push(['Play ' + possible[0].label, 'choice:0'])
         }
       } else if (['review','hint','puzzle','lesson','opening','settings'].includes(panel)) actions.push([panel[0].toUpperCase() + panel.slice(1), panel])
+      this.proposed = undefined
+      if (!this.study && Array.isArray(continuation) && continuation.length >= 1 && continuation.length <= 6 &&
+          continuation.every(m => typeof m === 'string' && /^[a-hKQRBN0-8Ox=+#-]{2,10}$/.test(m))) {
+        // Replay every ply on an isolated board. Discard the entire strip on
+        // a single illegal SAN, leaving the prose and valid buttons intact.
+        try { this.proposed = new Study('Variation', g, 0, continuation) } catch {}
+        if (this.proposed) actions.push(['Step through', 'ply:1'])
+      }
       if (!actions.length && !this.study) actions.push(['Hint','hint'], ['Review','review'], ['History','history'])
       actions.push(['Back','home'])
-      return this.reply(reply.slice(0,400), actions)
+      const variation = this.proposed?.line
+      return this.reply(reply.slice(0,400), actions, 'Eve', {
+        question, activity, variation,
+        title: variation && activity?.stage === 'checked' ? 'study_position  ✓' : 'Eve',
+      })
     } catch (error) {
       if (!request.signal.aborted) this.reply(error instanceof Error && error.message === 'busy' ?
         'Too many questions. Try again in a minute.' : 'Eve is unavailable. Moves and local study still work.', studyActions)
     } finally {
-      if (this.request === request) { this.stop(); this.port.draw() }
+      if (this.request === request) {
+        this.request = undefined
+        this.state.busy = false
+        this.port.draw()
+      }
     }
   }
 
@@ -391,9 +479,18 @@ export class Desk {
       const options = resolveMove(g, args.move)
       if (options?.length !== 1) return { error: 'Illegal or ambiguous move.', choices: options?.map(c => c.label) }
       this.play(options[0])
+      if (this.open) {
+        this.current.tool = 'WebMCP   ·   Played ' + options[0].label
+        this.port.draw()
+      }
     } else if (name === 'chess_study' && typeof args.topic === 'string' && ['review','opening','hint','lesson','puzzle','home'].includes(args.topic)) {
       this.toggle(true)
       this.action(args.topic)
+      if (!this.current.graph) {
+        this.current.footer = undefined
+        this.current.tool = 'WebMCP   ·   Chess study'
+      }
+      this.port.draw()
       return { message: this.current.body, position: fen(this.board) }
     } else if (name !== 'chess_position') return { error: 'Unknown request.' }
     return { position: fen(g), mode: g.mode, turn: g.pos.turn, result: g.result(), view: g.flat ? '2d' : '3d', flipped: g.flip,

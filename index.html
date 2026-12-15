@@ -30,6 +30,17 @@
         touch-action: none;
         user-select: none;
       }
+      main:has(#terminal):not(:has(.term-image))::before {
+        content: 'Loading Rook & Crown…';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        white-space: nowrap;
+        font: 14px monospace;
+        border-block: 3px double;
+        padding: 8px 16px;
+      }
       #terminal {
         container-type: inline-size;
         --term-bg: black;
