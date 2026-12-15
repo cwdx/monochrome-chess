@@ -82,7 +82,7 @@ export class Game {
   cursor: Square = 12
   selected?: Square
   promotion?: NormalMove
-  mode: 'CPU' | '2P' = 'CPU'
+  mode: 'CPU' | '2P' | 'FICS' = 'CPU'
   depth = 2
   flip = false
   flat = false
@@ -99,8 +99,8 @@ export class Game {
     if (this.pos.halfmoves >= 100) return 'DRAW · 50 MOVES'
   }
 
-  play(input: NormalMove) {
-    if (this.status() || !targets(this.pos, input.from).includes(input.to) || !this.pos.isLegal(input)) return false
+  play(input: NormalMove, server = false) {
+    if ((!server && this.status()) || !targets(this.pos, input.from).includes(input.to) || !this.pos.isLegal(input)) return false
     const move = normalizeMove(this.pos, input) as NormalMove
     const pos = this.pos.clone()
     const san = makeSanAndPlay(this.pos, move)

@@ -6,7 +6,7 @@ import type { Game } from './game.ts'
 
 type Item = [title: string, key: string, checked?: boolean]
 type Menu = { title: string; x: number; items: Item[] }
-export type Sheet = 'help' | 'record' | 'new' | 'promote'
+export type Sheet = 'help' | 'record' | 'new' | 'promote' | 'resign'
 const bar = 22,
   itemHeight = 21,
   menuWidth = 158
@@ -52,6 +52,12 @@ function menus(g: Game, compact: boolean) {
       ],
     },
   ]
+  if (g.mode === 'FICS') {
+    items[1].items = [['Find 5+0 game', 'o'], ['Move Record', 'h']]
+    items[2].items[0] = ['Resign…', 'r']
+    items[3].items = items[3].items.slice(2)
+    items.pop()
+  }
   if (!compact) items.push({ title: 'Help', x: 279, items: [['How to Play', '?']] })
   return items
 }
@@ -117,7 +123,7 @@ export class MenuBar {
     return item[1]
   }
 
-  draw(s: Surface, g: Game, now: Date, moving: boolean) {
+  draw(s: Surface, g: Game, now: Date, moving: boolean, clocks?: string) {
     const barWidth = this.width(g),
       compact = barWidth < W
     const margin = (W - barWidth) / 2
@@ -142,7 +148,7 @@ export class MenuBar {
       ':' +
       String(now.getMinutes()).padStart(2, '0') +
       (now.getHours() < 12 ? ' AM' : ' PM')
-    if (!compact) label(s, 592 - width(time), 5, time)
+    if (!compact) label(s, (clocks ? 603 : 592) - width(clocks ?? time), 5, clocks ?? time)
     s.oval(616 - margin, 10, 8, 8, P, K)
     label(s, 613 - margin, 5, '?')
     const turn = g.pos.turn === 'white' ? 'White' : 'Black'
@@ -156,7 +162,10 @@ export class MenuBar {
             ? turn + '  ' + makeSquare(g.selected)
             : turn + ' to move'))
     const text = !compact && !moving && san && !g.status() ? san + '    ' + status : status
-    label(s, (compact ? margin + barWidth - 34 : 506) - width(text), 5, text)
+    if (g.mode === 'FICS') {
+      const line = clocks && compact ? clocks + '   ' + text : text
+      label(s, margin + 6, H - 13, line)
+    } else label(s, (compact ? margin + barWidth - 34 : 506) - width(text), 5, text)
     const menu = choices[this.open]
     if (menu) {
       const left = menu.x + margin
@@ -174,9 +183,10 @@ export class MenuBar {
     if (!this.sheet) return
     const record = this.sheet === 'record'
     const newGame = this.sheet === 'new'
+    const resign = this.sheet === 'resign'
     const promotion = this.sheet === 'promote'
     const w = 342,
-      h = record ? 270 : promotion || newGame ? 104 : 173
+      h = record ? 270 : promotion || newGame || resign ? 104 : 173
     const x = (W - w) / 2,
       y = Math.round((H - h) / 2)
     box(s, x, y, w, h)
@@ -187,7 +197,7 @@ export class MenuBar {
         ? 'Promote pawn to…'
         : newGame
           ? 'Start a new game?'
-          : 'Rook & Crown'
+          : resign ? 'Resign this game?' : 'Rook & Crown'
     label(s, (W - width(title)) >> 1, y + 17, title)
     const add = (dx: number, bw: number, title: string, key: string) => {
       const by = y + h - 40
@@ -196,6 +206,9 @@ export class MenuBar {
     }
     if (promotion) {
       ;['Queen', 'Rook', 'Bishop', 'Knight'].forEach((role, i) => add(18 + 78 * i, 70, role, 'qrbn'[i]))
+    } else if (resign) {
+      add(73, 90, 'Cancel', 'escape')
+      add(178, 90, 'Resign', 'resign')
     } else if (newGame) {
       add(73, 90, 'Cancel', 'escape')
       add(178, 90, 'New Game', 'confirm')
@@ -215,6 +228,7 @@ export class MenuBar {
         for (let i = Math.max(0, count - 10); i < count; i++)
           lines.push(i + 1 + '.       ' + g.history[i * 2].san + '        ' + (g.history[i * 2 + 1]?.san ?? ''))
       }
+      if (!record && g.mode === 'FICS') lines.splice(2, 3, 'O  Find 5+0 game     Esc  Cancel seek', 'R  Resign     F  Flip     H  Move record', '2 / 3 / V  View    B  Battles    Q  Quit')
       lines.forEach((line, i) => label(s, x + 25, y + 43 + i * 17, line))
       add(233, 88, 'OK', 'escape')
     }

@@ -46,3 +46,16 @@ The [rook](https://monochrome-chess.vercel.app/study.html#Rook/1335/0) unfolds f
 The [TUI image path](https://github.com/vercel-labs/tui/blob/main/packages/tui/src/draw/image.ts) creates one RGBA image, updates its pixels on changes and places it with `drawImage`. TUI canvas modes pack pixels into cells, which limits their resolution. Like the [TUI live examples](https://github.com/vercel-labs/tui/tree/main/apps/docs/src/components/live-example), the worker installs a TTY before loading the app. The browser advertises Ghostty and translates TUI's virtual Kitty placement to a pinned placement for wterm 0.6.1. The binary image payload goes to Ghostty WASM. wterm draws it into the DOM at native resolution.
 
 GPL-3.0-or-later
+
+### FICS guest blitz (terminal only)
+
+Run `npm start -- --fics` in your terminal (`--2d` also works). Once connected,
+press **O** or choose **File → Find 5+0 game** to advertise an unrated blitz game
+on the Free Internet Chess Server. **Esc** cancels a pending search; **R** opens
+the resign confirmation. Press **O** again after a game to find a new opponent,
+or to reconnect after a disconnect. No FICS account or separate proxy is needed.
+
+The opponent, position, clocks and result come from FICS. The local computer
+player and undo are disabled in this mode. A guest connection that drops cannot
+be relied on to resume a match. The browser build and default local play are
+unchanged. This mode needs outbound TCP access to `freechess.org:5000`.

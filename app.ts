@@ -4,6 +4,7 @@ import { sequence, type Sequence } from './animation.ts'
 import { H, W, center, flatHit, hit, orient } from './projection.ts'
 import { Scene } from './scene.ts'
 import { MenuBar } from './menu.ts'
+import type { FicsGame } from './fics.ts'
 
 function viewport(f: Frame) {
   const { columns, rows } = f.rect
@@ -13,7 +14,7 @@ function viewport(f: Frame) {
   return { x: (columns - w) >> 1, y: (rows - h) >> 1, columns: w, rows: h }
 }
 
-export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void) {
+export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void, fics?: FicsGame) {
   const scene = new Scene(),
     menu = new MenuBar()
   const rgba = new Uint8Array(W * H * 4)
@@ -28,11 +29,13 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   let motion: Sequence | undefined,
     startAt: number | undefined,
     lastFrame = -1
+  let shownClocks: string | undefined
   let cpuAt: number | undefined
 
   function command(k: string) {
     if (!k) return
     if (k === 'escape') {
+      if (!menu.sheet) fics?.cancelSeek()
       g.promotion = undefined
       g.selected = undefined
       menu.close()
@@ -48,6 +51,11 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       }
       return
     }
+    if (fics && menu.sheet === 'resign' && (k === 'enter' || k === 'resign')) {
+      fics.resign()
+      menu.close()
+      return
+    }
     if (menu.sheet === 'new' && k === 'enter') k = 'confirm'
     if (menu.sheet && k !== 'confirm') {
       menu.close()
@@ -58,6 +66,12 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       quit()
       return
     }
+    if (fics && k === 'o') return fics.seek()
+    if (fics && k === 'r' && fics.phase === 'playing') {
+      menu.sheet = 'resign'
+      return
+    }
+    if (fics && ['u', 'n', 'confirm', 'm', 'l', 'p', 's', 'k'].includes(k)) return
     if (k === 'u' || k === 'n' || k === 'confirm') {
       if (k === 'n' && g.history.length) {
         menu.sheet = 'new'
@@ -182,9 +196,11 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     } else cpuAt = undefined
     const elapsed = f.time - (startAt ?? f.time)
     const tick = Math.floor(elapsed / (g.flat ? 24 : 40))
-    if (dirty || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
+    const clocks = fics?.clocks()
+    if (dirty || clocks !== shownClocks || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
       scene.paint(g, cursor, motion, elapsed)
-      menu.draw(scene, g, now, !!motion)
+      menu.draw(scene, g, now, !!motion, clocks)
+      shownClocks = clocks
       if (width !== menu.width(g)) {
         width = menu.width(g)
         onCrop?.(width)
@@ -229,19 +245,25 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       dirty = true
       redraw()
     },
+    sync(previous: (typeof g.history)[number] | undefined) {
+      if (g.history.at(-1) && previous !== g.history.at(-1)) begin()
+      else if (!g.history.length) motion = undefined
+      dirty = true
+      redraw()
+    },
     bindQuit(stop: () => void) {
       quit = stop
     },
   }
 }
 
-export function start(flat = false, onCrop?: (width: number) => void) {
-  const g = new Game()
+export function start(flat = false, onCrop?: (width: number) => void, fics?: FicsGame) {
+  const g = fics ?? new Game()
   g.flat = flat
-  const opts = options(g, undefined, onCrop)
+  const opts = options(g, undefined, onCrop, fics)
   const app = runApp(opts)
-  const timer = setInterval(app.redraw, 15000)
+  const timer = setInterval(app.redraw, fics ? 250 : 15000)
   opts.bindQuit(app.stop)
   void app.done().then(() => clearInterval(timer))
-  return { ...app, pointer: opts.pointer, setPortrait: opts.setPortrait }
+  return { ...app, sync: opts.sync, pointer: opts.pointer, setPortrait: opts.setPortrait }
 }
