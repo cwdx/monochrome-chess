@@ -12,7 +12,7 @@ const files: Record<string, string> = {
   dee: 'd', delta: 'd', ee: 'e', echo: 'e', eff: 'f', foxtrot: 'f', gee: 'g', golf: 'g', aitch: 'h', hotel: 'h',
 }
 export function clean(input: string) {
-  return input.toLowerCase().replace(/[,.!?]+/g, ' ').replace(/\b(please|hey eve|eve)\b/g, ' ')
+  return input.toLowerCase().replace(/[,.!?]+/g, ' ').replace(/\b(please|(?:hey )?(?:chess desk|eve))\b/g, ' ')
     .replace(/\b(night|nite)\b/g, 'knight').replace(/\b(captures?|take[s]?)\b/g, 'x')
     .replace(/\bplus\b/g, '+').replace(/\b[a-z]+\b/g, word => Object.hasOwn(numbers, word) ? numbers[word] : word)
     .replace(/\s+/g, ' ').trim()

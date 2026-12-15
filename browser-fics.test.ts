@@ -8,8 +8,10 @@ test('Timeseal frame uses the agreed binary terminator and fixed-time wire bytes
 })
 
 test('play preferences survive a cookie round-trip and unknown controls fall back to 3+2', () => {
-  const prefs = { ...defaults, mode: 'fics', control: '2+1', flat: true, depth: 3, battle: false } as const
+  const prefs = { ...defaults, mode: 'fics', control: '2+1', desk: true, flat: true, depth: 3, battle: false } as const
   assert.deepEqual(readPreferences(preferenceCookie(prefs)), prefs)
   assert.equal(readPreferences(preferenceCookie({ ...defaults, control: 'bad' as '3+2' })).control, '3+2')
   assert.deepEqual(readPreferences('rook-crown=%FF'), defaults)
+  assert.equal(readPreferences('rook-crown=' + encodeURIComponent('{"desk":"false"}')).desk, false)
+  assert.equal(readPreferences('rook-crown=' + encodeURIComponent('{"flat":true}')).desk, false)
 })

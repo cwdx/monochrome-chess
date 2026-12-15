@@ -1,22 +1,23 @@
+import { glyphs, editorLine } from './editor.ts'
 import { evaluateStaticSpec, type Spec } from '@json-render/core'
 import { Surface, P, K, MID } from '../ink.ts'
 import { label, width } from '../font.ts'
 import { W } from '../projection.ts'
+import { box, button, checkbox, titleBar } from '../mac.ts'
+import { stamp } from '../staunton.ts'
+import { minDeskHeight, editorBounds } from '../layout.ts'
 import type { Activity } from './stream.ts'
 
-export const panelHeight = 160
-export const inputTop = 125
-export const inputRight = (visible: number) => (W + visible) / 2 - 164
 export type Action = [label: string, value: string]
 export type Line = {
   title: string; body: string; actions: Action[]; graph?: number[]; index?: number
-  question?: string; activity?: Activity; variation?: string[]; tool?: string; footer?: string
+  intro?: string; question?: string; activity?: Activity; variation?: string[]; tool?: string; footer?: string
 }
 export type AudioSettings = { sounds: boolean; speech: boolean }
 export type PanelState = AudioSettings & {
   draft: string; mic: string; listening: boolean; partial: string; busy: boolean; page: number; focus: number
   focused: boolean; start: number; end: number; backward: boolean; blinkAt: number
-  active?: boolean; preparing?: boolean; progress?: number
+  pressed?: string; active?: boolean; preparing?: boolean; progress?: number
 }
 
 // Resolve a bounded catalog into the same one-bit Kitty surface as the board.
@@ -29,7 +30,7 @@ export function specification(line: Line): Spec {
     elements[key] = { type, props }
   }
   if (line.question) add('prompt','Question',{ text: line.question })
-  add('text','Transcript',{ title: line.title, body: line.body })
+  add('text','Transcript',{ title: line.title, body: line.body, intro: line.intro })
   if (line.activity || line.tool) add('tool','ToolCall',{ ...line.activity, tool: line.tool })
   if (line.footer) add('footer','Footer',{text:line.footer})
   if (line.graph) add('graph','Evaluation',{ scores: line.graph, index: line.index })
@@ -38,8 +39,6 @@ export function specification(line: Line): Spec {
   return { root: 'root', elements }
 }
 
-const glyphs = (s: string) => s.normalize('NFKD').replace(/\p{Mark}/gu, '').replace(/\.\.\./g, '…')
-  .replace(/[‐‑−]/g, '-').replace(/→/g, ' to ').replace(/[•⋅]/g, '·').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ')
 function fit(value: string, space: number) {
   if (width(value) <= space) return value
   let shortened = ''
@@ -65,75 +64,49 @@ function wrap(text: string, room: number) {
 }
 
 const stages: Record<string, string> = {
-  connecting: 'Connecting to Eve', accepted: 'Waiting for Eve', thinking: 'Thinking',
+  connecting: 'Connecting', accepted: 'Waiting for Chess Desk', thinking: 'Thinking',
   study: 'study_position   Checking moves', checked: 'study_position   Complete', failed: 'study_position   Failed',
 }
 
 export class Panel extends Surface {
   hits: { x: number; y: number; w: number; h: number; id: string }[] = []
   pages = 1
-  private stops: { x: number; index: number }[] = []
-  constructor() { super(W, panelHeight) }
+  constructor(width = W, height = minDeskHeight) { super(width, height) }
 
   hit(x: number, y: number) {
     return this.hits.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)?.id
   }
 
-  caretAt(x: number) {
-    const stops = this.stops
-    for (let i = 1; i < stops.length; i++) if (x < (stops[i-1].x + stops[i].x) / 2) return stops[i-1].index
-    return stops.at(-1)?.index ?? 0
-  }
-
-  private editor(state: PanelState, left: number, right: number, now: number) {
-    const y = inputTop + 12, x = left + 24, room = right - x - 8
+  private editor(state: PanelState, right: number, now: number) {
+    const y = this.height - 23, x = 24, room = right - x - 8
     const editing = state.focused && state.focus < 0
     const cursor = state.backward ? state.start : state.end
-    // DOM selection offsets are UTF-16. Preserve offsets across surrogate
-    // pairs, whitespace and bitmap substitutions, including long drafts.
-    let index = 0, advance = 0
-    const chars = Array.from(state.draft, c => {
-      const text = glyphs(c)
-      const item = { text, index, advance }
-      index += c.length
-      advance += text ? width(text) + 1 : 0
-      return item
-    })
-    chars.push({text:'', index, advance})
-    const pos = chars.find(c => c.index >= cursor) ?? chars.at(-1)!
-    const offset = chars.find(c => c.advance >= pos.advance - room)!.advance
-    this.stops = []
-    this.line(P, left+9,y,left+14,y+5,left+9,y+10)
-    if (!state.draft) label(this, x+6, y, fit(glyphs(state.partial || (state.active && !state.preparing && state.mic ? state.mic : 'Move or ask Eve…')),room-6), P)
-    for (const c of chars) {
-      const at = x + c.advance - offset
-      if (at < x) continue
-      if (at + width(c.text) > right - 5) break
-      this.stops.push({ x: at, index: c.index })
+    const {visible, caret} = editorLine(state.draft, cursor, right)
+    this.line(P, 9,y,14,y+5,9,y+10)
+    if (!state.draft) label(this, x+6, y, fit(glyphs(state.partial || (state.active && !state.preparing && state.mic ? state.mic : 'Move or ask…')),room-6), P)
+    for (const c of visible) {
+      const at = c.x
       const selected = editing && c.index >= state.start && c.index < state.end
       if (selected) this.rect(at-1, y-3, width(c.text)+1, 17, P)
       label(this, at, y, c.text, selected ? K : P)
     }
     if (editing && state.start === state.end && Math.floor((now - state.blinkAt) / 530) % 2 === 0)
-      this.rect(x + pos.advance - offset - 2, y-3, 2, 17, P)
+      this.rect(caret - 2, y-3, 2, 17, P)
   }
 
-  paint(spec: Spec, state: PanelState, visible: number, now = Date.now()) {
+  paint(spec: Spec, state: PanelState, now = Date.now(), history: Line[] = []) {
     this.hits.length = 0
-    const left = (W - visible) / 2, right = W - left
-    const room = visible - 24
+    const { width: w, height: h } = this
+    const room = w-26
     this.bits.fill(K)
     const hit = (x: number, y: number, w: number, h: number, id: string) => this.hits.push({ x, y, w, h, id })
     const text = (x: number, y: number, value: string) => label(this, x, y, value, P)
-    const button = (x: number, y: number, w: number, h: number, caption: string, id: string, active = false) => {
-      hit(x, y, w, h, id)
-      this.rect(x, y, 1, h, P)
-      if (active) this.rect(x+1, y+1, w-1, h-1, P)
-      const value = fit(caption, w-6)
-      label(this, x + ((w - width(value)) >> 1), y + ((h - 10) >> 1), value, active ? K : P)
+    const push = (x: number, y: number, span: number, caption: string, id: string, active = false, primary = false) => {
+      hit(x, y, span, 32, id)
+      const inset = primary ? 8 : 4
+      const bw = span - 2*inset
+      button(this, x+inset, y+5, bw, fit(caption, bw-8), primary, active || state.pressed === id)
     }
-    for (const y of [0,24,96,inputTop,159]) this.rect(left, y, visible, 1, P)
-    for (const x of [left,right-1]) this.rect(x, 0, 1, panelHeight, P)
     const tree = evaluateStaticSpec(spec, { hasComponent: name => ['Stack','Question','Transcript','Button','ToolCall','Footer','Evaluation','Variation'].includes(name) })
     if (tree.status !== 'ok' || tree.root?.status !== 'render') return
     const nodes = (tree.root.children ?? []).filter(c => c.status === 'render')
@@ -147,32 +120,88 @@ export class Panel extends Surface {
     const busy = state.busy || state.preparing
     const phase = Math.floor(now / 125)
     const rows = wrap(String(reply.body), room)
-    const capacity = graph ? 2 : 4 - Number(!!prompt) - Number(!!line || busy || !!call || !!footer)
+    const field = editorBounds(this)
+    const tall = h >= 215
+    const shelf = field.y - (tall ? 64 : 32)
+    const detail = graph || line ? 32 : busy || call || footer ? 21 : 0
+    const leading = tall ? 17 : 15
+    const available = shelf - 29 - detail - (prompt ? leading : 0)
+    const capacity = Math.max(1, Math.floor(available / leading) - (tall ? 1 : 0))
     this.pages = Math.max(1, Math.ceil(rows.length / capacity))
     const page = Math.min(state.page, this.pages-1)
     const more = this.pages > 1
-    const edge = right - 147 - (more ? 75 : 0)
     const title = String(reply.title)
-    const status = state.mic && !state.preparing ? state.mic : title === 'Eve' ? '' : title
-    const heading = fit('Eve' + (status ? '  ·  ' + glyphs(status) : ''), edge-left-37)
-    // Horizontal rules and a small four-point star in the title strip.
-    for (let i = -6; i <= 6; i++) {
-      const half = [6,3,2,1,0,0,0][Math.abs(i)]
-      this.rect(left+14-half, 12+i, 2*half+1, 1, P)
+    const heading = state.mic && !state.preparing ? state.mic : title
+    const bar = w - (tall ? 0 : 150) - (more ? 85 : 0)
+    const accessory = !tall && heading !== 'Chess companion' && heading !== 'Chess Desk' && !busy
+    const name = accessory ? 'Chess Desk  ·  ' + glyphs(heading) : 'Chess Desk'
+    titleBar(this, 0, 0, bar, fit(name,bar-60), true)
+    hit(0,0,30,22,'close')
+    if (state.pressed === 'close') this.rect(11,7,8,8)
+    if (more) {
+      const caption = 'More ' + (page+1) + '/' + this.pages
+      box(this,bar-1,0,86,22,false)
+      label(this,bar+7,6,caption)
+      hit(bar,0,85,22,'more')
     }
-    text(left+27,7,heading)
-    const start = left+35+width(heading)
-    for (let y = 7; y <= 17; y += 2) this.rect(start,y,edge-start-6,1,P)
-    if (more) button(edge,0,75,24,'More '+(page+1)+'/'+this.pages,'more')
-    button(right-147,0,70,24, state.speech ? '✓ Voice' : 'Voice', 'speech')
-    button(right-77,0,77,24, state.sounds ? '✓ Sound' : 'Sound', 'sound')
 
-    let y = 33
-    if (prompt) {
-      text(left+11,y,fit('You   ' + glyphs(String(prompt.props.text)),room))
-      y += 15
+    // Keep complete recent turns above the current reply as space permits.
+    const visibleRows = rows.slice(page*capacity, (page+1)*capacity)
+    const space = capacity-visibleRows.length
+    let y = 30
+    const badge = (value: string) => {
+      const caption = fit(glyphs(value), room-10)
+      this.rect(11, y-2, width(caption)+8, 15, P)
+      label(this, 15, y, caption)
     }
-    rows.slice(page*capacity,(page+1)*capacity).forEach((row,i) => text(left+11,y+15*i,row))
+    const welcome = tall && reply.intro && !busy && space > 7 && !state.mic
+    if (welcome) {
+      this.rect(13, y+4, 42, 42, P)
+      stamp(this, {color:'black', role:'knight'}, 34, y+25)
+      for (let i=y+4; i<y+46; i++)
+        for (let j=13; j<55; j++) this.bits[i*w+j] ^= 1
+      text(65, y+10, 'Rook & Crown')
+      text(65, y+29, fit(String(reply.intro),w-78))
+      y += 49
+    } else if (tall && space >= 3) {
+      const previous: string[] = []
+      for (let i=history.length-1; i>=0; i--) {
+        const turn = history[i]
+        const lines = wrap(turn.title + '    ' + turn.body, room)
+        if (previous.length + lines.length + 1 > space) break
+        previous.unshift(...lines,'')
+      }
+      for (const value of previous) {
+        if (value) text(13,y,value)
+        y += leading
+      }
+    }
+    if (prompt) {
+      text(13,y,fit('You   ' + glyphs(String(prompt.props.text)),room))
+      y += leading
+    }
+    if (tall && (welcome || title !== 'Chess companion' || state.mic)) {
+      if (!welcome) badge(heading)
+      y += leading
+    }
+    for (let i=0; i<visibleRows.length; i++) {
+      const row = visibleRows[i]
+      text(13,y,row)
+      y += leading
+    }
+    if (welcome && !state.draft && shelf - detail - y > 108) {
+      y += 17
+      text(13,y,'Try a command')
+      y += 22
+      for (const example of ['Teach me the Sicilian', 'Puzzle', 'Flip board']) {
+        this.line(P, 15,y,20,y+5,15,y+10)
+        text(29,y,example)
+        hit(8,y-5,width(example)+36,23,'example:' + example)
+        y += 23
+      }
+    }
+
+    const bottom = shelf-detail
     if (busy) {
       const progress = state.progress
       const stage = String(call?.props.stage)
@@ -180,56 +209,74 @@ export class Panel extends Surface {
         (stages[stage] ?? 'Thinking') + (stage === 'checked' ? '   ·   Writing reply' : '')
       for (let i = 0; i < 8; i++) {
         const a = Math.PI * (i + phase) / 4
-        this.rect(left+16+Math.round(6*Math.cos(a)),80+Math.round(6*Math.sin(a)),3,3,i < 4 ? P : MID)
+        this.rect(17+Math.round(6*Math.cos(a)),bottom+8+Math.round(6*Math.sin(a)),3,3,i < 4 ? P : MID)
       }
-      const caption = fit(message,visible-115)
-      text(left+32,76,caption)
-      const x = left+43+width(caption), w = right-12-x
-      this.rect(x,78,w,7,MID)
-      if (progress !== undefined) this.rect(x,78,Math.floor(w*progress/100),7,P)
-      else this.rect(x + Math.round((w-17)*(1+Math.sin(phase/4))/2),78,17,7,P)
+      const caption = fit(message,w-114)
+      text(33,bottom+4,caption)
+      const x = 44+width(caption), size = w-13-x
+      this.rect(x,bottom+6,size,7,MID)
+      if (progress !== undefined) this.rect(x,bottom+6,Math.floor(size*progress/100),7,P)
+      else this.rect(x + Math.round((size-17)*(1+Math.sin(phase/4))/2),bottom+6,17,7,P)
     } else if (line && Array.isArray(line.props.moves)) {
       const moves = line.props.moves
-      this.rect(left,70,visible,1,P)
-      const x0 = left+55
-      text(left+11,78,'Line')
+      this.rect(1,bottom,w-2,32,P)
+      label(this,10,bottom+11,'Line')
+      const start = 44
       moves.forEach((san,i) => {
-        const x = x0 + Math.floor((right-x0)*i/moves.length)
-        const end = x0 + Math.floor((right-x0)*(i+1)/moves.length)
-        button(x,70,end-x,26,String(san),'ply:'+(i+1),Number(line.props.index) === i+1)
+        const x = start + Math.floor((w-start-4)*i/moves.length)
+        const end = start + Math.floor((w-start-4)*(i+1)/moves.length)
+        push(x,bottom,end-x,String(san),'ply:'+(i+1),Number(line.props.index) === i+1)
       })
     } else if (graph && Array.isArray(graph.props.scores)) {
       const scores = graph.props.scores
       const dx = room/scores.length
-      this.rect(left+12,76,room,1,P)
+      this.rect(13,bottom+15,room,1,P)
       scores.forEach((score,i) => {
-        const h = Math.min(13, Math.ceil(Math.abs(score)/36))
-        this.rect(left+12+Math.floor(dx*i),score >= 0 ? 76-h : 77,Math.max(1,Math.floor(dx)),h,MID)
+        const height = Math.min(13, Math.ceil(Math.abs(score)/36))
+        this.rect(13+Math.floor(dx*i),bottom+(score >= 0 ? 15-height : 16),Math.max(1,Math.floor(dx)),height,MID)
       })
-      this.rect(left+12+Math.floor((Number(graph.props.index)+0.5)*dx),63,2,28,P)
-      hit(left+12,62,room,32,'graph')
+      this.rect(13+Math.floor((Number(graph.props.index)+0.5)*dx),bottom+1,2,28,P)
+      hit(13,bottom,room,32,'graph')
     } else if (footer) {
-      text(left+11,76,fit(glyphs(String(footer.props.text)),room))
+      text(13,bottom+3,fit(glyphs(String(footer.props.text)),room))
     } else if (call) {
       const {stage, legal, tool} = call.props
       const caption = tool || (stages[String(stage)] + (typeof legal === 'number' ? '   ·   ' + legal + ' legal moves' : ''))
-      text(left+11,76,fit((stage === 'failed' ? '!  ' : '✓  ') + caption, room))
+      text(13,bottom+3,fit((stage === 'failed' ? '!  ' : '✓  ') + caption, room))
     }
+
+    this.rect(1,shelf,w-2,h-shelf-1,P)
     if (!actions.length && state.busy) {
       const legal = call?.props.legal
-      const progress = typeof legal === 'number' ? '✓  study_position   ·   ' + legal + ' legal moves' : 'Esc to stop'
-      text(left+11,106,progress)
+      label(this,11,shelf+10,typeof legal === 'number' ? '✓  Position checked   ·   ' + legal + ' legal moves' : 'Esc to stop')
     }
+    const sizes = actions.map(node => width(String(node.props.caption)) + 22)
+    const total = sizes.reduce((sum,size) => sum+size,0)
+    let offset = 0
     actions.forEach((node,i) => {
-      const x = left + Math.floor(visible*i/actions.length)
-      const end = left + Math.floor(visible*(i+1)/actions.length)
-      button(x,96,end-x,inputTop-96,String(node.props.caption),String(node.props.command),i === state.focus)
+      const x = Math.floor(offset)
+      offset += total <= w ? sizes[i] + (w-total)/actions.length : w/actions.length
+      const end = i === actions.length-1 ? w : Math.floor(offset)
+      push(x,shelf,end-x,String(node.props.caption),String(node.props.command),i === state.focus)
     })
-    const end = inputRight(visible)
-    hit(left,inputTop,end-left,35,'focus')
-    this.editor(state,left,end,now)
-    button(end,inputTop,55,34,state.busy && !state.draft ? 'Stop' : 'Send','send',!!state.draft || state.busy)
-    button(end+55,inputTop,46,34,state.active && !state.listening ? 'Stop' : 'Mic','mic',state.active && !state.listening)
-    button(end+101,inputTop,63,34,state.listening ? 'Stop' : 'Listen','listen',state.listening)
+
+    const audioY = tall ? shelf+32 : 0
+    const audioX = tall ? 1 : w-150
+    const audioH = tall ? 32 : 22
+    if (!tall) box(this,audioX-1,0,151,22,false)
+    for (const [i, id] of ['speech','sound'].entries()) {
+      const x = audioX + 74*i
+      hit(x,audioY,i && !tall ? w-x : 74,audioH,id)
+      checkbox(this,x+7,audioY+audioH/2-6,i ? 'Sound' : 'Speak',i ? state.sounds : state.speech)
+    }
+    const end = field.width
+    const micY = tall ? audioY : field.y
+    const micX = tall ? w-143 : end+68
+    push(micX,micY,59,state.active && !state.listening ? 'Stop' : 'Mic','mic',state.active && !state.listening)
+    push(micX+59,micY,w-micX-59,state.listening ? 'Stop' : 'Listen','listen',state.listening)
+    hit(0,field.y,end,field.height,'focus')
+    this.rect(5,field.y+3,end-6,26)
+    this.editor(state,end,now)
+    push(end,field.y,tall ? w-end : 68,state.busy && !state.draft ? 'Stop' : 'Send','send',false,state.focus < 0)
   }
 }

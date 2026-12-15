@@ -1,7 +1,7 @@
 import { stipple } from './model.ts'
 import type { Piece, Square, Role } from 'chessops/types'
 import { Surface, K, P, CLEAR } from './ink.ts'
-import { file, row, orient, project, center, H, W } from './projection.ts'
+import { file, row, orient, project, center, H, W, classic, type Extent } from './projection.ts'
 import { sprite, crozier } from './sprites.ts'
 import { brackets, type DragPreview } from './board-input.ts'
 import { drawFlat } from './flat.ts'
@@ -51,11 +51,11 @@ function stance(square: Square, piece: Piece) {
   return { u, v: v + 0.5 }
 }
 
-function stand(sq: Square, piece: Piece, flip: boolean): Figure {
+function stand(sq: Square, piece: Piece, flip: boolean, area: Extent): Figure {
   const { u, v } = stance(orient(sq, flip), piece)
-  const { x, y, size } = project(u, v)
+  const { x, y, size } = project(u, v, area)
   const back = (piece.color === 'white') !== flip
-  const sign = piece.role === 'knight' ? (x < W / 2 ? 1 : -1) : back ? 1 : -1
+  const sign = piece.role === 'knight' ? (x < area.width / 2 ? 1 : -1) : back ? 1 : -1
   // Leave the court portraits at full width so neither eye drops out.
   const portrait = ['king', 'queen', 'bishop'].includes(piece.role)
   const scale = portrait ? 1 : (0.64 + (0.36 * size) / 74) * (piece.role === 'pawn' ? 0.98 : 1)
@@ -78,11 +78,11 @@ function stand(sq: Square, piece: Piece, flip: boolean): Figure {
   }
 }
 
-function march(f: Figure, to: Square, flip: boolean, m: Motion) {
+function march(f: Figure, to: Square, flip: boolean, m: Motion, area: Extent) {
   const start = stance(orient(f.sq, flip), f.piece)
   const end = stance(orient(to, flip), f.piece)
-  const at = project(start.u + (end.u - start.u) * m.progress, start.v + (end.v - start.v) * m.progress)
-  const dest = stand(to, f.piece, flip)
+  const at = project(start.u + (end.u - start.u) * m.progress, start.v + (end.v - start.v) * m.progress, area)
+  const dest = stand(to, f.piece, flip, area)
   f.x = at.x
   f.y = at.y
   f.scale += (dest.scale - f.scale) * m.progress
@@ -93,9 +93,9 @@ function march(f: Figure, to: Square, flip: boolean, m: Motion) {
   if (f.piece.role === 'knight' && end.u !== start.u) f.sign = Math.sign(end.u - start.u)
 }
 
-function duel(actor: Figure, victim: Figure, m: Motion, flip: boolean, destination: Figure) {
+function duel(actor: Figure, victim: Figure, m: Motion, flip: boolean, destination: Figure, width: number) {
   const sign =
-    victim.x < 80 ? -1 : victim.x > W - 80 ? 1 : orient(actor.sq, flip) % 8 <= orient(victim.sq, flip) % 8 ? 1 : -1
+    victim.x < 80 ? -1 : victim.x > width - 80 ? 1 : orient(actor.sq, flip) % 8 <= orient(victim.sq, flip) % 8 ? 1 : -1
   const distance = actor.piece.role === 'knight' ? 63 : actor.piece.role === 'rook' ? 59 : 51
   // The two silhouettes hold beside one another until the defender yields.
   const weight = m.progress * (1 - m.settle)
@@ -128,7 +128,7 @@ function duel(actor: Figure, victim: Figure, m: Motion, flip: boolean, destinati
     const tilt = (Math.min(1, m.fall * 1.25) * Math.PI) / 2
     victim.spin = sign * tilt
     victim.lift = arc * flight - 23 * (1 - Math.cos(tilt))
-    victim.x = Math.max(56, Math.min(W - 56, victim.x + sign * 30 * m.fall))
+    victim.x = Math.max(56, Math.min(width - 56, victim.x + sign * 30 * m.fall))
     victim.step = 1
   }
 }
@@ -283,23 +283,25 @@ function highlight(s: Surface, sq: Square, inset: number) {
       [d, 1 - d],
       [d, d],
     ].flatMap(([u, v]) => {
-      const p = project(file(sq) + u, row(sq) + v)
+      const p = project(file(sq) + u, row(sq) + v, s)
       return [p.x, p.y]
     })
     s.line(j === 1 ? P : K, ...points)
   }
 }
 
-export function projectedCorners(sq: Square, inset = 0.075) {
+export function projectedCorners(sq: Square, inset = 0.075, area: Extent = classic) {
   const far = 1 - inset
   return [[inset, inset], [far, inset], [far, far], [inset, far]]
-    .map(([u, v]) => project(file(sq) + u, row(sq) + v))
+    .map(([u, v]) => project(file(sq) + u, row(sq) + v, area))
 }
 
 export class Scene extends Surface {
-  ids = new Int16Array(W * H)
-  constructor() {
-    super(W, H)
+  ids: Int16Array
+  private ground?: Surface
+  constructor(width = W, height = H) {
+    super(width, height)
+    this.ids = new Int16Array(width * height)
   }
 
   // Save a second buffer for picking. A click on a plume can be two ranks
@@ -326,11 +328,11 @@ export class Scene extends Surface {
         const col = dx(i),
           x = left + i * f.sign,
           y = top + j
-        if (x < 0 || x >= W || y < 22 || y >= H) continue
+        if (x < 0 || x >= this.width || y < 22 || y >= this.height) continue
         // Enchantment eats away at the sprite from the ground up.
         if (f.fall && -j + ((x * 7 + y * 3) & 15) < f.fall * 116) continue
         const color = pixels[offset + col] ?? CLEAR,
-          dest = y * W + x
+          dest = y * this.width + x
         const l = pixels[offset + dx(i - 1)] ?? CLEAR,
           r = pixels[offset + dx(i + 1)] ?? CLEAR
         const a = pixels[above + col] ?? CLEAR,
@@ -355,14 +357,14 @@ export class Scene extends Surface {
     }
     for (let j = -67; j <= 67; j++) {
       const y = cy + j
-      if (y < 22 || y >= H) continue
+      if (y < 22 || y >= this.height) continue
       for (let i = -67; i <= 67; i++) {
         const x = cx + i
-        if (x < 0 || x >= W) continue
+        if (x < 0 || x >= this.width) continue
         const pixel = ink(i, j)
         if (pixel !== CLEAR) {
           this.dot(x, y, stipple(pixel, i, j))
-          this.ids[y * W + x] = f.sq
+          this.ids[y * this.width + x] = f.sq
         } else if (
           ink(i - 1, j) !== CLEAR ||
           ink(i + 1, j) !== CLEAR ||
@@ -380,20 +382,21 @@ export class Scene extends Surface {
       drawFlat(this, game, cursor, seq, elapsed, drag)
       return this
     }
-    this.bits.set(ground.bits)
+    this.ground ??= this.width === W && this.height === H ? ground : courtyard(this.width, this.height)
+    this.bits.set(this.ground.bits)
     const m = seq && sample(seq, elapsed)
     const moving = seq && m && m.phase !== 'done'
     const board = moving ? game.history.at(-1)!.pos.board : game.pos.board
-    const men = Array.from(board, ([sq, piece]) => stand(sq, piece, game.flip))
+    const men = Array.from(board, ([sq, piece]) => stand(sq, piece, game.flip, this))
     let actor: Figure | undefined, victim: Figure | undefined
     if (moving) {
       const find = (sq: Square) => men.find((f) => f.sq === sq)!
       actor = find(seq.actor.from)
-      march(actor, seq.actor.to, game.flip, m)
-      if (seq.rook) march(find(seq.rook.from), seq.rook.to, game.flip, m)
+      march(actor, seq.actor.to, game.flip, m, this)
+      if (seq.rook) march(find(seq.rook.from), seq.rook.to, game.flip, m, this)
       if (seq.duel) {
         victim = find(seq.victim!)
-        duel(actor, victim, m, game.flip, stand(seq.actor.to, actor.piece, game.flip))
+        duel(actor, victim, m, game.flip, stand(seq.actor.to, actor.piece, game.flip, this), this.width)
       }
     }
     // Keep the striking hand visible as it crosses the defender.
@@ -434,14 +437,14 @@ export class Scene extends Surface {
     if (actor && victim && m) effect(this, actor, victim, m)
     if (game.premove) {
       for (const sq of [game.premove.from, game.premove.to])
-        brackets(this, projectedCorners(orient(sq, game.flip)), sq === game.premove.to ? 0.42 : 0.22)
+        brackets(this, projectedCorners(orient(sq, game.flip), undefined, this), sq === game.premove.to ? 0.42 : 0.22)
     }
     for (const sq of options) {
       const screenSquare = orient(sq, game.flip)
       if (selected !== undefined && game.isCapture(selected, sq)) {
-        brackets(this, projectedCorners(screenSquare), drag?.target === sq ? 0.42 : 0.26)
+        brackets(this, projectedCorners(screenSquare, undefined, this), drag?.target === sq ? 0.42 : 0.26)
       } else {
-        const { x, y, size } = center(screenSquare)
+        const { x, y, size } = center(screenSquare, this)
         const r = Math.round(size / 9)
         this.oval(x, y, r + 2, r + 1, P, K)
         this.oval(x, y, r - 1, r - 2, K)

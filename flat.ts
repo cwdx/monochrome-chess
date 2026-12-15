@@ -10,15 +10,20 @@ import { brackets, type DragPreview } from './board-input.ts'
 
 const half = cell / 2
 const first = flatCenter(56)
-const left = first.x - half,
-  top = first.y - half
+const top = first.y - half
 const size = cell * 8
-const margin = (W - framedWidth) / 2
 
-function board() {
-  const s = new Surface(W, H)
+function board(width: number) {
+  const s = new Surface(width, H)
+  const left = (width - size) / 2
+  const margin = (width - framedWidth) / 2
   s.bits.fill(P)
-  for (const night of [false, true]) landscape(s, margin - 1, night)
+  if (margin > 1) {
+    for (const night of [false, true]) {
+      if (margin >= 54) landscape(s, margin - 1, night)
+      else s.rect(night ? width - margin + 1 : 0, 22, margin-1, H-22, MID)
+    }
+  }
   s.rect(margin, top - 13, framedWidth, size + 26, K)
   s.rect(left - 2, top - 2, size + 4, size + 4, P)
   s.rect(left - 1, top - 1, size + 2, size + 2, K)
@@ -26,22 +31,24 @@ function board() {
     for (let i = 0; i < 8; i++) s.rect(left + i * cell, top + j * cell, cell, cell, (i + j) & 1 ? MID : P)
   return s
 }
-const paper = board()
+let paper = board(W)
 
 function border(s: Surface, x: number, y: number, r: number, c: number) {
   s.line(c, x - r, y - r, x + r - 1, y - r, x + r - 1, y + r - 1, x - r, y + r - 1, x - r, y - r)
 }
 
-export function flatCorners(square: Square, inset = 3) {
-  const { x, y } = flatCenter(square)
+export function flatCorners(square: Square, inset = 3, width = W) {
+  const { x, y } = flatCenter(square, width)
   const r = half - inset
   return [{ x: x - r, y: y - r }, { x: x + r - 1, y: y - r },
     { x: x + r - 1, y: y + r - 1 }, { x: x - r, y: y + r - 1 }]
 }
 
 export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, elapsed = 0, drag?: DragPreview) {
+  if (paper.width !== s.width) paper = board(s.width)
   s.bits.set(paper.bits)
-  const at = (sq: Square) => flatCenter(orient(sq, g.flip))
+  const left = (s.width - size) / 2
+  const at = (sq: Square) => flatCenter(orient(sq, g.flip), s.width)
   for (let i = 0; i < 8; i++) {
     const { x, y } = at(i * 9)
     const file = 'ABCDEFGH'[i]
@@ -71,7 +78,7 @@ export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, e
   }
   if (g.premove) {
     for (const sq of [g.premove.from, g.premove.to]) {
-      brackets(s, flatCorners(orient(sq, g.flip)), sq === g.premove.to ? 0.40 : 0.22)
+      brackets(s, flatCorners(orient(sq, g.flip), undefined, s.width), sq === g.premove.to ? 0.40 : 0.22)
     }
   }
   if (g.selected !== undefined) {
@@ -80,7 +87,7 @@ export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, e
     for (const sq of g.destinations(g.selected)) {
       const { x, y } = at(sq)
       if (g.isCapture(g.selected, sq)) {
-        brackets(s, flatCorners(orient(sq, g.flip)), drag?.target === sq ? 0.42 : 0.26)
+        brackets(s, flatCorners(orient(sq, g.flip), undefined, s.width), drag?.target === sq ? 0.42 : 0.26)
       } else {
         s.oval(x, y, 7, 7, P, K)
         s.oval(x, y, 5, 5, K)

@@ -1,5 +1,6 @@
 import { Desk } from './companion/desk.ts'
-import { H } from './projection.ts'
+import { rowHeight } from './layout.ts'
+import { classic, type Extent } from './projection.ts'
 import type { AudioSettings } from './companion/panel.ts'
 import { Game } from './game.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
@@ -7,13 +8,14 @@ import { connectBrowserFics } from './fics-browser.ts'
 import { defaults, type Preferences } from './preferences.ts'
 import { captureBoard, restoreBoard, type Recovery } from './recovery.ts'
 
+let imageRows = classic.height / rowHeight
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 type Listener = (data: Uint8Array) => void
 const inputs = new Set<Listener>()
 
 // tui uses Kitty's virtual placements. wterm needs a pinned placement at
-// the cursor instead. Omit the column count to preserve the image aspect.
+// the cursor instead. Let Kitty place the source pixels at their natural size.
 function write(chunk: string | Uint8Array) {
   if (typeof chunk !== 'string' && decoder.decode(chunk.subarray(0, 6)) === '\x1b_Ga=t') {
     self.postMessage(chunk, { transfer: [chunk.buffer] })
@@ -21,7 +23,7 @@ function write(chunk: string | Uint8Array) {
   }
   let data = typeof chunk === 'string' ? chunk : decoder.decode(chunk)
   if (data.startsWith('\x1b_Ga=p,U=1,')) {
-    data = '\x1b[H' + data.replace('U=1', 'C=1').replace(/,c=\d+/, '')
+    data = '\x1b[H' + data.replace('U=1', 'C=1').replace(/,c=\d+,r=\d+/, ',r=' + imageRows)
   } else if (data.includes('\u{10eeee}')) {
     // This full-screen image replaces the placeholder grid and its clear.
     data = '\x1b[?25l\x1b[?2026l'
@@ -44,18 +46,18 @@ const stdin = {
 }
 
 type Message =
-  | { type: 'start'; columns: number; rows: number; flat: boolean; portrait: boolean; saved: Preferences; audio: AudioSettings; recovery?: Recovery }
+  | { type: 'start'; columns: number; rows: number; flat: boolean; viewport: Extent; saved: Preferences; audio: AudioSettings; recovery?: Recovery }
   | { type: 'desk'; key: string; value?: string }
   | { type: 'voice-setup'; gpu: boolean }
   | { type: 'voice'; mic: string; listening: boolean; partial: string; active: boolean; preparing: boolean; progress?: number }
   | { type: 'editor'; draft: string; focused: boolean; start: number; end: number; backward: boolean }
   | { type: 'tool'; id: number; name: string; args: Record<string, unknown> }
   | { type: 'network'; online: boolean }
-  | { type: 'portrait'; value: boolean }
+  | { type: 'viewport'; value: Extent }
   | { type: 'data'; data: string }
   | { type: 'pointer'; action: 'press' | 'move' | 'release'; x: number; y: number }
 
-let portrait = false
+let viewport = classic
 let app: ReturnType<typeof import('./app.ts').start> | undefined
 let mount: typeof import('./app.ts').start
 let mode: 'otb' | 'fics' = 'otb'
@@ -132,7 +134,7 @@ function publish() {
   self.postMessage({ type: 'status', value: status })
   const current = online ?? local
   const value: Preferences = {
-    mode, control, flat: current.flat, battle: current.battle,
+    mode, control, desk: desk.open, flat: current.flat, battle: current.battle,
     flip: local.flip, depth: local.depth, localMode: local.mode === 'CPU' ? 'CPU' : '2P',
   }
   const fingerprint = JSON.stringify(value)
@@ -198,8 +200,10 @@ function showBoard() {
   const game = online ?? local
   sounded = game.history.at(-1)
   lastResult = game.result()?.title ?? ''
-  app = mount(game.flat, (width) => self.postMessage({ type: 'crop', width }), game, publish, (next) => { void changeMode(next).catch(reportError) }, desk)
-  app.setPortrait(portrait)
+  app = mount(game.flat, (frame) => {
+    imageRows = frame.height / rowHeight
+    self.postMessage({ type: 'layout', frame })
+  }, game, publish, (next) => { void changeMode(next).catch(reportError) }, desk, viewport)
   publish()
 }
 
@@ -265,11 +269,6 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
       else desk.key(data.key)
     }
   } else if (data.type === 'pointer') {
-    if (desk?.open && data.y >= H) {
-      if (data.action === 'release') app?.pointer(-1,-1,'release')
-      if (data.action === 'press') desk.click(data.x, data.y - H)
-      return
-    }
     app?.pointer(data.x, data.y, data.action)
   } else if (data.type === 'data') {
     const bytes = encoder.encode(data.data)
@@ -283,11 +282,11 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
       attempts = 0
       connect()
     } else if (online?.phase === 'playing') online.send('refresh')
-  } else if (data.type === 'portrait') {
-    portrait = data.value
-    app?.setPortrait(portrait)
+  } else if (data.type === 'viewport') {
+    viewport = data.value
+    app?.setViewport(viewport)
   } else if (data.type === 'start') {
-    portrait = data.portrait
+    viewport = data.viewport
     run(data.columns, data.rows, data.flat, data.saved, data.audio, data.recovery).catch(reportError)
   }
 })
@@ -326,6 +325,7 @@ async function run(columns: number, rows: number, flat: boolean, saved: Preferen
       if (expanded !== desk.open) {
         expanded = desk.open
         self.postMessage({ type: 'expanded', value: expanded })
+        if (app) publish()
       }
       app?.invalidate()
     },
@@ -334,6 +334,7 @@ async function run(columns: number, rows: number, flat: boolean, saved: Preferen
     mode: (next, seek) => { void changeMode(next, seek).catch(reportError) },
     post: event => self.postMessage(event),
   }, audio)
+  if (saved.desk) desk.toggle(true)
   showBoard()
   if (online) connect()
   self.postMessage({ type: 'ready' })
