@@ -6,6 +6,7 @@ import { Chess } from 'chessops/chess'
 const input = z.strictObject({
   thread: z.uuid(), question: z.string().trim().min(1).max(400),
   fen: z.string().max(120), record: z.array(z.string().max(12)).max(80),
+  last: z.strictObject({ fen: z.string().max(120), move: z.string().max(12), suggestion: z.string().max(12) }).optional(),
   mode: z.enum(['CPU', '2P', 'finished']),
 })
 const output = z.strictObject({

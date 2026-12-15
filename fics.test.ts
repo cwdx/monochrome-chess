@@ -286,3 +286,21 @@ test('an open promotion picker keeps the capture when the turn changes', () => {
   game.promote('rook')
   assert.deepEqual(commands, ['a7b8=R'])
 })
+
+test('a pawn capture premove survives an authoritative coordinate-only reply with a different clock counter', () => {
+  const pos = Chess.fromSetup(parseFen('7k/8/3p4/4P3/8/5p2/8/7K b - - 0 1').unwrap()).unwrap()
+  const game = new FicsGame()
+  game.guest = 'GuestABCD'
+  game.receive(frame(pos, 'none', -1))
+  const messages: string[] = []
+  game.send = (line) => messages.push(line)
+  const capture = move('e5d6')
+  game.choose(capture.from)
+  game.choose(capture.to)
+  pos.play(move('f3f2'))
+  const fields = frame(pos).split(' ')
+  fields[15] = '1'
+  fields[27] = 'P/f3-f2'
+  game.receive(fields.join(' '))
+  assert.deepEqual(messages, ['e5d6'])
+})

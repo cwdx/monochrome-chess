@@ -128,7 +128,7 @@ export class MenuBar {
     return item[1]
   }
 
-  draw(s: Surface, g: Game, now: Date, moving: boolean, clocks?: ReturnType<FicsGame['clocks']>) {
+  draw(s: Surface, g: Game, now: Date, moving: boolean, clocks?: ReturnType<FicsGame['clocks']>, eve?: { open: boolean; study: boolean }) {
     const barWidth = this.width(g),
       compact = barWidth < W
     const margin = (W - barWidth) / 2
@@ -154,8 +154,13 @@ export class MenuBar {
       String(now.getMinutes()).padStart(2, '0') +
       (now.getHours() < 12 ? ' AM' : ' PM')
     if (!compact && g.mode !== 'FICS') label(s, 592 - width(time), 5, time)
-    s.oval(616 - margin, 10, 8, 8, P, K)
-    label(s, 613 - margin, 5, '?')
+    if (eve) {
+      s.rect(W - margin - 40, 1, 36, 18, eve.open ? K : P)
+      label(s, W - margin - 34, 5, eve.open ? 'Exit' : 'Eve', eve.open ? P : K)
+    } else {
+      s.oval(616 - margin, 10, 8, 8, P, K)
+      label(s, 613 - margin, 5, '?')
+    }
     const turn = g.pos.turn === 'white' ? 'White' : 'Black'
     const san = g.history.at(-1)?.san
     const status = moving
@@ -168,7 +173,7 @@ export class MenuBar {
             : turn + ' to move'))
     const text = !compact && !moving && san && !g.status() ? san + '    ' + status : status
     if (g.mode === 'FICS' && g instanceof FicsGame) {
-      const end = margin + barWidth - 35
+      const end = margin + barWidth - (eve ? 44 : 35)
       if (clocks) {
         const clock = (left: number, color: 'white' | 'black') => {
           const active = clocks.turn === color
@@ -183,7 +188,7 @@ export class MenuBar {
         const badge = g.phase === 'seeking' ? 'Finding ' + g.control + '…' : 'Live  ' + g.control
         label(s, end - width(badge) - 3, 5, badge)
       }
-    } else label(s, (compact ? margin + barWidth - 34 : 506) - width(text), 5, text)
+    } else label(s, (compact ? margin + barWidth - (eve ? 43 : 34) : 506) - width(text), 5, text)
     const menu = choices[this.open]
     if (menu) {
       const left = menu.x + margin
@@ -198,7 +203,7 @@ export class MenuBar {
       })
     }
     this.buttons = []
-    if (!this.sheet) return
+    if (!this.sheet || eve?.study) return
     const record = this.sheet === 'record'
     const newGame = this.sheet === 'new'
     const resign = this.sheet === 'resign'

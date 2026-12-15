@@ -1,9 +1,9 @@
 import { attacks, pawnAttacks } from 'chessops/attacks'
-import { Chess, normalizeMove } from 'chessops/chess'
+import { Chess, equalsIgnoreMoves, normalizeMove } from 'chessops/chess'
 import { makeFen, parseFen } from 'chessops/fen'
 import { parseSan } from 'chessops/san'
 import type { Color, NormalMove, Square } from 'chessops/types'
-import { makeUci, squareRank } from 'chessops/util'
+import { makeUci, parseUci, squareRank } from 'chessops/util'
 import { Game, promotes, promotions } from './game.ts'
 
 export function parseStyle12(line: string) {
@@ -21,7 +21,7 @@ export function parseStyle12(line: string) {
   if (position.isErr) return
   return {
     pos: position.value, id: +f[16], white: f[17], black: f[18], relation: +f[19],
-    whiteTime: +f[24], blackTime: +f[25], san: f[29],
+    whiteTime: +f[24], blackTime: +f[25], san: f[29], verbose: f[27],
     ticking: f[31] === '1' || (f[31] === undefined && +f[26] > 1),
   }
 }
@@ -60,6 +60,10 @@ export class FicsGame extends Game {
 
   override canSelect() {
     return this.phase === 'playing' && !this.pending
+  }
+
+  override canPick(square: Square) {
+    return this.side !== undefined && this.pos.board[this.side].has(square)
   }
 
   private get waiting() {
@@ -233,6 +237,21 @@ export class FicsGame extends Game {
     }
   }
 
+  private confirmedReply(snapshot: NonNullable<ReturnType<typeof parseStyle12>>) {
+    // FICS can supply SAN or a coordinate move. Its counters needn't match
+    // chessops exactly, but the ply and full playable position have to match.
+    const ply = (pos: Chess) => 2 * pos.fullmoves + Number(pos.turn === 'black')
+    if (ply(snapshot.pos) !== ply(this.pos) + 1) return
+    const notation = /^(?:[PNBRQK]\/)?([a-h][1-8])-([a-h][1-8])(?:=([QRBN]))?$/i.exec(snapshot.verbose)
+    const coordinates = notation && parseUci(notation[1] + notation[2] + (notation[3]?.toLowerCase() ?? ''))
+    for (const move of [parseSan(this.pos, snapshot.san), coordinates]) {
+      if (!move || !('from' in move) || !this.pos.isLegal(move)) continue
+      const next = this.pos.clone()
+      next.play(move)
+      if (equalsIgnoreMoves(next, snapshot.pos)) return move
+    }
+  }
+
   private parse(line: string) {
     if (line.startsWith('<s')) return this.seekUpdate(line)
     const s = parseStyle12(line)
@@ -253,12 +272,8 @@ export class FicsGame extends Game {
       if (initial || changed) {
         this.pending = false
         const { selected, promotion } = this
-        const last = initial ? undefined : parseSan(this.pos, s.san)
-        // Only carry choices across a single confirmed ply. On a jump or
-        // resync, discard input rather than firing it in a different position.
-        const next = last && 'from' in last ? this.pos.clone() : undefined
-        if (next && last && 'from' in last) next.play(last)
-        if (next && last && 'from' in last && makeFen(next.toSetup()) === makeFen(s.pos.toSetup())) {
+        const last = initial ? undefined : this.confirmedReply(s)
+        if (last) {
           super.play(last, true)
           this.selected = selected !== undefined && s.pos.board[side].has(selected) ? selected : undefined
           this.promotion = promotion && s.pos.turn === side && s.pos.isLegal({ ...promotion, promotion: 'queen' })
