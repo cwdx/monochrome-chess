@@ -47,29 +47,22 @@ The [TUI image path](https://github.com/vercel-labs/tui/blob/main/packages/tui/s
 
 GPL-3.0-or-later
 
-### FICS guest blitz (terminal only)
+### Play modes
 
-Run `npm start -- --fics` in your terminal (`--2d` also works). Once connected,
-press **O** or choose **File → Find 5+0 game** to advertise an unrated blitz game
-on the Free Internet Chess Server. **Esc** cancels a pending search; **R** opens
-the resign confirmation. Press **O** again after a game to find a new opponent,
-or to reconnect after a disconnect. No FICS account or separate proxy is needed.
+Open **Play → Live Blitz** (or press **G**) in the terminal or browser. Choose
+**2+1**, **3+0**, **3+2** (default), or **5+0**, then **Find opponent**. The lobby
+shows the number of distinct people advertising that unrated clock, not a count
+of everyone online or a guarantee that they'll accept. **Esc** cancels a search
+or premove; **R** opens the resign confirmation. On the opponent's turn you can
+select a piece or queue one premove. It only fires if the next server position
+makes it legal. **Q/R/B/N** choose a promotion (or use arrows and Return).
 
-The opponent, position, clocks and result come from FICS. The local computer
-player and undo are disabled in this mode. A guest connection that drops cannot
-be relied on to resume a match. The browser build and default local play are
-unchanged. This mode needs outbound TCP access to `freechess.org:5000`.
+**Play → Over the Board** returns to the local game without losing its position.
+**Settings** still controls two-player or computer play, the board view, and
+3D battles. 2D slides take 150 ms and can be interrupted by the next move.
 
-### Play modes on the Vercel site
-
-Choose **OTB** for two players sharing the board (Play Computer is still in
-Settings), or choose **Live Blitz** for guest play on FICS. Select **2+1**,
-**3+0**, **3+2** (default), or **5+0**, then click **Find opponent**. The browser
-connects directly to FICS's public Timeseal WebSocket. No proxy, login or extra
-hosting is needed. Searches time out after 45 seconds; a disconnected FICS
-guest match cannot be resumed reliably.
-
-The local board stays in memory while you switch modes. A first-party cookie
-remembers the mode, time control, 2D/3D, battle setting, local board orientation,
-opponent and difficulty. It does not save an active game or rejoin matchmaking
-on reload. Direct ports can be blocked by some networks; OTB remains available.
+Use `npm start -- --fics` to launch straight into the terminal lobby (TCP to
+`freechess.org:5000`). The browser uses FICS's public Timeseal WebSocket, with
+no proxy or account. Browser searches time out after 45 seconds. A cookie
+remembers the mode, clock and local board settings, not a game or active search.
+Guest games cannot be relied on to resume after a disconnect.

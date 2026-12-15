@@ -21,7 +21,7 @@ export function sequence({ pos, move }: Game['history'][number], battles: boolea
   const rook = castle ? { from: to, to: rookCastlesTo(piece.color, side), piece: target } : undefined
   const distance = Math.hypot(file(from) - file(actor.to), row(from) - row(actor.to))
   const unfold = !flat && (rook || piece.role === 'rook') ? 200 : 0
-  const travel = flat ? 165 + Math.round(distance * 20) : 270 + Math.round(distance * 100) + 2 * unfold
+  const travel = flat ? 150 : 270 + Math.round(distance * 100) + 2 * unfold
   const duel = !flat && battles && victim !== undefined
   return { actor, rook, victim, flat, travel, unfold, duel, duration: travel + (duel ? 1050 : 0) }
 }

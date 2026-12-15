@@ -8,7 +8,10 @@ import { parseSan } from 'chessops/san'
 import { parseUci } from 'chessops/util'
 import { connectFics, FicsGame, parseStyle12 } from './fics.ts'
 
-const move = (uci: string) => parseUci(uci)! as { from: number; to: number }
+const move = (uci: string) => {
+  const { from, to } = parseUci(uci)! as { from: number; to: number }
+  return { from, to }
+}
 function frame(pos = Chess.default(), san = 'none', relation = 1, guestWhite = true) {
   const [board, turn, rights, ep, half, full] = makeFen(pos.toSetup()).split(' ')
   const ranks = board.replace(/\d/g, (n) => '-'.repeat(+n)).replaceAll('/', ' ')
@@ -31,7 +34,7 @@ test('server owns moves, clocks, turn and result; duplicates never replay a move
   game.send = (s) => commands.push(s)
   const pos = Chess.default()
   game.receive(frame(pos))
-  assert.equal(game.clocks(), 'W 4:59  B 4:58')
+  assert.deepEqual(game.clocks(), { white: '4:59', black: '4:58', ticking: false, turn: 'white' })
   assert.ok(game.play(move('e2e4')))
   assert.equal(game.pos.turn, 'white')
   assert.equal(game.history.length, 0)
@@ -52,8 +55,8 @@ test('server owns moves, clocks, turn and result; duplicates never replay a move
   assert.equal(game.phase, 'playing')
   game.receive('{Game 42 (GuestABCD vs. Rival) Rival resigns} 1-0')
   assert.equal(game.phase, 'ended')
-  assert.match(game.status()!, /White wins/)
-  assert.deepEqual(commands, ['e2e4'])
+  assert.deepEqual(game.result(), { title: 'You won', detail: 'Rival resigns' })
+  assert.deepEqual(commands, ['e2e4', 'iset seekinfo 1'])
 })
 
 test('black seats flip the board; only the wire move uses FICS castling/promotion syntax', () => {
@@ -71,12 +74,12 @@ test('black seats flip the board; only the wire move uses FICS castling/promotio
   assert.equal(game.history.at(-1)?.san, 'O-O')
   game.receive('{Game 42 (Rival vs. GuestABCD) Game drawn} 1/2-1/2')
   pos = setup('7k/P7/8/8/8/8/8/7K w - - 0 1')
-  game.receive(frame(pos))
+  game.receive(frame(pos).replace(' 42 ', ' 43 '))
   assert.ok(game.play({ ...move('a7a8'), promotion: 'knight' }))
-  assert.deepEqual(commands, ['O-O', 'a7a8=N'])
+  assert.deepEqual(commands, ['O-O', 'iset seekinfo 1', 'a7a8=N'])
 })
 
-test('guest TCP handshake, cancel, 5+0, acknowledged move, and disconnect', { timeout: 5000 }, async () => {
+test('guest TCP handshake, cancel, 3+2, acknowledged move, and disconnect', { timeout: 5000 }, async () => {
   const server = createServer()
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -98,7 +101,7 @@ test('guest TCP handshake, cancel, 5+0, acknowledged move, and disconnect', { ti
         setImmediate(() => peer.write('ver as "GuestABCD":'))
       }
       if (cmd === '') peer.write('\r\nStarting FICS session\r\nfics% ')
-      if (cmd === 'seek 5 0 unrated formula' && ++seeks === 2) peer.write('\r\n' + frame() + '\r\nfics% ')
+      if (cmd === 'seek 3 2 unrated formula' && ++seeks === 2) peer.write('\r\n' + frame() + '\r\nfics% ')
       if (cmd === 'e2e4') {
         const pos = Chess.default()
         pos.play(move(cmd))
@@ -125,7 +128,7 @@ test('guest TCP handshake, cancel, 5+0, acknowledged move, and disconnect', { ti
     await until(() => game.phase === 'playing')
     assert.ok(game.play(move('e2e4')))
     await until(() => game.history.length === 1)
-    assert.deepEqual(received, ['guest', '', 'set style 12', 'set formula !computer', 'seek 5 0 unrated formula', 'unseek', 'seek 5 0 unrated formula', 'e2e4'])
+    assert.deepEqual(received, ['guest', '', 'set style 12', 'set formula !computer', 'iset seekremove 1', 'iset seekinfo 1', 'set seek 1', 'seek 3 2 unrated formula', 'unseek', 'seek 3 2 unrated formula', 'e2e4'])
     peer.destroy()
     await until(() => game.phase === 'offline')
     assert.match(game.status()!, /disconnected/)
@@ -134,4 +137,85 @@ test('guest TCP handshake, cancel, 5+0, acknowledged move, and disconnect', { ti
     peer.destroy()
     server.close()
   }
+})
+
+test('preselection survives a confirmed opponent move and premoves send once', () => {
+  const game = new FicsGame()
+  game.guest = 'GuestABCD'
+  const commands: string[] = []
+  game.send = (s) => commands.push(s)
+  const pos = Chess.default()
+  pos.play(move('e2e4'))
+  game.receive(frame(pos, 'none', -1))
+  game.choose(move('g1f3').from)
+  assert.equal(game.selected, move('g1f3').from)
+  pos.play(move('e7e5'))
+  game.receive(frame(pos, 'e5'))
+  assert.equal(game.selected, move('g1f3').from)
+  game.choose(move('g1f3').to)
+  pos.play(move('g1f3'))
+  game.receive(frame(pos, 'Nf3', -1))
+  game.choose(move('b1c3').from)
+  game.choose(move('b1c3').to)
+  assert.deepEqual(game.premove, move('b1c3'))
+  assert.deepEqual(commands, ['g1f3'])
+  pos.play(move('b8c6'))
+  game.receive(frame(pos, 'Nc6'))
+  game.receive(frame(pos, 'Nc6'))
+  assert.deepEqual(commands, ['g1f3', 'b1c3'])
+  assert.equal(game.premove, undefined)
+  assert.equal(game.history.at(-1)?.san, 'Nc6')
+})
+
+test('an illegal or cancelled premove is discarded; underpromotion is retained', () => {
+  const game = new FicsGame()
+  game.guest = 'GuestABCD'
+  const commands: string[] = []
+  game.send = (s) => commands.push(s)
+  const setup = (fen: string) => Chess.fromSetup(parseFen(fen).unwrap()).unwrap()
+  let pos = setup('7k/P7/8/8/8/8/8/7K b - - 0 1')
+  game.receive(frame(pos, 'none', -1))
+  const prom = move('a7a8')
+  game.choose(prom.from)
+  game.choose(prom.to)
+  assert.deepEqual(game.promotion, prom)
+  game.promote('knight')
+  assert.deepEqual(game.premove, { ...prom, promotion: 'knight' })
+  pos.play(move('h8h7'))
+  game.receive(frame(pos, 'Kh7'))
+  assert.deepEqual(commands, ['a7a8=N'])
+
+  game.disconnect()
+  pos = setup('7k/8/8/8/8/8/r6P/7K b - - 0 1')
+  game.receive(frame(pos, 'none', -1))
+  const push = move('h2h3')
+  game.choose(push.from)
+  game.choose(push.to)
+  game.clearInput()
+  assert.equal(game.premove, undefined)
+  game.choose(push.from)
+  game.choose(push.to)
+  pos.play(move('a2h2'))
+  game.receive(frame(pos, 'Rxh2+'))
+  assert.equal(game.premove, undefined)
+  assert.deepEqual(commands, ['a7a8=N'])
+})
+
+test('lobby counts unique unrated human offers for the selected clock only', () => {
+  const game = new FicsGame()
+  game.phase = 'idle'
+  game.guest = 'GuestABCD'
+  assert.equal(game.openOffers(), undefined)
+  game.receive('<sc>')
+  assert.equal(game.openOffers(), 0)
+  const ad = (id: number, name: string, t = 3, i = 2, r = 'u', ti = '01', tp = 'blitz') =>
+    '<s> ' + id + ' w=' + name + ' ti=' + ti + ' rt=0 t=' + t + ' i=' + i + ' r=' + r + ' tp=' + tp
+  for (const line of [ad(1, 'Someone'), ad(2, 'Someone'), ad(3, 'GuestABCD'), ad(4, 'Rated', 3, 2, 'r'),
+    ad(5, 'Computer', 3, 2, 'u', '02'), ad(6, 'Other', 2, 1, 'u', '00', 'lightning')]) game.receive(line)
+  assert.equal(game.openOffers(), 1)
+  assert.equal(game.openOffers('2+1'), 1)
+  game.receive('<sr> 1 2')
+  assert.equal(game.openOffers(), 0)
+  game.disconnect()
+  assert.equal(game.openOffers(), undefined)
 })

@@ -50,9 +50,10 @@ export function connectFics(game: FicsGame, redraw: () => void, endpoint: TcpSoc
         stage = 'ready'
         buffer = ''
         game.phase = 'idle'
-        game.message = 'FICS guest · O to play 5+0'
+        game.message = 'Connected as a guest'
         game.send('set style 12')
         game.send('set formula !computer')
+        game.enableSeekFeed()
       }
       if (stage === 'ready') {
         const lines = buffer.split('\n')
@@ -70,8 +71,7 @@ export function connectFics(game: FicsGame, redraw: () => void, endpoint: TcpSoc
     wire.on('close', () => {
       clearTimeout(timeout)
       if (stopped) return
-      game.phase = 'offline'
-      game.message = 'FICS disconnected · O to reconnect'
+      game.disconnect()
       redraw()
     })
     redraw()

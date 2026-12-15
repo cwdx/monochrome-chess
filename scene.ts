@@ -5,7 +5,7 @@ import { file, row, orient, project, center, H, W } from './projection.ts'
 import { sprite, crozier } from './sprites.ts'
 import { drawFlat } from './flat.ts'
 import { courtyard } from './court.ts'
-import { type Game, targets } from './game.ts'
+import type { Game } from './game.ts'
 import { sample, type Sequence, type Motion } from './animation.ts'
 
 const ground = courtyard()
@@ -416,7 +416,10 @@ export class Scene extends Surface {
       }
     }
     const selected = game.selected
-    const options = selected === undefined ? [] : targets(game.pos, selected)
+    const options = selected === undefined ? [] : game.destinations(selected)
+    if (game.premove) {
+      for (const sq of [game.premove.from, game.premove.to]) highlight(this, orient(sq, game.flip), 0.23)
+    }
     if (selected !== undefined) highlight(this, orient(selected, game.flip), 0.03)
     if (cursor && !moving) highlight(this, orient(game.cursor, game.flip), 0.13)
     for (const f of men) this.draw(f)

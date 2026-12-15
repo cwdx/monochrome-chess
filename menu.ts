@@ -2,11 +2,13 @@ import { makeSquare } from 'chessops/util'
 import { label, width } from './font.ts'
 import { Surface, K, P } from './ink.ts'
 import { W, H, framedWidth } from './projection.ts'
-import type { Game } from './game.ts'
+import { promotions, type Game } from './game.ts'
+import { FicsGame, blitzControls } from './fics-game.ts'
+import { stamp } from './staunton.ts'
 
 type Item = [title: string, key: string, checked?: boolean]
 type Menu = { title: string; x: number; items: Item[] }
-export type Sheet = 'help' | 'record' | 'new' | 'promote' | 'resign'
+export type Sheet = 'help' | 'record' | 'new' | 'promote' | 'resign' | 'leave' | 'lobby' | 'result'
 const bar = 22,
   itemHeight = 21,
   menuWidth = 158
@@ -16,9 +18,10 @@ function menus(g: Game, compact: boolean) {
   const items: Menu[] = [
     { title: '', x: 6, items: [['About Rook & Crown…', '?']] },
     {
-      title: 'File',
+      title: 'Play',
       x: 39,
       items: [
+        ['Live Blitz…', 'g'],
         ['New Game…', 'n'],
         ['Move Record', 'h'],
       ],
@@ -53,7 +56,7 @@ function menus(g: Game, compact: boolean) {
     },
   ]
   if (g.mode === 'FICS') {
-    items[1].items = [['Find opponent', 'o'], ['Move Record', 'h']]
+    items[1].items = [['Live Blitz…', 'g', true], ['Over the Board', 'local'], ['Move Record', 'h']]
     items[2].items[0] = ['Resign…', 'r']
     items[3].items = items[3].items.slice(2)
     items.pop()
@@ -85,7 +88,8 @@ export class MenuBar {
   open = -1
   hover = -1
   sheet?: Sheet
-  private buttons: { x: number; y: number; w: number; key: string }[] = []
+  role = 0
+  private buttons: { x: number; y: number; w: number; h?: number; key: string }[] = []
 
   close() {
     this.open = this.hover = -1
@@ -96,7 +100,7 @@ export class MenuBar {
   pointer(g: Game, x: number, y: number, action: string): string | undefined {
     if (this.sheet) {
       if (action !== 'press') return ''
-      const hit = this.buttons.find((b) => x >= b.x && x < b.x + b.w && y >= b.y - 3 && y < b.y + 25)
+      const hit = this.buttons.find((b) => x >= b.x && x < b.x + b.w && y >= b.y - 3 && y < b.y + (b.h ?? 25))
       return hit?.key ?? ''
     }
     const width = this.width(g)
@@ -105,6 +109,7 @@ export class MenuBar {
     const choices = menus(g, compact)
     if (y >= 0 && y < bar && (action === 'press' || this.open !== -1)) {
       if (x > width - 36 && action === 'press') return '?'
+      if (g.mode === 'FICS' && action === 'press' && x >= width - (compact ? 204 : 220)) return 'g'
       const index = choices.findIndex((m, i) => x >= m.x && x < (choices[i + 1]?.x ?? (compact ? 273 : 332)))
       if (index !== -1) {
         this.open = action === 'press' && index === this.open ? -1 : index
@@ -123,7 +128,7 @@ export class MenuBar {
     return item[1]
   }
 
-  draw(s: Surface, g: Game, now: Date, moving: boolean, clocks?: string) {
+  draw(s: Surface, g: Game, now: Date, moving: boolean, clocks?: ReturnType<FicsGame['clocks']>) {
     const barWidth = this.width(g),
       compact = barWidth < W
     const margin = (W - barWidth) / 2
@@ -148,7 +153,7 @@ export class MenuBar {
       ':' +
       String(now.getMinutes()).padStart(2, '0') +
       (now.getHours() < 12 ? ' AM' : ' PM')
-    if (!compact) label(s, (clocks ? 603 : 592) - width(clocks ?? time), 5, clocks ?? time)
+    if (!compact && g.mode !== 'FICS') label(s, 592 - width(time), 5, time)
     s.oval(616 - margin, 10, 8, 8, P, K)
     label(s, 613 - margin, 5, '?')
     const turn = g.pos.turn === 'white' ? 'White' : 'Black'
@@ -162,9 +167,22 @@ export class MenuBar {
             ? turn + '  ' + makeSquare(g.selected)
             : turn + ' to move'))
     const text = !compact && !moving && san && !g.status() ? san + '    ' + status : status
-    if (g.mode === 'FICS') {
-      const line = clocks && compact ? clocks + '   ' + text : text
-      label(s, margin + 6, H - 13, line)
+    if (g.mode === 'FICS' && g instanceof FicsGame) {
+      const end = margin + barWidth - 35
+      if (clocks) {
+        const clock = (left: number, color: 'white' | 'black') => {
+          const active = clocks.turn === color
+          const tag = (g.side === color ? 'You ' : 'Opp ') + clocks[color]
+          if (active) s.rect(left, 1, 79, 18)
+          else s.rect(left, 18, 79, 1)
+          label(s, left + ((79 - width(tag)) >> 1), 5, tag, active ? P : K)
+        }
+        clock(end - 161, g.side === 'black' ? 'white' : 'black')
+        clock(end - 79, g.side ?? 'white')
+      } else {
+        const badge = g.phase === 'seeking' ? 'Finding ' + g.control + '…' : 'Live  ' + g.control
+        label(s, end - width(badge) - 3, 5, badge)
+      }
     } else label(s, (compact ? margin + barWidth - 34 : 506) - width(text), 5, text)
     const menu = choices[this.open]
     if (menu) {
@@ -176,7 +194,7 @@ export class MenuBar {
         const ink = i === this.hover ? P : K
         if (checked) label(s, left + 6, y + 5, '✓', ink)
         label(s, left + 21, y + 5, title, ink)
-        if (key !== '?' && key !== 'm') label(s, left + menuWidth - 18, y + 5, key.toUpperCase(), ink)
+        if (/^[a-z]$/.test(key) && key !== 'm') label(s, left + menuWidth - 18, y + 5, key.toUpperCase(), ink)
       })
     }
     this.buttons = []
@@ -185,30 +203,77 @@ export class MenuBar {
     const newGame = this.sheet === 'new'
     const resign = this.sheet === 'resign'
     const promotion = this.sheet === 'promote'
+    const leave = this.sheet === 'leave'
+    const lobby = this.sheet === 'lobby' && g instanceof FicsGame ? g : undefined
+    const result = this.sheet === 'result' ? g.result() : undefined
     const w = 342,
-      h = record ? 270 : promotion || newGame || resign ? 104 : 173
+      h = record ? 270 : promotion ? 174 : lobby ? 200 : result ? 144 : newGame || resign || leave ? 104 : 173
     const x = (W - w) / 2,
       y = Math.round((H - h) / 2)
     box(s, x, y, w, h)
     box(s, x + 3, y + 3, w - 7, h - 7)
-    const title = record
+    const title = lobby ? 'Live Blitz' : result ? result.title : leave ? 'Leave this game?' : record
       ? 'Move Record'
       : promotion
         ? 'Promote pawn to…'
         : newGame
           ? 'Start a new game?'
           : resign ? 'Resign this game?' : 'Rook & Crown'
-    label(s, (W - width(title)) >> 1, y + 17, title)
-    const add = (dx: number, bw: number, title: string, key: string) => {
+    const centered = (title: string, yy: number) => label(s, (W - width(title)) >> 1, yy, title)
+    centered(title, y + 17)
+    const add = (dx: number, bw: number, title: string, key: string, primary = false) => {
       const by = y + h - 40
       this.buttons.push({ x: x + dx, y: by, w: bw, key })
+      if (primary) {
+        s.rect(x + dx - 3, by - 3, bw + 6, 28)
+        s.rect(x + dx - 2, by - 2, bw + 4, 26, P)
+      }
       button(s, x + dx, by, bw, title)
     }
-    if (promotion) {
-      ;['Queen', 'Rook', 'Bishop', 'Knight'].forEach((role, i) => add(18 + 78 * i, 70, role, 'qrbn'[i]))
-    } else if (resign) {
+    if (promotion && g.promotion) {
+      promotions.forEach((role, i) => {
+        const left = x + 19 + 77 * i, top = y + 39
+        s.rect(left, top, 70, 76)
+        s.rect(left + 1, top + 1, 68, 74, P)
+        if (i === this.role) {
+          s.rect(left + 3, top + 3, 64, 70)
+          s.rect(left + 4, top + 4, 62, 68, P)
+        }
+        stamp(s, { role, color: g.pos.board.get(g.promotion!.from)?.color ?? g.pos.turn }, left + 35, top + 28)
+        const caption = role[0].toUpperCase() + role.slice(1) + ' ' + 'QRBN'[i]
+        label(s, left + ((70 - width(caption)) >> 1), top + 56, caption)
+        this.buttons.push({ x: left, y: top, w: 70, h: 76, key: 'qrbn'[i] })
+      })
+      add(127, 88, 'Cancel', 'escape')
+    } else if (lobby) {
+      const playing = lobby.phase === 'playing'
+      const seeking = lobby.phase === 'seeking'
+      centered(playing ? 'Game in progress' : lobby.message, y + 43)
+      if (!playing) {
+        blitzControls.forEach((control, i) => {
+          const left = x + 18 + 78 * i, top = y + 67
+          button(s, left, top, 70, control)
+          if (control === lobby.control) s.rect(left + 25, top + 18, 20, 1)
+          if (!seeking) this.buttons.push({ x: left, y: top, w: 70, key: control })
+        })
+        const count = lobby.openOffers()
+        centered(count === undefined ? 'Open seeks unavailable' :
+          count === 0 ? 'No open seeks for ' + lobby.control :
+          count + (count === 1 ? ' player' : ' players') + ' advertising ' + lobby.control, y + 105)
+        if (lobby.phase !== 'connecting')
+          add(170, 151, seeking ? 'Cancel search' : lobby.phase === 'offline' ? 'Retry & find' : 'Find opponent', 'o', true)
+      } else add(203, 118, 'Resume game', 'dismiss')
+      add(21, 140, 'Over the Board', 'local')
+    } else if (result) {
+      centered(result.detail || 'Game over', y + 46)
+      centered(g.mode === 'FICS' ? 'Live Blitz  ·  ' + (g instanceof FicsGame ? g.control : '') : 'Over the Board', y + 65)
+      add(25, 127, 'Review board', 'dismiss')
+      add(180, 137, g.mode === 'FICS' ? 'Play again' : 'New Game', 'again', true)
+    } else if (resign || leave) {
       add(73, 90, 'Cancel', 'escape')
-      add(178, 90, 'Resign', 'resign')
+      add(178, 90, leave ? 'Leave' : 'Resign', leave ? 'leave' : 'resign')
+    } else if (promotion) {
+      add(127, 88, 'Cancel', 'escape')
     } else if (newGame) {
       add(73, 90, 'Cancel', 'escape')
       add(178, 90, 'New Game', 'confirm')
@@ -219,7 +284,7 @@ export class MenuBar {
             'Click a piece, then a marked square.',
             'Use arrows and Return to play by keyboard.',
             'U  Undo     F  Flip     H  Move record',
-            'M  Players     B  Battles     L  Level',
+            'G  Live Blitz    M  Players    B  Battles',
             '2 / 3 / V  View    N  New game    Esc  Cancel',
           ]
       if (record) {
@@ -228,7 +293,7 @@ export class MenuBar {
         for (let i = Math.max(0, count - 10); i < count; i++)
           lines.push(i + 1 + '.       ' + g.history[i * 2].san + '        ' + (g.history[i * 2 + 1]?.san ?? ''))
       }
-      if (!record && g.mode === 'FICS') lines.splice(2, 3, 'O  Find opponent     Esc  Cancel seek', 'R  Resign     F  Flip     H  Move record', '2 / 3 / V  View    B  Battles    Q  Quit')
+      if (!record && g.mode === 'FICS') lines.splice(2, 3, 'G  Lobby      O  Find      Esc  Cancel', 'R  Resign     F  Flip     H  Move record', '2 / 3 / V  View    B  Battles    Q  Quit')
       lines.forEach((line, i) => label(s, x + 25, y + 43 + i * 17, line))
       add(233, 88, 'OK', 'escape')
     }
