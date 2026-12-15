@@ -359,6 +359,7 @@ export class Desk {
           actions.push(['Play ' + possible[0].label, 'choice:0'])
         }
       } else if (['review','hint','puzzle','lesson','opening','settings'].includes(panel)) actions.push([panel[0].toUpperCase() + panel.slice(1), panel])
+      if (!actions.length && !this.study) actions.push(['Hint','hint'], ['Review','review'], ['History','history'])
       actions.push(['Back','home'])
       return this.reply(reply.slice(0,400), actions)
     } catch (error) {

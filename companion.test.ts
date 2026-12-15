@@ -161,3 +161,14 @@ test('Eve channel rejects untrusted calls and validates FEN before starting a se
   const execute = inspect.execute as unknown as (args:{fen:string;line:string[]})=>{legal:string[]}
   assert.ok(execute({fen:INITIAL_FEN,line:['e4']}).legal.includes('c5'))
 })
+
+test('bitmap speech typography normalizes nonbreaking hyphens and spaces without duplicate Eve titles', () => {
+  const {desk} = fixture()
+  const render = (title: string, body: string) => {
+    const panel = desk.panel
+    panel.paint(specification({ title, body, actions: [] }), desk.state, 640)
+    return panel.bits.slice()
+  }
+  assert.deepEqual(render('Eve','Well‑known line'), render('Eve','Well-known line'))
+  assert.notDeepEqual(render('Eve','e4'), render('Eve Eve','e4'))
+})
