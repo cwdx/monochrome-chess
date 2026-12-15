@@ -82,7 +82,7 @@ export function connectBrowserFics(game: FicsGame, update: (previous: FicsGame['
     if (step === 'ready') {
       const lines = buffer.replace(/fics%\s*/gi, '\n').split('\n')
       buffer = lines.pop()!
-      for (const line of lines) game.receive(line.replaceAll('\0', '').trim())
+      game.receiveBatch(lines.map((line) => line.replaceAll('\0', '').trim()))
       if (game.phase === 'playing') clearTimeout(seekTimeout)
     }
     update(previous)

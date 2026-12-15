@@ -58,11 +58,9 @@ export function connectFics(game: FicsGame, redraw: () => void, endpoint: TcpSoc
       if (stage === 'ready') {
         const lines = buffer.split('\n')
         buffer = lines.pop()!
-        for (const line of lines) {
-          const value = line.replace(/^(?:\s*fics%\s*)+/i, '').trim()
-          game.receive(value)
-          observe?.(value)
-        }
+        const records = lines.map((line) => line.replace(/^(?:\s*fics%\s*)+/i, '').trim())
+        game.receiveBatch(records)
+        for (const record of records) observe?.(record)
       }
       if (buffer.length > 32768) wire.destroy(new Error('oversized FICS line'))
       redraw()

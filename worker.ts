@@ -2,6 +2,7 @@ import { Game } from './game.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
 import { connectBrowserFics } from './fics-browser.ts'
 import { defaults, type Preferences } from './preferences.ts'
+import { captureBoard, restoreBoard, type Recovery } from './recovery.ts'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -40,7 +41,8 @@ const stdin = {
 }
 
 type Message =
-  | { type: 'start'; columns: number; rows: number; flat: boolean; portrait: boolean; saved: Preferences }
+  | { type: 'start'; columns: number; rows: number; flat: boolean; portrait: boolean; saved: Preferences; recovery?: Recovery }
+  | { type: 'network'; online: boolean }
   | { type: 'portrait'; value: boolean }
   | { type: 'data'; data: string }
   | { type: 'pointer'; action: 'press' | 'move' | 'release'; x: number; y: number }
@@ -57,8 +59,32 @@ let closeFics: (() => void) | undefined
 let control: BlitzControl = defaults.control
 let requested = false
 let lastPreferences = ''
+let lastCheckpoint: { local: Game['pos']; tail?: Game['history'][number]; live?: Game['pos']; flip?: boolean } | undefined
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let attempts = 0
+let connectedAt = 0
+let canConnect = true
+let wasPlaying = false
+
+function checkpoint() {
+  const live = online && (online.phase === 'playing' || online.interrupted) ? online : undefined
+  if (lastCheckpoint && lastCheckpoint.local === local.pos && lastCheckpoint.tail === local.history.at(-1) && lastCheckpoint.live === live?.pos &&
+      lastCheckpoint.flip === live?.flip) return
+  lastCheckpoint = { local: local.pos, tail: local.history.at(-1), live: live?.pos, flip: live?.flip }
+  const value: Recovery = {
+    local: captureBoard(local),
+    live: live && { board: captureBoard(live), flip: live.flip },
+  }
+  self.postMessage({ type: 'checkpoint', value })
+}
 
 function publish() {
+  checkpoint()
+  const playing = online?.phase === 'playing'
+  if (playing !== wasPlaying) {
+    wasPlaying = playing
+    self.postMessage({ type: 'in-game', value: playing })
+  }
   if (online) control = online.control
   const status = online?.premove ? 'Premove queued. Escape to cancel.' : online?.status() ?? (online ? 'Your move' : '')
   self.postMessage({ type: 'status', value: status })
@@ -77,6 +103,10 @@ function publish() {
 function connect(seekWhenReady = false) {
   const game = online
   if (!game) return
+  clearTimeout(retryTimer)
+  retryTimer = undefined
+  if (seekWhenReady) attempts = 0
+  if (!canConnect) return
   requested = seekWhenReady
   if (game.phase === 'idle' || game.phase === 'ended') {
     if (requested) game.seek(control)
@@ -89,17 +119,25 @@ function connect(seekWhenReady = false) {
   closeFics?.()
   closeFics = connectBrowserFics(game, (previous) => {
     if (online !== game) return
+    if (game.phase === 'idle' && !connectedAt) connectedAt = Date.now()
     if (requested && game.phase === 'idle') {
       game.seek(control)
       requested = false
     }
-    if (game.phase === 'offline') requested = false
+    if (game.phase === 'offline') {
+      requested = false
+      if (connectedAt && Date.now() - connectedAt > 15000) attempts = 0
+      connectedAt = 0
+      if (canConnect && attempts < 3) {
+        retryTimer = setTimeout(() => connect(), 1000 * 2 ** attempts++)
+      }
+    }
     app?.sync(previous)
     publish()
   })
 }
 
-function makeOnline() {
+function makeOnline(saved?: Recovery['live']) {
   const game = new FicsGame()
   game.flat = local.flat
   game.battle = local.battle
@@ -107,6 +145,10 @@ function makeOnline() {
   game.phase = 'offline'
   game.message = 'Connecting to FICS…'
   game.reconnect = () => connect(true)
+  if (saved && restoreBoard(game, saved.board)) {
+    game.flip = saved.flip === true
+    game.interrupted = true
+  }
   return game
 }
 
@@ -126,6 +168,9 @@ async function changeMode(next: typeof mode) {
   }
   closeFics?.()
   closeFics = undefined
+  clearTimeout(retryTimer)
+  retryTimer = undefined
+  attempts = connectedAt = 0
   requested = false
   app.stop()
   await app.done()
@@ -142,17 +187,26 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
   } else if (data.type === 'data') {
     const bytes = encoder.encode(data.data)
     for (const input of inputs) input(bytes)
+  } else if (data.type === 'network') {
+    canConnect = data.online
+    if (!canConnect) {
+      clearTimeout(retryTimer)
+      retryTimer = undefined
+    } else if (online?.phase === 'offline') {
+      attempts = 0
+      connect()
+    } else if (online?.phase === 'playing') online.send('refresh')
   } else if (data.type === 'portrait') {
     portrait = data.value
     app?.setPortrait(portrait)
   } else if (data.type === 'start') {
     portrait = data.portrait
-    run(data.columns, data.rows, data.flat, data.saved).catch(reportError)
+    run(data.columns, data.rows, data.flat, data.saved, data.recovery).catch(reportError)
   }
 })
 
 // As in tui's live examples, install the TTY before loading the app.
-async function run(columns: number, rows: number, flat: boolean, saved: Preferences) {
+async function run(columns: number, rows: number, flat: boolean, saved: Preferences, recovery?: Recovery) {
   Object.assign(globalThis, {
     process: {
       stdin,
@@ -177,7 +231,8 @@ async function run(columns: number, rows: number, flat: boolean, saved: Preferen
   local.mode = saved.localMode
   mode = saved.mode
   control = saved.control
-  if (mode === 'fics') online = makeOnline()
+  restoreBoard(local, recovery?.local)
+  if (mode === 'fics') online = makeOnline(recovery?.live)
   showBoard()
   if (online) connect()
 }

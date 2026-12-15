@@ -64,5 +64,8 @@ makes it legal. **Q/R/B/N** choose a promotion (or use arrows and Return).
 Use `npm start -- --fics` to launch straight into the terminal lobby (TCP to
 `freechess.org:5000`). The browser uses FICS's public Timeseal WebSocket, with
 no proxy or account. Browser searches time out after 45 seconds. A cookie
-remembers the mode, clock and local board settings, not a game or active search.
-Guest games cannot be relied on to resume after a disconnect.
+remembers the mode, clock and local board settings. The browser saves the local
+game and last confirmed live position in this tab so refreshes don't lose the
+board. A connection drop retries the lobby without starting a new search.
+If FICS ends a guest connection, the interrupted game is review-only by FICS
+rules. It never retries an unconfirmed move or premove.

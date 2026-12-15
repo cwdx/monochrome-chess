@@ -266,9 +266,9 @@ export class MenuBar {
       add(21, 140, 'Over the Board', 'local')
     } else if (result) {
       centered(result.detail || 'Game over', y + 46)
-      centered(g.mode === 'FICS' ? 'Live Blitz  ·  ' + (g instanceof FicsGame ? g.control : '') : 'Over the Board', y + 65)
+      centered(g instanceof FicsGame ? (g.interrupted ? 'FICS cannot resume guest games' : 'Live Blitz  ·  ' + g.control) : 'Over the Board', y + 65)
       add(25, 127, 'Review board', 'dismiss')
-      add(180, 137, g.mode === 'FICS' ? 'Play again' : 'New Game', 'again', true)
+      add(180, 137, g instanceof FicsGame ? (g.interrupted ? 'Back to lobby' : 'Play again') : 'New Game', 'again', true)
     } else if (resign || leave) {
       add(73, 90, 'Cancel', 'escape')
       add(178, 90, leave ? 'Leave' : 'Resign', leave ? 'leave' : 'resign')
