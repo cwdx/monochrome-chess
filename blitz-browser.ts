@@ -18,7 +18,8 @@ try {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   const wire: string[] = []
-  let position = Chess.fromSetup(parseFen('7k/P7/8/5p2/8/8/4P3/7K w - - 0 1').unwrap()).unwrap()
+  const startPosition = () => Chess.fromSetup(parseFen('1r5k/P7/8/5p2/8/8/4P3/7K w - - 0 1').unwrap()).unwrap()
+  let position = startPosition()
   let push = (_: string) => {}
   function frame(san: string) {
     const [board, turn, , , half, full] = makeFen(position.toSetup()).split(' ')
@@ -43,7 +44,7 @@ try {
         readyState = 1;
         channel = new BroadcastChannel('fics-fixture');
         constructor() {
-          this.channel.onmessage = ({data}) => this.onmessage({data});
+          this.channel.onmessage = ({data}) => data === '@fixture-close' ? this.close() : this.onmessage({data});
           queueMicrotask(() => { this.onopen(); this.onmessage({data: 'login: '}); });
         }
         send(data) { this.channel.postMessage([...data]); }
@@ -67,14 +68,18 @@ try {
       if (command === 'guest') push('Press return to enter the server as "GuestABCD":')
       if (command === '') push('\nStarting FICS session\nfics% ')
       if (command === 'set seek 1') push('\n<sc>\n<s> 7 w=Rival ti=00 rt=0 t=2 i=1 r=u tp=lightning\nfics% ')
-      if (command === 'seek 2 1 unrated formula') push(frame('none'))
+      if (command === 'refresh') push(frame('none'))
+      if (command === 'seek 2 1 unrated formula') {
+        position = startPosition()
+        push(frame('none'))
+      }
       if (command === 'e2e4') {
         position.play(parseUci(command)!)
         push(frame('e4'))
       }
-      if (command === 'a7a8=N') {
-        position.play(parseUci('a7a8n')!)
-        push(frame('a8=N'))
+      if (command === 'a7b8=N') {
+        position.play(parseUci('a7b8n')!)
+        push(frame('axb8=N'))
         push('\n{Game 42 (GuestABCD vs. Rival) Rival resigns} 1-0\nfics% ')
       }
   })
@@ -119,15 +124,15 @@ try {
   await square('e4')
   await wait(async () => (await status()) === 'Opponent to move', 'Waiting for opponent after acknowledged e4')
   await square('a7')
-  await square('a8')
+  await square('b8')
   await visual('blitz-promotion')
   await tap(427, 205) // Knight card
-  assert.ok(!wire.includes('a7a8=N'), 'Promotion must remain queued until the turn changes')
+  assert.ok(!wire.includes('a7b8=N'), 'Promotion must remain queued until the turn changes')
   assert.equal(await status(), 'Premove queued. Escape to cancel.')
   await visual('blitz-premove')
   position.play(parseUci('f5f4')!)
   push(frame('f4'))
-  await wait(() => wire.includes('a7a8=N'), 'Premove underpromotion fired')
+  await wait(() => wire.includes('a7b8=N'), 'Premove underpromotion fired')
   await wait(async () => (await status()) === 'You won', 'Server result surfaced')
   await page.waitForTimeout(300)
   await visual('blitz-result')
@@ -136,10 +141,56 @@ try {
   await wait(async () => (await status()) === 'Connected as a guest', 'Live Blitz mode restored')
   assert.ok(await cookieHas('control', '2+1'))
   assert.equal(wire.filter((command) => command.startsWith('seek ')).length, 1)
+
+  const seekCount = () => wire.filter((command) => command.startsWith('seek ')).length
+  const guestCount = () => wire.filter((command) => command === 'guest').length
+  const saved = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('rook-crown-board-v1') || 'null'))
+  await tap(383, 286)
+  await wait(() => seekCount() === 2, 'Search after refresh still needs a click')
+  await wait(async () => (await status()) === 'Your move', 'Second match opened')
+  await square('e2')
+  await square('e4')
+  await wait(async () => (await saved())?.live?.board.moves.includes('e2e4'), 'Confirmed move saved')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await wait(() => wire.includes('refresh'), 'Still-open socket requests authoritative resync')
+
+  const countBeforeDrop = guestCount()
+  push('@fixture-close')
+  await wait(() => guestCount() === countBeforeDrop + 1, 'New guest session opens automatically')
+  await wait(async () => (await status()) === 'Connected as a guest', 'Reconnection complete')
+  assert.equal(seekCount(), 2, 'Reconnection never automatically queues another game')
+  assert.ok((await saved()).live.board.moves.includes('e2e4'))
+  await visual('blitz-interrupted')
+  await tap(388, 255) // Back to lobby from the interrupted position
+  await tap(383, 286) // Start another match
+  await wait(() => seekCount() === 3, 'Third match opened')
+  await wait(async () => (await status()) === 'Your move', 'Third match is playable')
+  await square('e2')
+  await square('e4')
+  await wait(async () => (await saved())?.live?.board.moves.includes('e2e4'), 'Third match checkpoint saved')
+  await square('a7')
+  await square('b8')
+  await tap(427, 205)
+  assert.equal(await status(), 'Premove queued. Escape to cancel.')
+  page.once('dialog', (dialog) => { void dialog.accept() })
+  await page.reload()
+  await wait(async () => (await status()) === 'Connected as a guest', 'Page refresh reconnects and restores review')
+  assert.equal(seekCount(), 3)
+  assert.equal(wire.filter((command) => command === 'a7b8=N').length, 1, 'Unconfirmed premove was not replayed')
+  assert.ok((await saved()).live.board.moves.includes('e2e4'))
+  await tap(388, 255)
   await tap(229, 286) // Over the Board
   await wait(async () => !!await cookieHas('mode', 'otb'), 'Return to OTB')
+  await square('e2')
+  await square('e4')
+  await wait(async () => (await saved())?.local?.moves.includes('e2e4'), 'Local game autosaved')
+  await page.reload()
+  await page.locator('canvas.term-image').waitFor()
+  await square('e7')
+  await square('e5')
+  await wait(async () => (await saved())?.local?.moves.join(',') === 'e2e4,e7e5', 'Local play and legal history resume after refresh')
   assert.deepEqual(errors, [])
-  console.log('Phone touch: in-TUI lobby, 2+1, server clocks, queued underpromotion, result, cookie, OTB')
+  console.log('Phone touch: in-TUI lobby, 2+1, promotion capture, automatic reconnect, interrupted board, OTB refresh')
 } finally {
   await browser.close()
   await server?.httpServer.close()

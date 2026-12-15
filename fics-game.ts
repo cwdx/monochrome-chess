@@ -43,6 +43,7 @@ export class FicsGame extends Game {
   private ads = new Map<number, { name: string; control: BlitzControl }>()
   private hasSeekFeed = false
   private ending?: { title: string; detail: string }
+  interrupted = false
   private snapshot?: ReturnType<typeof parseStyle12>
   private received = 0
   private pending = false
@@ -54,7 +55,7 @@ export class FicsGame extends Game {
   }
 
   override result() {
-    return this.phase === 'ended' ? this.ending : undefined
+    return this.interrupted ? { title: 'Game interrupted', detail: 'Last confirmed position' } : this.phase === 'ended' ? this.ending : undefined
   }
 
   override canSelect() {
@@ -81,7 +82,8 @@ export class FicsGame extends Game {
       }
       return squares
     }
-    const squares = [...attacks(piece, from, board.occupied).diff(own)]
+    // An opposing blocker can move out of the way before this fires.
+    const squares = [...attacks(piece, from, own).diff(own)]
     if (piece.role === 'king' && (from === 4 || from === 60)) {
       for (const delta of [-4, 3]) {
         const rook = from + delta
@@ -160,6 +162,7 @@ export class FicsGame extends Game {
   }
 
   disconnect() {
+    if (this.phase === 'playing') this.interrupted = true
     this.resetSeekFeed()
     this.phase = 'offline'
     this.pending = false
@@ -168,9 +171,14 @@ export class FicsGame extends Game {
   }
 
   seek(control = this.control) {
-    if (this.phase === 'offline') return this.reconnect()
+    if (this.phase === 'offline') {
+      this.control = control
+      return this.reconnect()
+    }
     if (this.phase !== 'idle' && this.phase !== 'ended') return
     this.control = control
+    if (this.interrupted) this.reset()
+    this.interrupted = false
     this.clearInput()
     this.phase = 'seeking'
     this.message = `Looking for a ${control} game…`
@@ -213,6 +221,19 @@ export class FicsGame extends Game {
   }
 
   receive(line: string) {
+    this.receiveBatch([line])
+  }
+
+  receiveBatch(lines: string[]) {
+    for (const line of lines) this.parse(line)
+    if (this.phase === 'playing' && this.pos.turn === this.side && this.premove) {
+      const next = this.premove
+      this.premove = undefined
+      this.play(next)
+    }
+  }
+
+  private parse(line: string) {
     if (line.startsWith('<s')) return this.seekUpdate(line)
     const s = parseStyle12(line)
     if (s && this.guest && Math.abs(s.relation) === 1) {
@@ -223,6 +244,7 @@ export class FicsGame extends Game {
       if (initial) {
         this.reset()
         this.ending = undefined
+        this.interrupted = false
         this.resetSeekFeed()
         this.id = s.id
         this.side = side
@@ -232,27 +254,24 @@ export class FicsGame extends Game {
         this.pending = false
         const { selected, promotion } = this
         const last = initial ? undefined : parseSan(this.pos, s.san)
-        if (last && 'from' in last) {
-          // The server's snapshot is authoritative. Animate only a move that
-          // recreates it exactly; a resync must never manufacture a move.
-          const next = this.pos.clone()
-          next.play(last)
-          if (makeFen(next.toSetup()) === makeFen(s.pos.toSetup())) super.play(last, true)
-          else this.history = []
-        } else if (!initial) this.history = []
+        // Only carry choices across a single confirmed ply. On a jump or
+        // resync, discard input rather than firing it in a different position.
+        const next = last && 'from' in last ? this.pos.clone() : undefined
+        if (next && last && 'from' in last) next.play(last)
+        if (next && last && 'from' in last && makeFen(next.toSetup()) === makeFen(s.pos.toSetup())) {
+          super.play(last, true)
+          this.selected = selected !== undefined && s.pos.board[side].has(selected) ? selected : undefined
+          this.promotion = promotion && s.pos.turn === side && s.pos.isLegal({ ...promotion, promotion: 'queen' })
+            ? promotion : undefined
+        } else if (!initial) {
+          this.history = []
+          this.clearInput()
+        }
         this.pos = s.pos
-        this.selected = selected !== undefined && s.pos.board[side].has(selected) ? selected : undefined
-        this.promotion = promotion && s.pos.turn === side && s.pos.isLegal({ ...promotion, promotion: 'queen' })
-          ? promotion : undefined
       }
       this.snapshot = s
       this.received = performance.now()
       this.phase = 'playing'
-      if (changed && this.pos.turn === side && this.premove) {
-        const next = this.premove
-        this.premove = undefined
-        this.play(next)
-      }
       return
     }
     const result = /^\{Game (\d+) \([^)]+\)\s*([^}]*)\}\s+(1-0|0-1|1\/2-1\/2|\*)$/.exec(line)

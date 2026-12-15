@@ -219,3 +219,70 @@ test('lobby counts unique unrated human offers for the selected clock only', () 
   game.disconnect()
   assert.equal(game.openOffers(), undefined)
 })
+
+test('capture premoves accept pawn diagonals, en passant, and promotion captures', () => {
+  const setup = (fen: string) => Chess.fromSetup(parseFen(fen).unwrap()).unwrap()
+  const scenarios = [
+    ['7k/8/3p4/4P3/8/8/8/7K b - - 0 1', 'd6d5', 'd5', 'e5d6', undefined, []],
+    ['7k/3p4/8/4P3/8/8/8/7K b - - 0 1', 'd7d5', 'd5', 'e5d6', undefined, ['e5d6']],
+    ['7k/8/8/4P3/2p5/8/8/7K b - - 0 1', 'c4c3', 'c3', 'e5d6', undefined, []],
+    ['7k/8/2n5/4P3/8/8/8/7K b - - 0 1', 'c6d4', 'Nd4', 'e5d6', undefined, []],
+    ['7k/4p3/8/3P4/8/8/8/7K b - - 0 1', 'e7e5', 'e5', 'd5e6', undefined, ['d5e6']],
+    ['1r5k/P7/5p2/8/8/8/8/7K b - - 0 1', 'f6f5', 'f5', 'a7b8', 'knight', ['a7b8=N']],
+    ['7k/8/3p4/4P3/8/5p2/8/7K b - - 0 1', 'f3f2', 'f2', 'e5d6', undefined, ['e5d6']],
+    ['7k/6r1/4p3/4n3/8/8/8/4R2K b - - 0 1', 'e5c4', 'Nc4', 'e1e7', undefined, []],
+    ['4r2k/6p1/8/4n3/8/8/8/4R2K b - - 0 1', 'e5c4', 'Nc4', 'e1e8', undefined, ['e1e8']],
+  ] as const
+  for (const [fen, reply, san, uci, role, expected] of scenarios) {
+    const game = new FicsGame()
+    game.guest = 'GuestABCD'
+    const commands: string[] = []
+    game.send = (command) => commands.push(command)
+    const pos = setup(fen)
+    game.receive(frame(pos, 'none', -1))
+    const { from, to } = move(uci)
+    game.choose(from)
+    assert.ok(game.destinations(from).includes(to), fen)
+    game.choose(to)
+    if (role) game.promote(role)
+    assert.ok(game.premove, fen)
+    assert.deepEqual(commands, [], fen)
+    pos.play(move(reply))
+    game.receive(frame(pos, san))
+    assert.deepEqual(commands, expected, fen)
+    assert.equal(game.premove, undefined)
+  }
+})
+
+test('a server result in the same delivery suppresses the queued move', () => {
+  const game = new FicsGame()
+  game.guest = 'GuestABCD'
+  const commands: string[] = []
+  game.send = (command) => commands.push(command)
+  const pos = Chess.default()
+  pos.play(move('e2e4'))
+  game.receive(frame(pos, 'none', -1))
+  game.choose(move('g1f3').from)
+  game.choose(move('g1f3').to)
+  pos.play(move('e7e5'))
+  game.receiveBatch([frame(pos, 'e5'), '{Game 42 (GuestABCD vs. Rival) Rival resigns} 1-0'])
+  assert.deepEqual(commands, ['iset seekinfo 1'])
+  assert.equal(game.premove, undefined)
+  assert.equal(game.result()?.title, 'You won')
+})
+
+test('an open promotion picker keeps the capture when the turn changes', () => {
+  const game = new FicsGame()
+  game.guest = 'GuestABCD'
+  const commands: string[] = []
+  game.send = (command) => commands.push(command)
+  const pos = Chess.fromSetup(parseFen('1r5k/P7/5p2/8/8/8/8/7K b - - 0 1').unwrap()).unwrap()
+  game.receive(frame(pos, 'none', -1))
+  game.choose(move('a7b8').from)
+  game.choose(move('a7b8').to)
+  pos.play(move('f6f5'))
+  game.receive(frame(pos, 'f5'))
+  assert.deepEqual(game.promotion, move('a7b8'))
+  game.promote('rook')
+  assert.deepEqual(commands, ['a7b8=R'])
+})

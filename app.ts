@@ -20,7 +20,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   const fics = g instanceof FicsGame ? g : undefined
   const scene = new Scene(),
     menu = new MenuBar()
-  if (fics && onMode) menu.sheet = 'lobby'
+  if (fics && onMode && !fics.interrupted) menu.sheet = 'lobby'
   let seenResult: ReturnType<Game['result']>
   let resultShown = false
   const rgba = new Uint8Array(W * H * 4)
@@ -249,6 +249,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
         if (reply && g.play(reply)) {
           begin()
           startAt = f.time
+          onChanges?.()
         }
       }
     } else cpuAt = undefined
@@ -259,7 +260,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       dirty = true
     }
     if (!result && menu.sheet === 'result') menu.close()
-    if (result && !resultShown && !motion && (!menu.sheet || menu.sheet === 'lobby' || menu.sheet === 'resign')) {
+    if (result && !resultShown && !motion && (!menu.sheet || menu.sheet === 'lobby' || menu.sheet === 'resign' || menu.sheet === 'leave')) {
       menu.close()
       menu.sheet = 'result'
       resultShown = dirty = true
