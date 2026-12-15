@@ -66,7 +66,7 @@ function wrap(text: string, room: number) {
 
 const stages: Record<string, string> = {
   connecting: 'Connecting to Eve', accepted: 'Waiting for Eve', thinking: 'Thinking',
-  study: 'Study position   Checking moves', checked: 'Study position   Complete', failed: 'Study position   Failed',
+  study: 'study_position   Checking moves', checked: 'study_position   Complete', failed: 'study_position   Failed',
 }
 
 export class Panel extends Surface {
@@ -217,7 +217,7 @@ export class Panel extends Surface {
     }
     if (!actions.length && state.busy) {
       const legal = call?.props.legal
-      const progress = typeof legal === 'number' ? '✓  Study position   ·   ' + legal + ' legal moves' : 'Esc to stop'
+      const progress = typeof legal === 'number' ? '✓  study_position   ·   ' + legal + ' legal moves' : 'Esc to stop'
       text(left+11,106,progress)
     }
     actions.forEach((node,i) => {

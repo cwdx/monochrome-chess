@@ -147,7 +147,7 @@ export class Desk {
   }
 
   stop() {
-    if (this.state.busy && this.current.activity) this.current.activity = undefined
+    if (this.state.busy) this.current.activity = undefined
     this.request?.abort()
     this.request = undefined
     this.state.busy = false
@@ -444,13 +444,17 @@ export class Desk {
       const variation = this.proposed?.line
       return this.reply(reply.slice(0,400), actions, 'Eve', {
         question, activity, variation,
-        title: variation && activity?.stage === 'checked' ? 'Study position  ✓' : 'Eve',
+        title: variation && activity?.stage === 'checked' ? 'study_position  ✓' : 'Eve',
       })
     } catch (error) {
       if (!request.signal.aborted) this.reply(error instanceof Error && error.message === 'busy' ?
         'Too many questions. Try again in a minute.' : 'Eve is unavailable. Moves and local study still work.', studyActions)
     } finally {
-      if (this.request === request) { this.request = undefined; this.state.busy = false; this.port.draw() }
+      if (this.request === request) {
+        this.request = undefined
+        this.state.busy = false
+        this.port.draw()
+      }
     }
   }
 

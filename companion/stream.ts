@@ -22,5 +22,8 @@ export async function receive(response: Response, progress: (event: Activity) =>
         if (['accepted','thinking','study','checked','failed'].includes(event.stage)) progress(event)
       }
     }
-  } finally { void reader.cancel().catch(() => {}) }
+  } finally {
+    // The terminal record ends the response. Let the transport close normally.
+    reader.releaseLock()
+  }
 }
