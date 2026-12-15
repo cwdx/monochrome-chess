@@ -49,7 +49,7 @@ export class Study {
   scores: number[] = []
   kind: 'Review' | 'Variation' | 'Sicilian' | 'Puzzle'
   private source: Game
-  constructor(kind: Study['kind'], current: Game, n = 0) {
+  constructor(kind: Study['kind'], current: Game, n = 0, variation?: string[]) {
     this.kind = kind
     const g = this.source = new Game()
     g.mode = '2P'
@@ -57,7 +57,8 @@ export class Study {
     if (kind === 'Puzzle') playLine(g, puzzles[n % puzzles.length])
     if (kind === 'Variation') {
       g.pos = current.pos.clone()
-      for (let i = 0; i < 4; i++) {
+      if (variation) playLine(g, variation.join(' '))
+      else for (let i = 0; i < 4; i++) {
         const m = computer(g.pos, 2)
         if (!m || !g.play(m)) break
       }
@@ -70,6 +71,7 @@ export class Study {
     }
   }
 
+  get line() { return this.source.history.map(m => m.san) }
   get length() { return this.source.history.length }
   go(index: number) {
     this.index = Math.max(0, Math.min(this.length, index))
@@ -86,7 +88,7 @@ export class Study {
     if (this.kind === 'Sicilian') return prefix + lessons[this.index - 1]
     const score = balance(this.game)
     const mark = (score >= 0 ? '+' : '') + (score / 100).toFixed(2)
-    if (this.kind === 'Variation') return prefix + 'Shallow line, balance ' + mark
+    if (this.kind === 'Variation') return prefix + 'Line balance ' + mark
     const best = computer(entry.pos, 2)
     const alt = best && makeSan(entry.pos, best)
     return prefix + 'Balance ' + mark + (alt && alt !== entry.san ? '   Try ' + alt + ' instead.' : '')

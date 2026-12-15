@@ -10,7 +10,7 @@ import type { Recovery } from './recovery.ts'
 import { registerChessTools } from './companion/webmcp.ts'
 import { GameAudio } from './companion/audio.ts'
 import { Voice } from './companion/voice.ts'
-import { panelHeight } from './companion/panel.ts'
+import { inputTop, inputRight, panelHeight } from './companion/panel.ts'
 
 let height = H, visible = W
 const screen = document.querySelector('main')!
@@ -36,13 +36,24 @@ async function play() {
     const action = (event.target as HTMLElement).dataset.command
     if (action) send('action',action)
   }
-  entry.oninput = () => { audio.interrupt(); send('draft',entry.value) }
+  // The hidden native editor handles IME, selection, clipboard and mobile
+  // keyboard input. The terminal worker paints the actual field and caret.
+  const editor = () => worker.postMessage({
+    type:'editor', draft:entry.value, focused:document.activeElement === entry && document.hasFocus(),
+    start:entry.selectionStart ?? 0, end:entry.selectionEnd ?? 0, backward:entry.selectionDirection === 'backward',
+  })
+  entry.oninput = () => { audio.interrupt(); editor() }
+  entry.onfocus = entry.onblur = editor
+  entry.addEventListener('selectionchange', editor)
+  entry.onselect = editor
+  window.addEventListener('focus', editor)
+  window.addEventListener('blur', editor)
   entry.onkeydown = event => {
     if (event.isComposing) return
     if (['Escape','Enter','Tab','PageDown','ArrowUp','ArrowDown'].includes(event.key) ||
         (!entry.value && ['ArrowRight','ArrowLeft'].includes(event.key))) {
       event.preventDefault()
-      send(event.key.toLowerCase().replace('arrow',''))
+      send(event.key === 'Tab' && event.shiftKey ? 'left' : event.key.toLowerCase().replace('arrow',''))
     }
   }
   const host = document.querySelector<HTMLElement>('#terminal')!
@@ -86,7 +97,7 @@ async function play() {
         focus()
         if (e.key.length === 1) {
           entry.value += e.key
-          send('draft', entry.value)
+          editor()
         } else send(e.key.toLowerCase().replace('arrow',''))
       }
     }
@@ -111,6 +122,8 @@ async function play() {
       crop(visible)
       toggle.setAttribute('aria-expanded', String(data.value))
       access.hidden = !data.value
+      screen.style.cursor = ''
+      if (data.value) voice.warm()
       if (data.value && matchMedia('(pointer:fine)').matches) focus()
     } else if (data.type === 'announce') {
       access.querySelector('output')!.textContent = data.text
@@ -123,10 +136,15 @@ async function play() {
       if (data.speak) audio.say(data.text)
     } else if (data.type === 'audio') audio.configure(data)
     else if (data.type === 'sound') audio.play(data.name)
+    else if (data.type === 'download') voice.download(data.cpu)
     else if (data.type === 'stop-mic') voice.stop()
     else if (data.type === 'microphone') void voice.start(data.continuous)
     else if (data.type === 'focus') focus()
-    else if (data.type === 'clear-input') entry.value = ''
+    else if (data.type === 'caret') {
+      focus()
+      entry.setSelectionRange(data.index, data.index)
+      editor()
+    } else if (data.type === 'clear-input') { entry.value = ''; editor() }
     else if (data.type === 'close-input') {
       entry.value = ''
       voice.stop()
@@ -171,7 +189,13 @@ async function play() {
     const rect = host.getBoundingClientRect()
     const x = Math.floor(((event.clientX - rect.left) * W) / rect.width)
     const y = Math.floor(((event.clientY - rect.top) * height) / rect.height)
-    if (action === 'press' && !access.hidden && y >= H + 126 && x < W - (W - visible) / 2 - 166) focus()
+    const inField = !access.hidden && y >= H + inputTop && x < inputRight(visible)
+    const cursor = inField ? 'text' : y >= H + 96 || y < 21 ? 'pointer' : ''
+    if (screen.style.cursor !== cursor) screen.style.cursor = cursor
+    if (action === 'press') {
+      if (inField) focus()
+      else if (y < H && document.activeElement === entry) term.focus()
+    }
     const bounds = screen.getBoundingClientRect()
     const inside = event.clientX >= bounds.left && event.clientX < bounds.right &&
       event.clientY >= bounds.top && event.clientY < bounds.bottom

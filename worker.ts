@@ -46,7 +46,9 @@ const stdin = {
 type Message =
   | { type: 'start'; columns: number; rows: number; flat: boolean; portrait: boolean; saved: Preferences; audio: AudioSettings; recovery?: Recovery }
   | { type: 'desk'; key: string; value?: string }
-  | { type: 'voice'; mic: string; listening: boolean; partial: string }
+  | { type: 'voice-setup'; gpu: boolean }
+  | { type: 'voice'; mic: string; listening: boolean; partial: string; active: boolean; preparing: boolean; progress?: number }
+  | { type: 'editor'; draft: string; focused: boolean; start: number; end: number; backward: boolean }
   | { type: 'tool'; id: number; name: string; args: Record<string, unknown> }
   | { type: 'network'; online: boolean }
   | { type: 'portrait'; value: boolean }
@@ -237,30 +239,35 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
   if (data.type === 'tool') {
     const result = !desk || switching ? { error: 'Board loading.' } : desk.tool(data.name, data.args)
     void Promise.resolve(result).then(value => self.postMessage({ type: 'tool-result', id: data.id, result: value }))
+  } else if (data.type === 'voice-setup' && desk?.open) {
+    desk.voiceSetup(data.gpu)
   } else if (data.type === 'voice' && desk) {
+    if (!data.active) desk.voiceSetup()
+    desk.state.preparing = data.preparing
+    desk.state.active = data.active
+    desk.state.progress = data.progress
     desk.state.mic = data.mic
     desk.state.listening = data.listening
     desk.state.partial = data.partial
+    app?.invalidate()
+  } else if (data.type === 'editor' && desk?.open) {
+    const { draft, focused, start, end, backward } = data
+    const state = desk.state
+    if (state.draft !== draft || state.start !== start || state.end !== end || state.focused !== focused) state.focus = -1
+    Object.assign(state, { draft, focused, start, end, backward, blinkAt: Date.now() })
     app?.invalidate()
   } else if (data.type === 'desk' && desk) {
     if (data.key === 'toggle') desk.toggle()
     else if (desk.open && !switching) {
       if (data.key === 'interrupt') { desk.stop(); app?.invalidate() }
-      else if (data.key === 'draft') {
-        desk.state.draft = data.value ?? ''
-        desk.state.focus = -1
-        app?.invalidate()
-      } else if (data.key === 'submit') desk.submit(data.value ?? '')
+      else if (data.key === 'submit') desk.submit(data.value ?? '')
       else if (data.key === 'action' && data.value) desk.action(data.value)
       else desk.key(data.key)
     }
   } else if (data.type === 'pointer') {
     if (desk?.open && data.y >= H) {
       if (data.action === 'release') app?.pointer(-1,-1,'release')
-      if (data.action === 'press') {
-        const action = desk.panel.hit(data.x, data.y - H)
-        if (action) desk.action(action)
-      }
+      if (data.action === 'press') desk.click(data.x, data.y - H)
       return
     }
     app?.pointer(data.x, data.y, data.action)

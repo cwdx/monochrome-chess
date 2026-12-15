@@ -65,17 +65,26 @@ function menus(g: Game, compact: boolean) {
   return items
 }
 
-function box(s: Surface, x: number, y: number, w: number, h: number) {
-  s.rect(x + 2, y + 2, w, h)
+function box(s: Surface, x: number, y: number, w: number, h: number, shadow = true) {
+  if (shadow) s.rect(x + 2, y + 2, w, h)
   s.rect(x, y, w, h)
   s.rect(x + 1, y + 1, w - 2, h - 2, P)
 }
 
+// Step each corner by a pixel so the outline stays connected at 1x.
+function bezel(s: Surface, x: number, y: number, w: number, h: number, thickness = 1) {
+  const cut = [5, 3, 2, 1, 1]
+  for (let row = 0; row < h; row++) {
+    const d = Math.min(row, h-row-1)
+    const outer = cut[d] ?? 0
+    const inner = thickness + (cut[d-thickness] ?? 0)
+    s.rect(x+outer, y+row, w-outer*2, 1)
+    if (d >= thickness) s.rect(x+inner, y+row, w-inner*2, 1, P)
+  }
+}
+
 function button(s: Surface, x: number, y: number, w: number, title: string) {
-  s.rect(x + 2, y, w - 4, 22)
-  s.rect(x, y + 2, w, 18)
-  s.rect(x + 2, y + 1, w - 4, 20, P)
-  s.rect(x + 1, y + 2, w - 2, 18, P)
+  bezel(s, x, y, w, 22)
   label(s, x + Math.round((w - width(title)) / 2), y + 6, title)
 }
 
@@ -155,8 +164,8 @@ export class MenuBar {
       (now.getHours() < 12 ? ' AM' : ' PM')
     if (!compact && g.mode !== 'FICS') label(s, 592 - width(time), 5, time)
     if (eve) {
-      s.rect(W - margin - 40, 1, 36, 18, eve.open ? K : P)
-      label(s, W - margin - 34, 5, eve.open ? 'Exit' : 'Eve', eve.open ? P : K)
+      s.rect(W - margin - 41, 0, 36, 20, eve.open ? K : P)
+      label(s, W - margin - 34, 5, 'Eve', eve.open ? P : K)
     } else {
       s.oval(616 - margin, 10, 8, 8, P, K)
       label(s, 613 - margin, 5, '?')
@@ -178,12 +187,12 @@ export class MenuBar {
         const clock = (left: number, color: 'white' | 'black') => {
           const active = clocks.turn === color
           const tag = (g.side === color ? 'You ' : 'Opp ') + clocks[color]
-          if (active) s.rect(left, 1, 79, 18)
-          else s.rect(left, 18, 79, 1)
+          if (active) s.rect(left, 0, 80, 20)
+          else s.rect(left, 0, 1, 20)
           label(s, left + ((79 - width(tag)) >> 1), 5, tag, active ? P : K)
         }
-        clock(end - 161, g.side === 'black' ? 'white' : 'black')
-        clock(end - 79, g.side ?? 'white')
+        clock(end - 160, g.side === 'black' ? 'white' : 'black')
+        clock(end - 80, g.side ?? 'white')
       } else {
         const badge = g.phase === 'seeking' ? 'Finding ' + g.control + '…' : 'Live  ' + g.control
         label(s, end - width(badge) - 3, 5, badge)
@@ -216,7 +225,7 @@ export class MenuBar {
     const x = (W - w) / 2,
       y = Math.round((H - h) / 2)
     box(s, x, y, w, h)
-    box(s, x + 3, y + 3, w - 7, h - 7)
+    box(s, x + 3, y + 3, w - 6, h - 6, false)
     const title = lobby ? 'Live Blitz' : result ? result.title : leave ? 'Leave this game?' : record
       ? 'Move Record'
       : promotion
@@ -225,29 +234,26 @@ export class MenuBar {
           ? 'Start a new game?'
           : resign ? 'Resign this game?' : 'Rook & Crown'
     const centered = (title: string, yy: number) => label(s, (W - width(title)) >> 1, yy, title)
-    centered(title, y + 17)
+    for (let i = 0; i < 6; i++) s.rect(x+9, y+11+i*2, w-18, 1)
+    s.rect((W-width(title) >> 1)-8, y+8, width(title)+16, 17, P)
+    centered(title, y + 11)
+    s.rect(x+4, y+29, w-8, 1)
     const add = (dx: number, bw: number, title: string, key: string, primary = false) => {
       const by = y + h - 40
       this.buttons.push({ x: x + dx, y: by, w: bw, key })
-      if (primary) {
-        s.rect(x + dx - 3, by - 3, bw + 6, 28)
-        s.rect(x + dx - 2, by - 2, bw + 4, 26, P)
-      }
+      if (primary) bezel(s, x+dx-4, by-4, bw+8, 30, 2)
       button(s, x + dx, by, bw, title)
     }
     if (promotion && g.promotion) {
       promotions.forEach((role, i) => {
-        const left = x + 19 + 77 * i, top = y + 39
-        s.rect(left, top, 70, 76)
-        s.rect(left + 1, top + 1, 68, 74, P)
-        if (i === this.role) {
-          s.rect(left + 3, top + 3, 64, 70)
-          s.rect(left + 4, top + 4, 62, 68, P)
-        }
-        stamp(s, { role, color: g.pos.board.get(g.promotion!.from)?.color ?? g.pos.turn }, left + 35, top + 28)
+        const left = x + 15 + 78 * i, top = y + 39
+        s.rect(left, top, 79, 76)
+        s.rect(left + 1, top + 1, 77, 74, P)
+        if (i === this.role) s.rect(left, top+51, 79, 25)
+        stamp(s, { role, color: g.pos.board.get(g.promotion!.from)?.color ?? g.pos.turn }, left + 39, top + 25)
         const caption = role[0].toUpperCase() + role.slice(1) + ' ' + 'QRBN'[i]
-        label(s, left + ((70 - width(caption)) >> 1), top + 56, caption)
-        this.buttons.push({ x: left, y: top, w: 70, h: 76, key: 'qrbn'[i] })
+        label(s, left + ((78 - width(caption)) >> 1), top + 58, caption, i === this.role ? P : K)
+        this.buttons.push({ x: left, y: top, w: 78, h: 76, key: 'qrbn'[i] })
       })
       add(127, 88, 'Cancel', 'escape')
     } else if (lobby) {
@@ -256,10 +262,12 @@ export class MenuBar {
       centered(playing ? 'Game in progress' : lobby.message, y + 43)
       if (!playing) {
         blitzControls.forEach((control, i) => {
-          const left = x + 18 + 78 * i, top = y + 67
-          button(s, left, top, 70, control)
-          if (control === lobby.control) s.rect(left + 25, top + 18, 20, 1)
-          if (!seeking) this.buttons.push({ x: left, y: top, w: 70, key: control })
+          const left = x + 15 + 78 * i, top = y + 67
+          const selected = control === lobby.control
+          s.rect(left, top, 79, 26)
+          if (!selected) s.rect(left+1, top+1, 77, 24, P)
+          label(s, left+((78-width(control)) >> 1), top+8, control, selected ? P : K)
+          if (!seeking) this.buttons.push({ x: left, y: top, w: 78, h: 26, key: control })
         })
         const count = lobby.openOffers()
         centered(count === undefined ? 'Open seeks unavailable' :
@@ -267,7 +275,7 @@ export class MenuBar {
           count + (count === 1 ? ' player' : ' players') + ' advertising ' + lobby.control, y + 105)
         if (lobby.phase !== 'connecting')
           add(170, 151, seeking ? 'Cancel search' : lobby.phase === 'offline' ? 'Retry & find' : 'Find opponent', 'o', true)
-      } else add(203, 118, 'Resume game', 'dismiss')
+      } else add(178, 143, 'Resume game', 'dismiss', true)
       add(21, 140, 'Over the Board', 'local')
     } else if (result) {
       centered(result.detail || 'Game over', y + 46)
@@ -281,12 +289,12 @@ export class MenuBar {
       add(127, 88, 'Cancel', 'escape')
     } else if (newGame) {
       add(73, 90, 'Cancel', 'escape')
-      add(178, 90, 'New Game', 'confirm')
+      add(178, 90, 'New Game', 'confirm', true)
     } else {
       const lines = record
         ? []
         : [
-            'Click a piece, then a marked square.',
+            'Drag a piece or click two squares.',
             'Use arrows and Return to play by keyboard.',
             'U  Undo     F  Flip     H  Move record',
             'G  Live Blitz    M  Players    B  Battles',

@@ -47,6 +47,7 @@ export class FicsGame extends Game {
   private snapshot?: ReturnType<typeof parseStyle12>
   private received = 0
   private pending = false
+  get awaitingMove() { return this.pending }
   send = (_: string) => {}
   reconnect = () => {}
 
