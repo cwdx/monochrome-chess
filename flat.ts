@@ -6,6 +6,7 @@ import type { Game } from './game.ts'
 import { sample, type Sequence } from './animation.ts'
 import { landscape } from './landscape.ts'
 import { stamp } from './staunton.ts'
+import { brackets, type DragPreview } from './board-input.ts'
 
 const half = cell / 2
 const first = flatCenter(56)
@@ -31,7 +32,14 @@ function border(s: Surface, x: number, y: number, r: number, c: number) {
   s.line(c, x - r, y - r, x + r - 1, y - r, x + r - 1, y + r - 1, x - r, y + r - 1, x - r, y - r)
 }
 
-export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, elapsed = 0) {
+export function flatCorners(square: Square, inset = 3) {
+  const { x, y } = flatCenter(square)
+  const r = half - inset
+  return [{ x: x - r, y: y - r }, { x: x + r - 1, y: y - r },
+    { x: x + r - 1, y: y + r - 1 }, { x: x - r, y: y + r - 1 }]
+}
+
+export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, elapsed = 0, drag?: DragPreview) {
   s.bits.set(paper.bits)
   const at = (sq: Square) => flatCenter(orient(sq, g.flip))
   for (let i = 0; i < 8; i++) {
@@ -46,7 +54,7 @@ export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, e
   const sliding = seq && move && move.phase !== 'done'
   const position = sliding ? g.history.at(-1)!.pos : g.pos
   for (const [sq, piece] of position.board) {
-    if (sliding && (sq === seq.actor.from || sq === seq.rook?.from)) continue
+    if (sq === drag?.from || (sliding && (sq === seq.actor.from || sq === seq.rook?.from))) continue
     const { x, y } = at(sq)
     stamp(s, piece, x, y)
   }
@@ -63,12 +71,7 @@ export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, e
   }
   if (g.premove) {
     for (const sq of [g.premove.from, g.premove.to]) {
-      const p = at(sq)
-      for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
-        const x = p.x + dx * (half - 3), y = p.y + dy * (half - 3)
-        s.line(P, x, y - 9 * dy, x, y, x - 9 * dx, y)
-        s.line(K, x - dx, y - 9 * dy, x - dx, y - dy, x - 9 * dx, y - dy)
-      }
+      brackets(s, flatCorners(orient(sq, g.flip)), sq === g.premove.to ? 0.40 : 0.22)
     }
   }
   if (g.selected !== undefined) {
@@ -76,13 +79,19 @@ export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, e
     for (let i = 0; i < 4; i++) border(s, p.x, p.y, half - i, i === 2 ? P : K)
     for (const sq of g.destinations(g.selected)) {
       const { x, y } = at(sq)
-      if (g.pos.board.occupied.has(sq)) {
-        for (const a of [-1, 1])
-          for (const b of [-1, 1]) s.shape(P, x + 22 * a, y + 22 * b, x + 10 * a, y + 22 * b, x + 22 * a, y + 10 * b)
+      if (g.isCapture(g.selected, sq)) {
+        brackets(s, flatCorners(orient(sq, g.flip)), drag?.target === sq ? 0.42 : 0.26)
       } else {
         s.oval(x, y, 7, 7, P, K)
         s.oval(x, y, 5, 5, K)
       }
+    }
+  }
+  if (drag) {
+    const piece = position.board.get(drag.from)
+    if (piece) {
+      const { x, y } = at(drag.from)
+      stamp(s, piece, x + drag.dx, y + drag.dy)
     }
   }
   if (cursor) {

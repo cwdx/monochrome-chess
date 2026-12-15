@@ -5,6 +5,7 @@ import { H, W, center, flatHit, hit, orient } from './projection.ts'
 import { Scene } from './scene.ts'
 import { MenuBar } from './menu.ts'
 import { FicsGame, blitzControls, isBlitzControl } from './fics-game.ts'
+import type { DragPreview } from './board-input.ts'
 
 type PlayMode = 'otb' | 'fics'
 
@@ -31,7 +32,13 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     minute = -1
   let redraw = () => {},
     quit = () => {}
-  let drag: { x: number; y: number } | undefined
+  let press: { from: number; x: number; y: number; tapAgain: boolean } | undefined
+  let drag: DragPreview | undefined
+  const cancelDrag = () => { press = drag = undefined }
+  function redrawInput() {
+    dirty = true
+    redraw()
+  }
   let motion: Sequence | undefined,
     startAt: number | undefined,
     lastFrame = -1
@@ -40,6 +47,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
 
   function command(k: string) {
     if (!k) return
+    cancelDrag()
     if (k === 'escape') {
       if (!menu.sheet || menu.sheet === 'lobby') fics?.cancelSeek()
       g.clearInput()
@@ -145,7 +153,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       // The move is already committed. A change of board finishes its playback.
       if (g.flat !== flat) {
         g.flat = flat
-        drag = motion = undefined
+        motion = undefined
       }
     } else if (['p', 's', 'k'].includes(k)) g.depth = 'psk'.indexOf(k) + 1
     else if (k === 'b') g.battle = !g.battle
@@ -175,7 +183,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     cursor = false
   }
 
-  function select(square: number) {
+  function select(square: number, snap = false) {
     if (g.flat || fics) motion = undefined
     const before = g.history.length
     g.choose(square)
@@ -183,53 +191,78 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       menu.sheet = 'promote'
       menu.role = 0
     }
-    if (before !== g.history.length) begin()
+    if (before !== g.history.length && !snap) begin()
+  }
+
+  function squaresAt(x: number, y: number) {
+    const cell = g.flat ? flatHit(x, y) : hit(x, y)
+    const floor = cell === undefined ? undefined : orient(cell, g.flip)
+    const id = g.flat ? -1 : scene.ids[y * W + x]
+    return { cell, floor, piece: id >= 0 ? id : undefined }
+  }
+
+  function dropTarget(x: number, y: number, from: number) {
+    const { floor, piece } = squaresAt(x, y)
+    const options = g.destinations(from)
+    if (floor !== undefined && options.includes(floor)) return floor
+    if (piece !== undefined && options.includes(piece) && g.isCapture(from, piece)) return piece
   }
 
   function pointer(x: number, y: number, action: 'press' | 'release' | 'move') {
-    // Captured drags can finish in the letterbox. Never let an off-screen
-    // x coordinate wrap into a different row of the sprite hit map.
     if (x < 0 || x >= W || y < 0 || y >= H) {
-      if (action !== 'move') drag = undefined
+      if (action !== 'move' && press) { cancelDrag(); redrawInput() }
       return
     }
-    const prev = menu.open,
-      hover = menu.hover
+
+    // A captured drag belongs to the board, even if it crosses a menu.
+    if (press && action !== 'press') {
+      const { x: sx, y: sy, from, tapAgain } = press
+      const farEnough = Math.hypot(x - sx, y - sy) >= 8
+      if (!g.canSelect() || !g.canPick(from) || g.selected !== from) {
+        cancelDrag()
+        redrawInput()
+        return
+      }
+      if (action === 'move') {
+        if (!drag && !farEnough) return
+        drag = { from, dx: x - sx, dy: y - sy, target: dropTarget(x, y, from) }
+        redrawInput()
+        return
+      }
+      const target = farEnough || drag ? dropTarget(x, y, from) : tapAgain ? from : undefined
+      const snap = !!drag && g.flat
+      cancelDrag()
+      if (target !== undefined) select(target, snap)
+      onChanges?.()
+      redrawInput()
+      return
+    }
+
+    const prev = menu.open, hover = menu.hover
     const result = menu.pointer(g, x, y, action)
     if (result !== undefined) {
-      drag = undefined
       if (!result && prev === menu.open && hover === menu.hover) return
       command(result)
     } else {
-      if (action === 'move' || (motion && !g.flat && !fics) || cpuTurn() || !g.canSelect()) return
-      const cell = g.flat ? flatHit(x, y) : hit(x, y)
-      const floor = cell === undefined ? undefined : orient(cell, g.flip)
-      const id = scene.ids[y * W + x]
+      if (action !== 'press' || (motion && !g.flat && !fics) || cpuTurn() || !g.canSelect()) return
+      const { cell, floor, piece } = squaresAt(x, y)
       const options = g.selected === undefined ? [] : g.destinations(g.selected)
       let square = floor
-      // Legal markers always win. Otherwise prefer the foremost visible man,
-      // except at the center of an occupied square under another silhouette.
-      if (!g.flat && id >= 0 && (floor === undefined || !options.includes(floor))) {
+      if (piece !== undefined && (floor === undefined || !options.includes(floor))) {
         const p = cell === undefined ? undefined : center(cell)
         if (!p || floor === undefined || !g.pos.board.occupied.has(floor) || Math.hypot(x - p.x, y - p.y) > 10)
-          square = id
+          square = piece
       }
-      if (action === 'press') {
-        cursor = false
-        if (square !== undefined) select(square)
-        else g.clearInput()
-        drag = g.selected === undefined ? undefined : { x, y }
-      } else {
-        const from = drag
-        drag = undefined
-        if (!from || Math.hypot(x - from.x, y - from.y) < 8 || square === undefined || !options.includes(square))
-          return
+      cursor = false
+      if (square === undefined) g.clearInput()
+      else if (square === g.selected) press = { from: square, x, y, tapAgain: true }
+      else {
         select(square)
+        if (g.selected === square && g.canPick(square)) press = { from: square, x, y, tapAgain: false }
       }
     }
     onChanges?.()
-    dirty = true
-    redraw()
+    redrawInput()
   }
 
   function view(f: Frame) {
@@ -270,7 +303,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     const clocks = fics?.clocks()
     const clockKey = clocks && clocks.white + '/' + clocks.black + '/' + clocks.turn
     if (dirty || clockKey !== shownClocks || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
-      scene.paint(g, cursor, motion, elapsed)
+      scene.paint(g, cursor, motion, elapsed, drag)
       menu.draw(scene, g, now, !!motion, clocks)
       shownClocks = clockKey
       if (width !== menu.width(g)) {
@@ -321,8 +354,10 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     sync(previous: (typeof g.history)[number] | undefined) {
       if (fics?.phase === 'playing' && menu.sheet === 'lobby') menu.close()
       if (!g.promotion && menu.sheet === 'promote') menu.close()
-      if (g.history.at(-1) && previous !== g.history.at(-1)) begin()
-      else if (!g.history.length) motion = undefined
+      if (press && (!g.canSelect() || g.selected !== press.from || !g.canPick(press.from))) cancelDrag()
+      if (g.history.at(-1) && previous !== g.history.at(-1)) {
+        if (!press) begin()
+      } else if (!g.history.length) motion = undefined
       dirty = true
       redraw()
     },

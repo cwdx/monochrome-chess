@@ -80,7 +80,10 @@ async function play() {
     const rect = host.getBoundingClientRect()
     const x = Math.floor(((event.clientX - rect.left) * W) / rect.width)
     const y = Math.floor(((event.clientY - rect.top) * H) / rect.height)
-    worker.postMessage({ type: 'pointer', action, x, y })
+    const visible = screen.getBoundingClientRect()
+    const inside = event.clientX >= visible.left && event.clientX < visible.right &&
+      event.clientY >= visible.top && event.clientY < visible.bottom
+    worker.postMessage({ type: 'pointer', action, x: action === 'release' && !inside ? -1 : x, y })
   }
   screen.onpointerdown = (event) => pointer(event, 'press')
   screen.onpointermove = (event) => pointer(event, 'move')

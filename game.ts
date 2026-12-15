@@ -104,6 +104,17 @@ export class Game {
     return targets(this.pos, from)
   }
 
+  canPick(square: Square) {
+    return this.pos.board[this.pos.turn].has(square)
+  }
+
+  isCapture(from: Square, to: Square) {
+    const piece = this.pos.board.get(from)
+    if (!piece) return false
+    const target = this.pos.board.get(to)
+    return piece.role === 'pawn' ? squareFile(from) !== squareFile(to) : !!target && target.color !== piece.color
+  }
+
   canSelect() {
     return !this.status()
   }
