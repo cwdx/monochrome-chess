@@ -3,23 +3,18 @@ import { WTerm } from '@wterm/dom'
 import '@wterm/dom/src/terminal.css'
 import { GhosttyCore } from '@wterm/ghostty'
 import wasmPath from '@wterm/ghostty/ghostty-vt.wasm?url'
-import { W, H } from './projection.ts'
+import { classic } from './projection.ts'
 import { preferenceCookie, readPreferences } from './preferences.ts'
 import type { Recovery } from './recovery.ts'
 
 import { registerChessTools } from './companion/webmcp.ts'
 import { GameAudio } from './companion/audio.ts'
+import { editorLine } from './companion/editor.ts'
 import { Voice } from './companion/voice.ts'
-import { inputTop, inputRight, panelHeight } from './companion/panel.ts'
+import { editorBounds, contains, logical, maxExtent, rowHeight, type Layout } from './layout.ts'
 
-let height = H, visible = W
+let frame: Layout = { ...classic, board: classic, scale: 1 }
 const screen = document.querySelector('main')!
-function crop(width: number) {
-  visible = width
-  screen.style.setProperty('--aspect', String(width / height))
-  screen.style.setProperty('--image-width', (W / width) * 100 + '%')
-}
-crop(W)
 
 async function play() {
   const core = await GhosttyCore.load({ wasmPath })
@@ -58,16 +53,17 @@ async function play() {
   }
   const host = document.querySelector<HTMLElement>('#terminal')!
 
-  // Keep the terminal's image backing store at the original resolution.
-  // The browser scales it to the viewport without resampling the artwork.
+  // Keep the terminal grid stable. The worker fits its single Kitty image
+  // to the window, independently of the terminal's character cell ratio.
+  host.style.setProperty('--terminal-height', maxExtent + 'px')
   const term = new WTerm(host, {
     core,
-    cols: W / 8,
-    rows: (H + panelHeight) / 16,
+    cols: maxExtent / 8,
+    rows: maxExtent / rowHeight,
     autoResize: false,
     scrollbackLines: 0,
-    maxImageWidth: W,
-    maxImageHeight: H + panelHeight,
+    maxImageWidth: maxExtent,
+    maxImageHeight: maxExtent,
     cursorBlink: false,
     onData: (data) => worker.postMessage({ type: 'data', data }),
   })
@@ -91,15 +87,6 @@ async function play() {
         e.stopPropagation()
         if (access.hidden) send('toggle')
         else focus()
-      } else if (!access.hidden && (e.key === 'Escape' || e.key.length === 1 || e.key.startsWith('Arrow') || e.key === 'Enter')) {
-        if ((e.target as Element).tagName === 'BUTTON' && e.key === 'Enter') return
-        e.stopPropagation()
-        e.preventDefault()
-        focus()
-        if (e.key.length === 1) {
-          entry.value += e.key
-          editor()
-        } else send(e.key.toLowerCase().replace('arrow',''))
       }
     }
   }, true)
@@ -116,11 +103,8 @@ async function play() {
   }
   worker.onmessage = ({ data }) => {
     if (data.type === 'ready') {
-      if (new URLSearchParams(location.search).get('eve') === '1') send('toggle')
       void registerChessTools(worker).catch(error => console.warn('WebMCP unavailable', error))
     } else if (data.type === 'expanded') {
-      height = data.value ? H + panelHeight : H
-      crop(visible)
       toggle.setAttribute('aria-expanded', String(data.value))
       access.hidden = !data.value
       screen.style.cursor = ''
@@ -141,9 +125,9 @@ async function play() {
     else if (data.type === 'stop-mic') voice.stop()
     else if (data.type === 'microphone') void voice.start(data.continuous)
     else if (data.type === 'focus') focus()
-    else if (data.type === 'caret') {
+    else if (data.type === 'compose') {
+      entry.value = data.text
       focus()
-      entry.setSelectionRange(data.index, data.index)
       editor()
     } else if (data.type === 'clear-input') { entry.value = ''; editor() }
     else if (data.type === 'close-input') {
@@ -151,7 +135,7 @@ async function play() {
       voice.stop()
       audio.interrupt()
       term.focus()
-    } else if (data.type === 'crop') crop(data.width)
+    } else if (data.type === 'layout') frame = data.frame
     else if (data.type === 'preferences') document.cookie = preferenceCookie(data.value) + (location.protocol === 'https:' ? '; Secure' : '')
     else if (data.type === 'checkpoint') {
       voice.changed()
@@ -164,10 +148,34 @@ async function play() {
     } else if (typeof data === 'string' || data instanceof Uint8Array) term.write(data)
   }
   worker.onerror = fail
-  const view = new URLSearchParams(location.search).get('view')
-  const flat = view === '2d' || (view !== '3d' && saved.flat)
-  const portrait = matchMedia('(max-width: 639px) and (max-aspect-ratio: 1/1)')
-  worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows, flat, portrait: portrait.matches, saved, recovery, audio: audio.settings })
+  // Consume deep links once. Reloading should restore subsequent choices.
+  const url = new URL(location.href)
+  const view = url.searchParams.get('view')
+  const desk = url.searchParams.get('desk') ?? url.searchParams.get('eve')
+  if (desk === '0' || desk === '1') {
+    saved.desk = desk === '1'
+    url.searchParams.delete('desk')
+    url.searchParams.delete('eve')
+  }
+  if (view === '2d' || view === '3d') {
+    saved.flat = view === '2d'
+    url.searchParams.delete('view')
+  }
+  if (url.href !== location.href) history.replaceState(history.state, '', url)
+  const measure = () => ({width: screen.clientWidth, height: screen.clientHeight})
+  const keyboard = () => {
+    if (!window.visualViewport || window.visualViewport.scale !== 1) return
+    screen.style.height = window.visualViewport.height + 'px'
+    screen.style.top = window.visualViewport.offsetTop + 'px'
+  }
+  keyboard()
+  window.visualViewport?.addEventListener('resize', keyboard)
+  window.visualViewport?.addEventListener('scroll', keyboard)
+  worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows, flat: saved.flat, viewport: measure(), saved, recovery, audio: audio.settings })
+  new ResizeObserver(() => {
+    const value = measure()
+    if (value.width > 0 && value.height > 0) worker.postMessage({ type: 'viewport', value })
+  }).observe(screen)
   const checkNetwork = () => worker.postMessage({ type: 'network', online: navigator.onLine })
   window.addEventListener('online', checkNetwork)
   window.addEventListener('offline', checkNetwork)
@@ -175,7 +183,6 @@ async function play() {
     if (document.visibilityState === 'visible') checkNetwork()
     else { voice.stop(); audio.interrupt() }
   })
-  portrait.onchange = () => worker.postMessage({ type: 'portrait', value: portrait.matches })
 
   // A click on a character needs more precision than a terminal cell.
   function pointer(event: PointerEvent, action: 'press' | 'move' | 'release') {
@@ -187,20 +194,27 @@ async function play() {
       audio.interrupt()
       if (access.hidden) term.focus()
     }
-    const rect = host.getBoundingClientRect()
-    const x = Math.floor(((event.clientX - rect.left) * W) / rect.width)
-    const y = Math.floor(((event.clientY - rect.top) * height) / rect.height)
-    const inField = !access.hidden && y >= H + inputTop && x < inputRight(visible)
-    const cursor = inField ? 'text' : y >= H + 96 || y < 21 ? 'pointer' : ''
+    const rect = screen.getBoundingClientRect()
+    const x = Math.floor(((event.clientX - rect.left) * frame.width) / rect.width)
+    const y = Math.floor(((event.clientY - rect.top) * frame.height) / rect.height)
+    const r = frame.desk
+    const inDesk = contains(r,x,y)
+    const field = inDesk ? editorBounds(logical(r, frame.scale)) : undefined
+    const inField = inDesk && contains(field,(x-r.x)/frame.scale,(y-r.y)/frame.scale)
+    const cursor = inField ? 'text' : (inDesk ? y-r.y < 22*frame.scale || y-r.y >= r.height-99*frame.scale : y < 21) ? 'pointer' : ''
     if (screen.style.cursor !== cursor) screen.style.cursor = cursor
     if (action === 'press') {
-      if (inField) focus()
-      else if (y < H && document.activeElement === entry) term.focus()
+      if (inField) {
+        const pos = entry.selectionDirection === 'backward' ? entry.selectionStart : entry.selectionEnd
+        const index = editorLine(entry.value, pos ?? 0, field.width).caretAt((x-r.x)/frame.scale)
+        focus()
+        entry.setSelectionRange(index, index)
+        editor()
+        return
+      }
+      if (!inDesk && document.activeElement === entry) term.focus()
     }
-    const bounds = screen.getBoundingClientRect()
-    const inside = event.clientX >= bounds.left && event.clientX < bounds.right &&
-      event.clientY >= bounds.top && event.clientY < bounds.bottom
-    worker.postMessage({ type: 'pointer', action, x: action === 'release' && !inside ? -1 : x, y })
+    worker.postMessage({ type: 'pointer', action, x, y })
   }
   screen.onpointerdown = (event) => pointer(event, 'press')
   screen.onpointermove = (event) => pointer(event, 'move')

@@ -10,36 +10,42 @@
       body {
         margin: 0;
         height: 100dvh;
-        display: grid;
-        justify-items: center;
+        overflow: hidden;
         background: black;
         color: white;
       }
       #live-status, #eve-access {
-        position: absolute;
+        position: fixed;
+        top: 0;
+        left: 0;
         width: 1px;
         height: 1px;
         overflow: hidden;
         clip-path: inset(50%);
       }
-      .board-area { width: 100%; min-height: 0; display: grid; place-items: center; container-type: size; }
+      #eve-input { font-size: 16px; }
       main {
-        width: min(100cqw, calc(100cqh * var(--aspect)));
-        aspect-ratio: var(--aspect);
+        position: fixed;
+        inset: 0;
+        height: 100dvh;
+        container-type: size;
         overflow: clip;
         touch-action: none;
         user-select: none;
       }
       main:has(#terminal):not(:has(.term-image))::before {
-        content: 'Loading Rook & Crown…';
+        content: 'Opening Rook & Crown…';
         position: absolute;
         top: 50%;
         left: 50%;
         transform: translate(-50%, -50%);
         white-space: nowrap;
-        font: 14px monospace;
-        border-block: 3px double;
-        padding: 8px 16px;
+        font: bold 14px Chicago, Geneva, sans-serif;
+        outline: 1px solid white;
+        border: 4px double black;
+        color: black;
+        background: white;
+        padding: 20px 36px;
       }
       #terminal {
         container-type: inline-size;
@@ -47,10 +53,10 @@
         --term-row-height: 16px;
         --term-font-size: 16px;
         position: relative;
-        width: var(--image-width) !important;
-        left: 50%;
-        transform: translateX(-50%);
-        height: 100% !important;
+        width: 100% !important;
+        /* Keep the first row visible even when WTerm follows output.
+           Only the image grid takes its height from the window. */
+        height: max(100%, var(--terminal-height)) !important;
         overflow: clip;
         padding: 0;
         border-radius: 0;
@@ -61,7 +67,7 @@
         pointer-events: none !important;
       }
       #terminal .term-grid {
-        height: 100%;
+        height: 100cqh;
       }
       #terminal .term-image {
         width: 100% !important;
@@ -82,10 +88,10 @@
   <body>
     <output id="live-status" aria-live="polite"></output>
     <div id="eve-access">
-      <button id="eve-toggle" aria-keyshortcuts="/" aria-expanded="false">Eve chess companion</button>
-      <section hidden aria-label="Eve">
+      <button id="eve-toggle" aria-keyshortcuts="/" aria-expanded="false">Chess Desk</button>
+      <section hidden aria-label="Chess Desk">
         <output aria-live="polite"></output>
-        <input id="eve-input" maxlength="400" aria-label="Move or ask Eve" enterkeyhint="send" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <input id="eve-input" maxlength="400" aria-label="Move or ask Chess Desk" enterkeyhint="send" autocomplete="off" autocapitalize="off" spellcheck="false" />
         <div id="eve-actions"></div>
         <button data-command="mic">One voice command</button>
         <button data-command="listen">Continuous listening</button>
@@ -93,12 +99,12 @@
         <button data-command="speech">Toggle spoken replies</button>
       </section>
     </div>
-    <div class="board-area"><main>
+    <main>
       <div
         id="terminal"
-        aria-label="Rook &amp; Crown. Use the arrow keys and Enter to move. Press / for Eve or G to open Live Blitz. Press 2 or 3 to change boards."
+        aria-label="Rook &amp; Crown. Use the arrow keys and Enter to move. Press / for Chess Desk or G to open Live Blitz. Press 2 or 3 to change boards."
       ></div>
-    </main></div>
+    </main>
     <script type="module" src="/web.ts"></script>
   </body>
 </html>

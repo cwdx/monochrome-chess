@@ -1,9 +1,11 @@
 import type { Desk } from './companion/desk.ts'
-import { panelHeight } from './companion/panel.ts'
+import { arrange, contains, logical, type Layout } from './layout.ts'
+import { RecordPanel } from './record.ts'
 import { createImage, drawImage, updateImage, runApp, type AppOptions, type Frame } from 'tui'
 import { Game, computer, promotions } from './game.ts'
 import { sequence, type Sequence } from './animation.ts'
-import { H, W, center, flatHit, hit, orient } from './projection.ts'
+import { H, W, classic, type Extent, center, flatHit, hit, orient } from './projection.ts'
+import { Surface, CLEAR } from './ink.ts'
 import { Scene } from './scene.ts'
 import { MenuBar } from './menu.ts'
 import { FicsGame, blitzControls, isBlitzControl } from './fics-game.ts'
@@ -19,17 +21,24 @@ function viewport(f: Frame) {
   return { x: (columns - w) >> 1, y: (rows - h) >> 1, columns: w, rows: h }
 }
 
-export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void, onChanges?: () => void, onMode?: (mode: PlayMode) => void, desk?: Desk) {
+export function options(g = new Game(), clock = () => new Date(), onLayout?: (frame: Layout) => void, onChanges?: () => void, onMode?: (mode: PlayMode) => void, desk?: Desk, initialView: Extent = classic) {
   const fics = g instanceof FicsGame ? g : undefined
-  const scene = new Scene(),
-    menu = new MenuBar()
+  let scene = new Scene()
+  let screen = initialView
+  let frame: Layout = { ...classic, board: classic, scale: 1 }
+  let record: RecordPanel | undefined
+  let overlay: Surface | undefined
+  const compose = (s: Surface, x = 0, y = 0) => {
+    if (frame.scale === 2) s.doubleInto(rgba, frame.width, x, y)
+    else s.rgba(rgba, frame.width, x, y)
+  }
+  let sizeChanged = true, flat = g.flat
+  const menu = new MenuBar()
   if (fics && onMode && !fics.interrupted) menu.sheet = 'lobby'
   let seenResult: ReturnType<Game['result']>
   let resultShown = false
-  const rgba = new Uint8Array(W * H * 4)
+  let rgba = new Uint8Array(W * H * 4)
   const image = createImage(rgba, W, H)
-  const expanded = desk && new Uint8Array(W * (H + panelHeight) * 4)
-  let width = W
   let cursor = false,
     dirty = true,
     minute = -1
@@ -218,9 +227,9 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   }
 
   function squaresAt(x: number, y: number) {
-    const cell = g.flat ? flatHit(x, y) : hit(x, y)
+    const cell = g.flat ? flatHit(x, y, scene.width) : hit(x, y, scene)
     const floor = cell === undefined ? undefined : orient(cell, g.flip)
-    const id = g.flat ? -1 : scene.ids[y * W + x]
+    const id = g.flat ? -1 : scene.ids[y * scene.width + x]
     return { cell, floor, piece: id >= 0 ? id : undefined }
   }
 
@@ -232,8 +241,25 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   }
 
   function pointer(x: number, y: number, action: 'press' | 'release' | 'move') {
-    if (x < 0 || x >= W || y < 0 || y >= H) {
+    const px = Math.floor(x / frame.scale), py = Math.floor(y / frame.scale)
+    if (desk && frame.desk && !press) {
+      const r = frame.desk
+      const inside = contains(r, x, y)
+      if (inside || desk.pressing) {
+        if (action === 'press' && menu.open >= 0) { menu.close(); redrawInput() }
+        desk.pointer(px - r.x/frame.scale, py - r.y/frame.scale, action)
+        return
+      }
+    }
+    if (x < 0 || x >= scene.width || y < 0 || y >= scene.height) {
       if (action !== 'move' && press) { cancelDrag(); redrawInput() }
+      if (action === 'press') {
+        if (record && contains(frame.record, x, y) && !menu.sheet && !desk?.study) {
+          const key = record.hit(px - frame.record.x/frame.scale, py - frame.record.y/frame.scale)
+          if (key === 'desk') desk?.toggle()
+          else if (key) { command(key); onChanges?.(); redrawInput() }
+        }
+      }
       return
     }
 
@@ -260,13 +286,13 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       redrawInput()
       return
     }
-    if (desk && action === 'press' && y < 21 && x >= W - (W - menu.width(g)) / 2 - 42) {
+    if (desk && action === 'press' && py < 21 && px >= menu.deskLeft) {
       desk.toggle()
       return
     }
-    if (desk?.study && y >= 22) {
+    if (desk?.study && py >= 22) {
       if (action === 'press') {
-        const cell = g.flat ? flatHit(x, y) : hit(x, y)
+        const cell = g.flat ? flatHit(x, y, scene.width) : hit(x, y, scene)
         if (cell !== undefined) desk.puzzleSquare(orient(cell, g.flip))
       }
       return
@@ -274,7 +300,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     if (desk?.study && action === 'press') desk.action('home')
     const prev = menu.open,
       hover = menu.hover
-    const result = menu.pointer(g, x, y, action)
+    const result = menu.pointer(g, px, py, action)
     if (result !== undefined) {
       if (!result && prev === menu.open && hover === menu.hover) return
       command(result)
@@ -284,7 +310,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       const options = g.selected === undefined ? [] : g.destinations(g.selected)
       let square = floor
       if (piece !== undefined && (floor === undefined || !options.includes(floor))) {
-        const p = cell === undefined ? undefined : center(cell)
+        const p = cell === undefined ? undefined : center(cell, scene)
         if (!p || floor === undefined || !g.pos.board.occupied.has(floor) || Math.hypot(x - p.x, y - p.y) > 10)
           square = piece
       }
@@ -302,6 +328,22 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
 
   function view(f: Frame) {
     redraw = f.redraw
+    if (desk && (sizeChanged || flat !== g.flat || !!frame.desk !== desk.open)) {
+      frame = arrange(screen, g.flat, desk.open)
+      desk.cancelPress()
+      flat = g.flat
+      sizeChanged = false
+      cancelDrag()
+      menu.open = menu.hover = -1
+      if (scene.width !== frame.board.width || scene.height !== frame.board.height)
+        scene = new Scene(frame.board.width, frame.board.height)
+      const scale = frame.scale
+      overlay = scale === 2 ? new Surface(scene.width/scale, scene.height/scale) : undefined
+      record = frame.record && new RecordPanel(frame.record.width/scale, frame.record.height/scale)
+      rgba = new Uint8Array(frame.width * frame.height * 4)
+      onLayout?.(frame)
+      dirty = true
+    }
     const now = clock()
     if (motion) {
       startAt ??= f.time
@@ -347,26 +389,29 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
         dropped.flip = g.flip
         scene.paint(dropped)
       } else scene.paint(board, !desk?.study && cursor, desk?.study ? undefined : motion, elapsed, desk?.study ? undefined : drag)
-      menu.draw(scene, board, now, !desk?.study && !!motion, clocks, desk && { open: desk.open, study: !!desk.study })
+      overlay?.bits.fill(CLEAR)
+      menu.draw(overlay ?? scene, board, now, !desk?.study && !!motion, clocks, desk && { open: desk.open, study: !!desk.study })
       shownClocks = clockKey
-      if (width !== menu.width(g)) {
-        width = menu.width(g)
-        onCrop?.(width)
+      scene.rgba(rgba, frame.width)
+      if (overlay) compose(overlay)
+      if (record && frame.record) {
+        record.paint(board, !!desk?.open, !!desk?.study)
+        compose(record, frame.record.x, frame.record.y)
       }
-      scene.rgba(rgba)
     }
     if (repaint || panelTick !== shownPanel) {
       shownPanel = panelTick
-      if (desk?.open && expanded) {
-        expanded.set(rgba)
-        desk.draw(width).rgba(expanded.subarray(rgba.length))
-        updateImage(image, expanded, W, H + panelHeight)
-      } else updateImage(image, rgba, W, H)
+      const r = frame.desk
+      if (r && desk) {
+        const size = logical(r, frame.scale)
+        compose(desk.draw(size.width, size.height), r.x, r.y)
+      }
+      updateImage(image, rgba, frame.width, frame.height)
       minute = now.getMinutes()
       lastFrame = tick
       dirty = false
     }
-    drawImage(f, desk ? { x: 0, y: 0, columns: W / 8, rows: image.height / 16 } : viewport(f), image)
+    drawImage(f, desk ? { x: 0, y: 0, columns: W / 8, rows: H / 16 } : viewport(f), image)
     if (motion || cpuAt !== undefined) f.animate()
   }
 
@@ -406,11 +451,10 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       redraw()
     },
     pointer,
-    setPortrait(portrait: boolean) {
-      if (menu.portrait === portrait) return
-      menu.portrait = portrait
-      menu.open = menu.hover = -1
-      dirty = true
+    setViewport(view: Extent) {
+      if (screen.width === view.width && screen.height === view.height) return
+      screen = view
+      sizeChanged = true
       redraw()
     },
     sync(previous: (typeof g.history)[number] | undefined, direct = false) {
@@ -432,10 +476,10 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   }
 }
 
-export function start(flat = false, onCrop?: (width: number) => void, g = new Game(), onChanges?: () => void, onMode?: (mode: PlayMode) => void, desk?: Desk) {
+export function start(flat = false, onLayout?: (frame: Layout) => void, g = new Game(), onChanges?: () => void, onMode?: (mode: PlayMode) => void, desk?: Desk, initialView: Extent = classic) {
   const fics = g instanceof FicsGame ? g : undefined
   g.flat = flat
-  const opts = options(g, undefined, onCrop, onChanges, onMode, desk)
+  const opts = options(g, undefined, onLayout, onChanges, onMode, desk, initialView)
   const app = runApp(opts)
   const timer = setInterval(app.redraw, fics ? 100 : 15000)
   if (desk) {
@@ -449,5 +493,5 @@ export function start(flat = false, onCrop?: (width: number) => void, g = new Ga
   }
   opts.bindQuit(app.stop)
   void app.done().then(() => clearInterval(timer))
-  return { ...app, invalidate: opts.invalidate, invoke: opts.invoke, sync: opts.sync, pointer: opts.pointer, setPortrait: opts.setPortrait }
+  return { ...app, invalidate: opts.invalidate, invoke: opts.invoke, sync: opts.sync, pointer: opts.pointer, setViewport: opts.setViewport }
 }

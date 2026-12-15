@@ -7,7 +7,8 @@ import { preview } from 'vite'
 import { parseSquare as sq } from 'chessops/util'
 import { Game } from './game.ts'
 import { Scene } from './scene.ts'
-import { center, flatCenter, orient, framedWidth, W, H } from './projection.ts'
+import { arrange } from './layout.ts'
+import { center, flatCenter, orient, W, H } from './projection.ts'
 
 const server = process.env.BASE_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 5195 } })
 const baseURL = process.env.BASE_URL ?? server!.resolvedUrls!.local[0]
@@ -23,19 +24,22 @@ try {
     assert.ok(frame)
     await page.mouse.click(frame.x + x * frame.width / W, frame.y + y * frame.height / H)
   }
-  const scene = new Scene(),
-    g = new Game()
+  const g = new Game()
+  const layout = () => arrange(page.viewportSize()!, g.flat, false)
   async function verify(name: string) {
+    const {width, height, board, scale} = layout()
+    const scene = new Scene(board.width, board.height)
+    const top = 22 * scale
     const bytes = scene.paint(g).bits
     let expected = 0
-    for (let i = W * 22; i < W * H; i++) expected = (Math.imul(expected, 31) + bytes[i]) | 0
+    for (let i = board.width * top; i < bytes.length; i++) expected = (Math.imul(expected, 31) + bytes[i]) | 0
     // WTerm replaces the canvas between frames. Measure the displayed
     // rectangle in the same browser frame as the matching pixels.
     const match = await page.waitForFunction(
-      ({ expected, w, h }) => {
+      ({ expected, w, h, board, top }) => {
         const c = document.querySelector<HTMLCanvasElement>('canvas.term-image')
         if (!c || c.width !== w || c.height !== h) return false
-        const data = c.getContext('2d')!.getImageData(0, 22, w, h - 22).data
+        const data = c.getContext('2d')!.getImageData(0, top, board.width, board.height - top).data
         let hash = 0
         for (let i = 0; i < data.length; i += 4) {
           if (data[i] !== 0 && data[i] !== 255) return false
@@ -47,7 +51,7 @@ try {
         if (!image.width || !image.height) return false
         return { frame: frame.toJSON(), image: image.toJSON() }
       },
-      { expected, w: W, h: H },
+      { expected, w: width, h: height, board, top },
       { timeout: 6000 },
     )
     // A correct backing store can still be clipped or scaled a second time.
@@ -57,7 +61,10 @@ try {
     const { frame, image } = bounds
     assert.ok(Math.abs(frame.x + frame.width / 2 - image.x - image.width / 2) < 1, name + ' centered')
     assert.ok(Math.abs(frame.y - image.y) < 1 && Math.abs(frame.height - image.height) < 1, name + ' fills height')
-    assert.ok(Math.abs(image.width / image.height - W / H) < 0.001, name + ' square pixels')
+    assert.equal(frame.width, page.viewportSize()!.width)
+    assert.equal(frame.height, page.viewportSize()!.height)
+    assert.equal(image.width, frame.width)
+    assert.ok(Math.abs(image.width / image.height * height - width) <= 3, name + ' square pixels')
     await shot(name)
     console.log(name, 'matches the shared renderer')
   }
@@ -93,18 +100,18 @@ try {
   g.flip = true
   await verify('flipped')
   await page.setViewportSize({ width: 844, height: 390 })
-  await shot('landscape')
+  await verify('landscape')
   await page.setViewportSize({ width: 390, height: 844 })
+  await verify('portrait')
   const touch = async (x: number, y: number) => {
     const frame = await page.locator('main').boundingBox()
     assert.ok(frame)
-    const w = g.flat ? framedWidth : W
-    assert.ok(Math.abs(frame.width / frame.height - w / H) < 0.001)
-    await page.touchscreen.tap(frame.x + (frame.width * x) / w, frame.y + (frame.height * y) / H)
+    const {width,height,scale} = layout()
+    await page.touchscreen.tap(frame.x + frame.width * x * scale / width, frame.y + frame.height * y * scale / height)
   }
   const touchSquare = async (square: number) => {
-    const { x, y } = flatCenter(orient(square, g.flip))
-    await touch(x - (W - framedWidth) / 2, y)
+    const { x, y } = flatCenter(orient(square, g.flip), layout().board.width)
+    await touch(x, y)
     g.choose(square)
   }
   await touch(175, 10)

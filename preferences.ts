@@ -3,6 +3,7 @@ import { isBlitzControl, type BlitzControl } from './fics-game.ts'
 export type Preferences = {
   mode: 'otb' | 'fics'
   control: BlitzControl
+  desk: boolean
   flat: boolean
   battle: boolean
   flip: boolean
@@ -11,7 +12,7 @@ export type Preferences = {
 }
 
 export const defaults: Preferences = {
-  mode: 'otb', control: '3+2', flat: false, battle: true, flip: false, depth: 2, localMode: '2P',
+  mode: 'otb', control: '3+2', desk: false, flat: false, battle: true, flip: false, depth: 2, localMode: '2P',
 }
 
 export function readPreferences(cookie: string): Preferences {
@@ -22,6 +23,7 @@ export function readPreferences(cookie: string): Preferences {
     return {
       mode: value.mode === 'fics' ? 'fics' : 'otb',
       control: isBlitzControl(value.control) ? value.control : defaults.control,
+      desk: value.desk === true,
       flat: value.flat === true,
       battle: value.battle !== false,
       flip: value.flip === true,

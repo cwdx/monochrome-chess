@@ -4,6 +4,7 @@ import { W, H, project } from './projection.ts'
 // A narrow plinth below courses of dressed stone. The light pavements
 // and stepped moulding keep the strongest blacks on the figures and board.
 function wall(s: Surface) {
+  const W = s.width
   s.bits.fill(P)
   for (let j = 0; j < 5; j++) {
     const y = 26 + j * 10
@@ -27,22 +28,22 @@ function floor(s: Surface, u: number, v: number, span: number, c: number) {
     [u + span, v + span],
     [u, v + span],
   ].flatMap(([a, b]) => {
-    const { x, y } = project(a, b)
+    const { x, y } = project(a, b, s)
     return [Math.round(x), Math.round(y)]
   })
   s.shape(c, ...points)
 }
 
-export function courtyard() {
-  const s = new Surface(W, H)
+export function courtyard(width = W, height = H) {
+  const s = new Surface(width, height)
   wall(s)
   // A double black rule around the outer paving.
   for (const side of [-1, 1]) {
-    const x = (v: number) => project(4 + side * 5.5, v).x
-    const y = project(0, -1.5).y
-    s.line(K, x(-1.5) - 4 * side, y - 4, x(8), H)
-    s.line(K, x(-1.5) + 4 * side, y - 4, x(8) + 4 * side, H)
-    s.line(K, x(-1.5) + 4 * side, y - 4, W / 2, y - 4)
+    const x = (v: number) => project(4 + side * 5.5, v, s).x
+    const y = project(0, -1.5, s).y
+    s.line(K, x(-1.5) - 4 * side, y - 4, x(8), height)
+    s.line(K, x(-1.5) + 4 * side, y - 4, x(8) + 4 * side, height)
+    s.line(K, x(-1.5) + 4 * side, y - 4, width / 2, y - 4)
   }
   // Inlay around the playing field shares the board's vanishing point.
   for (let j = -3; j <= 16; j++) {

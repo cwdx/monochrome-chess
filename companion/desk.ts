@@ -5,6 +5,7 @@ import { FicsGame, type BlitzControl } from '../fics-game.ts'
 import { clean, isLive, resolveMove, seekTime, type Choice } from './commands.ts'
 import { receive, type Activity } from './stream.ts'
 import { Study, opening } from './study.ts'
+import { minDeskHeight } from '../layout.ts'
 import { Panel, specification, type Action, type AudioSettings, type Line, type PanelState } from './panel.ts'
 
 export type Port = {
@@ -56,6 +57,7 @@ export class Desk {
     if (!next.actions.some(([, action]) => action.startsWith('choice:'))) this.choices = []
     else this.choiceBoard = revision(this.board)
     if (!next.variation) this.proposed = undefined
+    this.cancelPress()
     this.current = next
     this.state.focus = -1
     this.state.page = 0
@@ -71,7 +73,7 @@ export class Desk {
   voiceSetup(gpu?: boolean) {
     if (gpu === undefined && !this.setup) return
     this.setup = gpu === undefined ? undefined : line('Voice setup',
-      'Download Parakeet from Hugging Face? Audio stays on this device. Questions and positions go to Eve on Vercel.',
+      'Download Parakeet from Hugging Face? Audio stays on this device. Questions and positions go to Vercel.',
       gpu ? [['CPU 670 MB','cpu-model'],['GPU 1.26 GB','gpu-model'],['Cancel','stop-mic']] :
         [['Load 670 MB','cpu-model'],['Cancel','stop-mic']])
     this.state.focus = -1
@@ -79,7 +81,7 @@ export class Desk {
     this.announce()
   }
 
-  private reply(body: string, actions: Action[] = [], title = 'Eve', extra: Partial<Line> = {}) {
+  private reply(body: string, actions: Action[] = [], title = 'Chess Desk', extra: Partial<Line> = {}) {
     const answer = { ...line(title, body, actions), ...extra }
     this.log.push(answer)
     if (this.log.length > 40) this.log.splice(0, this.log.length - 40)
@@ -108,9 +110,10 @@ export class Desk {
     const live = isLive(this.port.game())
     this.show(live ? line('Live Blitz', 'Moves and controls only. Coaching resumes after the game.',
       [['Flip','flip'], ['Moves','record'], ['Lobby','lobby'], ['Cancel','cancel']]) :
-      { ...line('Chess companion', 'Play e4, ask about the position or start a lesson.',
+      { ...line('Chess companion', 'Type a move or ask about the position.',
         [['Hint','hint'],['Review','review'],['Study','study'],['History','history']]),
-        footer: 'Mic for one move  ·  Listen hands-free  ·  Up for history' })
+        intro: this.port.game().pos.turn === 'white' ? 'White to move' : 'Black to move',
+        footer: 'Mic for one move  ·  Listen hands-free' })
   }
 
   changed() {
@@ -141,8 +144,12 @@ export class Desk {
       ? Math.floor((now - this.state.blinkAt)/530) : 0
   }
 
-  draw(visible: number) {
-    this.panel.paint(specification(this.setup ?? this.current), this.setup ? { ...this.state, busy:false } : this.state, visible)
+  draw(width: number, height = minDeskHeight) {
+    if (this.panel.width !== width || this.panel.height !== height) this.panel = new Panel(width, height)
+    const current = this.setup ?? this.current
+    const end = this.log.length - Number(current === this.log.at(-1)) - Number(!!current.question || this.state.busy)
+    const history = this.setup || this.study || this.cursor < this.log.length ? [] : this.log.slice(0, Math.max(0, end))
+    this.panel.paint(specification(current), this.setup ? { ...this.state, busy:false } : this.state, Date.now(), history)
     return this.panel
   }
 
@@ -221,11 +228,35 @@ export class Desk {
     }
   }
 
+  pressing?: string
+
+  cancelPress() {
+    this.pressing = this.state.pressed = undefined
+  }
+
+  pointer(x: number, y: number, action: 'press' | 'move' | 'release') {
+    if (action !== 'press' && !this.pressing) return
+    const id = this.panel.hit(x,y)
+    if (action === 'press') {
+      if (id === 'focus' || id === 'graph') return this.click(x,y)
+      this.pressing = id
+    }
+    const pressed = this.pressing === id ? id : undefined
+    if (action === 'release') {
+      this.cancelPress()
+      if (pressed) this.action(pressed)
+    } else {
+      if (pressed === this.state.pressed) return
+      this.state.pressed = pressed
+    }
+    this.port.draw()
+  }
+
   click(x: number, y: number) {
     const id = this.panel.hit(x,y)
     if (id === 'focus') {
       this.state.focus = -1
-      this.port.post({ type:'caret', index:this.panel.caretAt(x) })
+      this.port.post({ type:'focus' })
     } else if (id === 'graph' && this.study?.kind === 'Review') {
       const hit = this.panel.hits.find(h => h.id === id)!
       this.study.go(Math.floor((x-hit.x)/hit.w*this.study.scores.length))
@@ -234,6 +265,11 @@ export class Desk {
   }
 
   action(id: string) {
+    if (id === 'close') return this.toggle(false)
+    if (id.startsWith('example:')) {
+      if (!this.state.draft) this.port.post({type:'compose', text:id.slice(8)})
+      return
+    }
     if (id === 'stop-mic' || id === 'cpu-model' || id === 'gpu-model') {
       if (!this.setup && id !== 'stop-mic') return
       this.voiceSetup()
@@ -442,13 +478,13 @@ export class Desk {
       if (!actions.length && !this.study) actions.push(['Hint','hint'], ['Review','review'], ['History','history'])
       actions.push(['Back','home'])
       const variation = this.proposed?.line
-      return this.reply(reply.slice(0,400), actions, 'Eve', {
+      return this.reply(reply.slice(0,400), actions, 'Chess Desk', {
         question, activity, variation,
-        title: variation && activity?.stage === 'checked' ? 'study_position  ✓' : 'Eve',
+        title: variation && activity?.stage === 'checked' ? 'study_position  ✓' : 'Chess Desk',
       })
     } catch (error) {
       if (!request.signal.aborted) this.reply(error instanceof Error && error.message === 'busy' ?
-        'Too many questions. Try again in a minute.' : 'Eve is unavailable. Moves and local study still work.', studyActions)
+        'Too many questions. Try again in a minute.' : 'Chess Desk is unavailable. Moves and local study still work.', studyActions)
     } finally {
       if (this.request === request) {
         this.request = undefined

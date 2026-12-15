@@ -9,6 +9,8 @@ import { Desk } from './companion/desk.ts'
 import { resolveMove, seekTime } from './companion/commands.ts'
 import { opening, Study } from './companion/study.ts'
 import { validateSpec } from '@json-render/core'
+import { editorLine } from './companion/editor.ts'
+import { editorBounds } from './layout.ts'
 import { specification } from './companion/panel.ts'
 import coach from './agent/channels/chess.ts'
 import inspect from './agent/tools/study_position.ts'
@@ -142,7 +144,7 @@ test('TUI adapter evaluates json-render nodes and maps buttons in portrait and l
   assert.equal(validateSpec(spec).valid,true)
   for (const visible of [418,640]) {
     const panel = desk.draw(visible)
-    assert.equal(panel.hit((640-visible)/2+22,103),'hint')
+    assert.equal(panel.hit(22,103),'hint')
     assert.ok(panel.bits.every(bit=>bit===0 || bit===1))
   }
 })
@@ -162,15 +164,15 @@ test('Eve channel rejects untrusted calls and validates FEN before starting a se
   assert.ok(execute({fen:INITIAL_FEN,line:['e4']}).legal.includes('c5'))
 })
 
-test('bitmap speech typography normalizes nonbreaking hyphens and spaces without duplicate Eve titles', () => {
+test('bitmap speech typography normalizes nonbreaking hyphens and spaces without duplicate Chess Desk titles', () => {
   const {desk} = fixture()
   const render = (title: string, body: string) => {
     const panel = desk.panel
-    panel.paint(specification({ title, body, actions: [] }), desk.state, 640)
+    panel.paint(specification({ title, body, actions: [] }), desk.state, 0)
     return panel.bits.slice()
   }
-  assert.deepEqual(render('Eve','Well‑known line'), render('Eve','Well-known line'))
-  assert.notDeepEqual(render('Eve','e4'), render('Eve Eve','e4'))
+  assert.deepEqual(render('Chess Desk','Well‑known line'), render('Chess Desk','Well-known line'))
+  assert.notDeepEqual(render('Chess Desk','e4'), render('Chess Desk Chess Desk','e4'))
 })
 
 test('Eve streams only allowlisted tool facts and recovers a checked line from a matching board', async () => {
@@ -225,29 +227,30 @@ test('chunked NDJSON renders a clickable variation without moving the game and d
 
 test('the dark editor blinks only while focused, preserves long selection offsets and has contiguous targets', () => {
   const {desk} = fixture()
-  const panel = desk.panel
+  const panel = desk.draw(418)
   const state = desk.state
-  const spec = specification({title:'Eve',body:'Hello',actions:[['A','a'],['B','b'],['C','c']]})
+  const caret = (x:number) => editorLine(state.draft, state.end, editorBounds(panel).width).caretAt(x)
+  const spec = specification({title:'Chess Desk',body:'Hello',actions:[['A','a'],['B','b'],['C','c']]})
   Object.assign(state,{draft:'Nf3',focused:true,start:1,end:1,blinkAt:0})
-  panel.paint(spec,state,418,0)
+  panel.paint(spec,state,0)
   const on = panel.bits.slice()
-  assert.ok(on.reduce((s,b)=>s+b,0)<on.length/4)
-  assert.equal(panel.caretAt(135),0)
-  assert.equal(panel.caretAt(145),1)
-  for (let x=111;x<529;x++) {
+  assert.ok(on.slice(418*22,418*93).reduce((s,b)=>s+b,0)<418*71/4)
+  assert.equal(caret(24),0)
+  assert.equal(caret(34),1)
+  for (let x=0;x<418;x++) {
     assert.ok(panel.hit(x,108))
     assert.ok(panel.hit(x,139))
   }
-  panel.paint(spec,state,418,550)
+  panel.paint(spec,state,550)
   assert.notDeepEqual(on,panel.bits)
   Object.assign(state,{draft:'a'.repeat(400),start:400,end:400})
-  panel.paint(spec,state,418,0)
-  assert.equal(panel.caretAt(364),400)
-  assert.ok(panel.caretAt(135)>300)
+  panel.paint(spec,state,0)
+  assert.equal(caret(220),400)
+  assert.ok(caret(24)>300)
   state.focused = false
-  panel.paint(spec,state,418,0)
+  panel.paint(spec,state,0)
   const blurred = panel.bits.slice()
-  panel.paint(spec,state,418,550)
+  panel.paint(spec,state,550)
   assert.deepEqual(blurred,panel.bits)
 })
 
@@ -258,9 +261,30 @@ test('model downloads only start through the setup controls and Escape restores 
   assert.ok(desk.draw(418).hits.some(h=>h.id==='gpu-model'))
   desk.key('escape')
   assert.equal(events.at(-1)?.type,'stop-mic')
-  assert.equal(desk.draw(418).hit(135,108),'hint')
+  assert.equal(desk.draw(418).hit(24,108),'hint')
   assert.ok(!events.some(e=>e.type==='download'))
   desk.voiceSetup(false)
   desk.action('cpu-model')
   assert.deepEqual(events.at(-1),{type:'download',cpu:true})
+})
+
+test('Chess Desk presses cancel on drag out and examples only fill the editor', () => {
+  const {desk,events,g} = fixture()
+  const panel = desk.draw(320,480)
+  const sound = panel.hits.find(h => h.id === 'sound')!
+  desk.pointer(sound.x+10, sound.y+10, 'press')
+  assert.equal(desk.state.pressed,'sound')
+  desk.pointer(-1, sound.y+10, 'move')
+  desk.pointer(-1, sound.y+10, 'release')
+  assert.equal(desk.state.sounds,true)
+  assert.equal(desk.pressing,undefined)
+  desk.pointer(sound.x+10, sound.y+10, 'press')
+  desk.pointer(sound.x+10, sound.y+10, 'release')
+  assert.equal(desk.state.sounds,false)
+  const sample = panel.hits.find(h=>h.id === 'example:Flip board')!
+  desk.click(sample.x+5,sample.y+5)
+  assert.deepEqual(events.at(-1),{type:'compose',text:'Flip board'})
+  assert.equal(g.flip,false)
+  desk.click(12,10)
+  assert.equal(desk.open,false)
 })

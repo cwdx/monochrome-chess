@@ -1,5 +1,5 @@
 import { Surface, K, P, MID, LIGHT, HATCH } from './ink.ts'
-import { H, W } from './projection.ts'
+import { H } from './projection.ts'
 
 // The two margins of the flat board are miniature views of opposing keeps.
 // Paint both from the outer edge in, then reflect the moonlit one.
@@ -140,7 +140,9 @@ function fir(s: Surface, x: number, y: number, h: number, roll: (n: number) => n
   }
 }
 
-export function landscape(out: Surface, width: number, night: boolean) {
+export function landscape(out: Surface, margin: number, night: boolean) {
+  const width = Math.max(margin, 108)
+  const crop = (width-margin)>>1
   const s = new Surface(width, H)
   let seed = night ? 23 : 77
   const roll = (n: number) => (seed = (seed * 16807) % 2147483647) % n
@@ -225,5 +227,5 @@ export function landscape(out: Surface, width: number, night: boolean) {
     if (x % 5 === 0) fir(s, x, H - height + 3, roll(17) + 3, roll)
   }
   for (let y = 22; y < H; y++)
-    for (let x = 0; x < width; x++) out.dot(night ? W - x - 1 : x, y, s.bits[y * width + x])
+    for (let x = 0; x < margin; x++) out.dot(night ? out.width - x - 1 : x, y, s.bits[y * width + x + crop])
 }
