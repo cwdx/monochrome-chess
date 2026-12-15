@@ -47,6 +47,7 @@ export type Choice = { move: NormalMove; label: string }
 // or promotion is a question if more than one legal move matches.
 export function resolveMove(g: Game, input: string): Choice[] | undefined {
   let value = clean(input).replace(/^(?:play |move |premove |go |the )+/, '')
+    .replace(/^light (to |takes |x )(?=[a-h])/, "knight $1")
     .replace(/\b(knight|rook|queen|bishop|king|pawn) 2 (?=[a-h])/, '$1 to ')
     .replace(/\b([a-z]+) (?=[1-8])/g, (_, w) => Object.hasOwn(files, w) ? files[w] : w + ' ')
     .replace(/\b([a-h]) (?:to|too)$/, '$12')

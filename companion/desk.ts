@@ -86,7 +86,7 @@ export class Desk {
     this.choices = []
     const live = isLive(this.port.game())
     this.show(live ? line('Live Blitz', 'Moves and controls only. Coaching resumes after the game.',
-      [['Flip','flip'], ['Moves','record'], ['Lobby','lobby'], ['History','history']]) :
+      [['Flip','flip'], ['Moves','record'], ['Lobby','lobby'], ['Cancel','cancel']]) :
       line('Chess companion', 'Type e4 or ask a question. Mic takes one turn. Listen stays on. Up for history.',
         [['Hint','hint'],['Review','review'],['Study','study'],['History','history']]))
   }
@@ -125,7 +125,8 @@ export class Desk {
 
   key(key: string) {
     if (key === 'escape') {
-      if (this.study) this.home()
+      if (this.port.game().premove) this.submit('cancel')
+      else if (this.study) this.home()
       else this.toggle(false)
     } else if (key === 'up' || key === 'down') this.history(key === 'up' ? -1 : 1)
     else if (key === 'tab' || key === 'left' || key === 'right') {
@@ -139,6 +140,7 @@ export class Desk {
   private history(delta: number) {
     if (isLive(this.port.game())) return this.home()
     if (!this.log.length) return this.show(line('History', 'No messages yet.', [['Back','home']]))
+    this.stop()
     this.study = undefined
     this.cursor = Math.max(0, Math.min(this.log.length - 1, this.cursor + delta))
     const item = this.log[this.cursor]
@@ -204,6 +206,7 @@ export class Desk {
     else if (id === 'earlier' || id === 'later') this.history(id === 'earlier' ? -1 : 1)
     else if (id === 'record' || id === 'lobby') this.port.command(id === 'record' ? 'h' : 'g')
     else if (id === 'flip') this.port.command('f')
+    else if (id === 'cancel') this.submit('cancel')
     else if (id.startsWith('choice:')) {
       const entry = this.choices[Number(id.slice(7))]
       if (entry && revision(this.board) === this.choiceBoard) this.play(entry)
@@ -268,14 +271,14 @@ export class Desk {
     this.stop()
     this.state.draft = ''
     this.port.post({ type: 'clear-input' })
-    const spoken = clean(input)
-    const byName = this.choices.filter(c => c.move.promotion === spoken || c.label.toLowerCase() === spoken)
+    const value = clean(input)
+    const byName = this.choices.filter(c => c.move.promotion === value || c.label.toLowerCase() === value)
     if (byName.length === 1 && revision(this.board) === this.choiceBoard) return this.play(byName[0])
     this.choices = []
     this.log.push(line('You', input))
     if (this.log.length > 40) this.log.shift()
     const g = this.port.game()
-    const value = spoken
+    if (value === 'stop listening') { this.port.post({type:'stop-mic'}); return }
     const time = seekTime(input)
     if (time) {
       if (g instanceof FicsGame && (g.phase === 'playing' || g.phase === 'seeking')) return this.reply('A game or search is active.')
@@ -299,8 +302,11 @@ export class Desk {
       if (this.state[audio] !== value.endsWith('on')) this.action(audio === 'speech' ? 'speech' : 'sound')
       return this.reply(value)
     }
-    if (value === 'cancel' || value === 'cancel premove') { this.port.command('escape'); return this.home() }
-    if (g.promotion && /^(queen|rook|bishop|knight)$/.test(value)) return this.port.command(value === 'knight' ? 'n' : value[0])
+    if (value === 'cancel' || value === 'cancel premove' || value === 'cancel search') { this.port.command('escape'); return this.home() }
+    if (g.promotion) {
+      if (/^(queen|rook|bishop|knight|[qrbn])$/.test(value)) return this.port.command(value === 'knight' ? 'n' : value[0])
+      return this.reply('Choose queen, rook, bishop or knight, or cancel.')
+    }
     const choices = resolveMove(this.board, input)
     if (choices) {
       if (!choices.length) return this.reply('No matching move. Try a source and destination, like e2 e4.')
@@ -346,7 +352,7 @@ export class Desk {
       if (request.signal.aborted || isLive(this.port.game()) || this.board !== g || revision(g) !== at) return
       if (typeof reply !== 'string' || !reply) throw new Error()
       const actions: Action[] = []
-      if (panel === 'move' && typeof san === 'string' && !this.study && g.mode !== 'FICS') {
+      if (panel === 'move' && typeof san === 'string' && !this.study && g.mode !== 'FICS' && g.canSelect() && !(g.mode === 'CPU' && g.pos.turn === 'black')) {
         const possible = resolveMove(g, san)
         if (possible?.length === 1) {
           this.choices = possible
@@ -367,6 +373,7 @@ export class Desk {
     if (isLive(this.port.game()) || this.study || typeof question !== 'string' || !question.trim() || question.length > 400)
       return { error: 'Ask a short question about the local game.' }
     this.toggle(true)
+    this.log.push(line('You', question))
     const answer = await this.ask(question)
     return answer ? { answer } : { error: 'No answer available.' }
   }
@@ -378,7 +385,7 @@ export class Desk {
     if (name === 'chess_view' && ['2d','3d','flip'].includes(String(args.view))) {
       this.port.command(args.view === 'flip' ? 'f' : args.view === '2d' ? '2' : '3')
     } else if (name === 'chess_move' && typeof args.move === 'string' && args.move.length <= 40) {
-      if (this.study || g.mode === 'FICS' || g.status() || (g.mode === 'CPU' && g.pos.turn === 'black')) return {error:'Cannot move now.'}
+      if (this.study || g.promotion || g.mode === 'FICS' || g.status() || (g.mode === 'CPU' && g.pos.turn === 'black')) return {error:'Cannot move now.'}
       if (args.position !== fen(g)) return { error: 'Read the current position first.' }
       const options = resolveMove(g, args.move)
       if (options?.length !== 1) return { error: 'Illegal or ambiguous move.', choices: options?.map(c => c.label) }

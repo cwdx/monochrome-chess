@@ -103,7 +103,10 @@ async function play() {
     event.returnValue = ''
   }
   worker.onmessage = ({ data }) => {
-    if (data.type === 'expanded') {
+    if (data.type === 'ready') {
+      if (new URLSearchParams(location.search).get('eve') === '1') send('toggle')
+      void registerChessTools(worker).catch(error => console.warn('WebMCP unavailable', error))
+    } else if (data.type === 'expanded') {
       height = data.value ? H + panelHeight : H
       crop(visible)
       toggle.setAttribute('aria-expanded', String(data.value))
@@ -120,6 +123,7 @@ async function play() {
       if (data.speak) audio.say(data.text)
     } else if (data.type === 'audio') audio.configure(data)
     else if (data.type === 'sound') audio.play(data.name)
+    else if (data.type === 'stop-mic') voice.stop()
     else if (data.type === 'microphone') void voice.start(data.continuous)
     else if (data.type === 'focus') focus()
     else if (data.type === 'clear-input') entry.value = ''
@@ -145,7 +149,6 @@ async function play() {
   const flat = view === '2d' || (view !== '3d' && saved.flat)
   const portrait = matchMedia('(max-width: 639px) and (max-aspect-ratio: 1/1)')
   worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows, flat, portrait: portrait.matches, saved, recovery, audio: audio.settings })
-  void registerChessTools(worker).catch(error => console.warn('WebMCP unavailable', error))
   const checkNetwork = () => worker.postMessage({ type: 'network', online: navigator.onLine })
   window.addEventListener('online', checkNetwork)
   window.addEventListener('offline', checkNetwork)

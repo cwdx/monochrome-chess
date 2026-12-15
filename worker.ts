@@ -329,4 +329,5 @@ async function run(columns: number, rows: number, flat: boolean, saved: Preferen
   }, audio)
   showBoard()
   if (online) connect()
+  self.postMessage({ type: 'ready' })
 }
