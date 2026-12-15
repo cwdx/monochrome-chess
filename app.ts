@@ -4,7 +4,7 @@ import { sequence, type Sequence } from './animation.ts'
 import { H, W, center, flatHit, hit, orient } from './projection.ts'
 import { Scene } from './scene.ts'
 import { MenuBar } from './menu.ts'
-import type { FicsGame } from './fics.ts'
+import { FicsGame } from './fics-game.ts'
 
 function viewport(f: Frame) {
   const { columns, rows } = f.rect
@@ -14,7 +14,8 @@ function viewport(f: Frame) {
   return { x: (columns - w) >> 1, y: (rows - h) >> 1, columns: w, rows: h }
 }
 
-export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void, fics?: FicsGame) {
+export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void) {
+  const fics = g instanceof FicsGame ? g : undefined
   const scene = new Scene(),
     menu = new MenuBar()
   const rgba = new Uint8Array(W * H * 4)
@@ -257,10 +258,10 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   }
 }
 
-export function start(flat = false, onCrop?: (width: number) => void, fics?: FicsGame) {
-  const g = fics ?? new Game()
+export function start(flat = false, onCrop?: (width: number) => void, g = new Game()) {
+  const fics = g instanceof FicsGame ? g : undefined
   g.flat = flat
-  const opts = options(g, undefined, onCrop, fics)
+  const opts = options(g, undefined, onCrop)
   const app = runApp(opts)
   const timer = setInterval(app.redraw, fics ? 250 : 15000)
   opts.bindQuit(app.stop)

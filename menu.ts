@@ -53,7 +53,7 @@ function menus(g: Game, compact: boolean) {
     },
   ]
   if (g.mode === 'FICS') {
-    items[1].items = [['Find 5+0 game', 'o'], ['Move Record', 'h']]
+    items[1].items = [['Find opponent', 'o'], ['Move Record', 'h']]
     items[2].items[0] = ['Resign…', 'r']
     items[3].items = items[3].items.slice(2)
     items.pop()
@@ -228,7 +228,7 @@ export class MenuBar {
         for (let i = Math.max(0, count - 10); i < count; i++)
           lines.push(i + 1 + '.       ' + g.history[i * 2].san + '        ' + (g.history[i * 2 + 1]?.san ?? ''))
       }
-      if (!record && g.mode === 'FICS') lines.splice(2, 3, 'O  Find 5+0 game     Esc  Cancel seek', 'R  Resign     F  Flip     H  Move record', '2 / 3 / V  View    B  Battles    Q  Quit')
+      if (!record && g.mode === 'FICS') lines.splice(2, 3, 'O  Find opponent     Esc  Cancel seek', 'R  Resign     F  Flip     H  Move record', '2 / 3 / V  View    B  Battles    Q  Quit')
       lines.forEach((line, i) => label(s, x + 25, y + 43 + i * 17, line))
       add(233, 88, 'OK', 'escape')
     }

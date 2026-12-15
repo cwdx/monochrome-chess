@@ -4,6 +4,7 @@ import '@wterm/dom/src/terminal.css'
 import { GhosttyCore } from '@wterm/ghostty'
 import wasmPath from '@wterm/ghostty/ghostty-vt.wasm?url'
 import { W, H } from './projection.ts'
+import { blitzControls, isBlitzControl, type FicsGame } from './fics-game.ts'
 
 const screen = document.querySelector('main')!
 function crop(width: number) {
@@ -32,9 +33,55 @@ async function play() {
   })
   await term.init()
   host.querySelector('textarea')!.inputMode = 'none'
+  const otb = document.querySelector<HTMLButtonElement>('#otb-mode')!
+  const live = document.querySelector<HTMLButtonElement>('#fics-mode')!
+  const control = document.querySelector<HTMLSelectElement>('#time-control')!
+  const controls = document.querySelector<HTMLElement>('#live-controls')!
+  const find = document.querySelector<HTMLButtonElement>('#find-opponent')!
+  const resign = document.querySelector<HTMLButtonElement>('#resign-game')!
+  const status = document.querySelector<HTMLOutputElement>('#live-status')!
+  let mode: 'otb' | 'fics' = 'otb'
+  let phase: FicsGame['phase'] = 'offline'
+  for (const value of blitzControls) control.add(new Option(value, value, value === '5+0', value === '5+0'))
+  function setMode(next: typeof mode) {
+    if (next === mode || (phase === 'playing' && !confirm('Leave the active FICS game?'))) return
+    otb.disabled = live.disabled = true
+    worker.postMessage({ type: 'mode', value: next })
+  }
+  function action(value: 'find' | 'cancel' | 'resign' | 'control') {
+    if (isBlitzControl(control.value)) worker.postMessage({ type: 'fics', action: value, control: control.value })
+  }
+  otb.onclick = () => setMode('otb')
+  live.onclick = () => setMode('fics')
+  find.onclick = () => action(phase === 'seeking' ? 'cancel' : 'find')
+  control.onchange = () => action('control')
+  resign.onclick = () => { if (confirm('Resign this FICS game?')) action('resign') }
   worker.onmessage = ({ data }) => {
     if (data.type === 'crop') crop(data.width)
-    else term.write(data)
+    else if (data.type === 'mode-ready') {
+      mode = data.mode
+      otb.disabled = live.disabled = false
+      controls.hidden = mode !== 'fics'
+      otb.setAttribute('aria-pressed', String(mode === 'otb'))
+      live.setAttribute('aria-pressed', String(mode === 'fics'))
+      if (mode === 'otb') {
+        status.textContent = ''
+        phase = 'offline'
+      }
+      term.focus()
+    } else if (data.type === 'fics-state' && mode === 'fics') {
+      phase = data.phase
+      const message = data.message || 'Your move'
+      if (status.textContent !== message) status.textContent = message
+      const playing = phase === 'playing'
+      const connecting = phase === 'connecting'
+      const seeking = phase === 'seeking'
+      find.hidden = playing
+      find.disabled = connecting
+      find.textContent = seeking ? 'Cancel search' : 'Find opponent'
+      control.disabled = playing || connecting || seeking
+      resign.hidden = !playing
+    } else if (typeof data === 'string' || data instanceof Uint8Array) term.write(data)
   }
   worker.onerror = fail
   const flat = new URLSearchParams(location.search).get('view') === '2d'
