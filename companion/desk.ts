@@ -110,7 +110,7 @@ export class Desk {
       [['Flip','flip'], ['Moves','record'], ['Lobby','lobby'], ['Cancel','cancel']]) :
       { ...line('Chess companion', 'Play e4, ask about the position or start a lesson.',
         [['Hint','hint'],['Review','review'],['Study','study'],['History','history']]),
-        tool: 'Mic once   ·   Listen hands-free   ·   Up for history' })
+        footer: 'Mic for one move  ·  Listen hands-free  ·  Up for history' })
   }
 
   changed() {
@@ -147,6 +147,7 @@ export class Desk {
   }
 
   stop() {
+    if (this.state.busy && this.current.activity) this.current.activity = undefined
     this.request?.abort()
     this.request = undefined
     this.state.busy = false
@@ -399,7 +400,7 @@ export class Desk {
     const at = revision(g)
     const request = this.request = new AbortController()
     this.state.busy = true
-    const pending: Line = { ...line('You', question), activity: {stage:'connecting'} }
+    const pending: Line = { ...line('Chess companion', 'You   ' + question), activity: {stage:'connecting'} }
     this.show(pending)
     let activity: Activity | undefined
     const previous = g.history.at(-1)
@@ -431,7 +432,7 @@ export class Desk {
         }
       } else if (['review','hint','puzzle','lesson','opening','settings'].includes(panel)) actions.push([panel[0].toUpperCase() + panel.slice(1), panel])
       this.proposed = undefined
-      if (!this.study && Array.isArray(continuation) && continuation.length >= 2 && continuation.length <= 6 &&
+      if (!this.study && Array.isArray(continuation) && continuation.length >= 1 && continuation.length <= 6 &&
           continuation.every(m => typeof m === 'string' && /^[a-hKQRBN0-8Ox=+#-]{2,10}$/.test(m))) {
         // Replay every ply on an isolated board. Discard the entire strip on
         // a single illegal SAN, leaving the prose and valid buttons intact.
@@ -442,14 +443,14 @@ export class Desk {
       actions.push(['Back','home'])
       const variation = this.proposed?.line
       return this.reply(reply.slice(0,400), actions, 'Eve', {
-        question: variation && activity ? undefined : question, activity, variation,
+        question, activity, variation,
         title: variation && activity?.stage === 'checked' ? 'Study position  ✓' : 'Eve',
       })
     } catch (error) {
       if (!request.signal.aborted) this.reply(error instanceof Error && error.message === 'busy' ?
         'Too many questions. Try again in a minute.' : 'Eve is unavailable. Moves and local study still work.', studyActions)
     } finally {
-      if (this.request === request) { this.stop(); this.port.draw() }
+      if (this.request === request) { this.request = undefined; this.state.busy = false; this.port.draw() }
     }
   }
 
@@ -474,10 +475,17 @@ export class Desk {
       const options = resolveMove(g, args.move)
       if (options?.length !== 1) return { error: 'Illegal or ambiguous move.', choices: options?.map(c => c.label) }
       this.play(options[0])
+      if (this.open) {
+        this.current.tool = 'WebMCP   ·   Played ' + options[0].label
+        this.port.draw()
+      }
     } else if (name === 'chess_study' && typeof args.topic === 'string' && ['review','opening','hint','lesson','puzzle','home'].includes(args.topic)) {
       this.toggle(true)
       this.action(args.topic)
-      if (!this.current.graph) this.current.tool = 'WebMCP   ·   Chess study'
+      if (!this.current.graph) {
+        this.current.footer = undefined
+        this.current.tool = 'WebMCP   ·   Chess study'
+      }
       this.port.draw()
       return { message: this.current.body, position: fen(this.board) }
     } else if (name !== 'chess_position') return { error: 'Unknown request.' }

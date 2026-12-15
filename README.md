@@ -25,21 +25,21 @@ Click a piece and a marked destination, drag between them, or use the arrow keys
 
 ## Eve in the browser
 
-[Open the board with Eve](https://monochrome-chess.vercel.app/?view=2d&eve=1), click **Eve** in the menu bar or press **/**. The console is drawn into the board's Kitty image by the same TUI. Type a move or question and press Return. Up and Down browse the conversation. Tab cycles through the current actions. Page Down pages through long replies. Escape leaves a study or closes the console.
+[Open the board with Eve](https://monochrome-chess.vercel.app/?view=2d&eve=1), click **Eve** in the menu bar or press **/**. The console is drawn into the board's Kitty image by the same TUI. Click the dark input line to position the blinking caret, then type a move or question and press Return. Up and Down browse the conversation. Tab cycles through the current actions. Page Down pages through long replies. Escape stops a pending reply, leaves a study or closes the console. Click the review graph to jump to a move.
 
 - Play with **e4**, **g1f3**, **knight takes c6**, **castle queenside** or **a8=N**. Choose the origin or promotion when prompted.
 - Try **play against me**, **two players**, **flip board**, **2D**, **3D**, **undo**, **sound off**, **find 2+1** or **cancel search**. A search posts an unrated FICS seek. Coaching and WebMCP are disabled during Live Blitz. Direct commands still use FICS confirmation and premove rules.
 - **Hint** searches two plies. **Review** steps through the game and shows a rough White-relative material and piece-placement graph. **Alternative** branches from before the displayed move. These are teaching aids, not tournament-strength evaluations.
 - **Study** includes a small opening book, an Open Sicilian walkthrough and three mate-in-one puzzles. Use **Return** to leave a study without changing the game.
 - **Mic** listens for one utterance. **Listen** keeps taking turns until stopped, the console closes or the tab is hidden. Hold **Ctrl+Space** to talk after model setup. **Voice** reads replies using the browser's speech service. **Sound** controls locally synthesized effects. These two preferences persist in a cookie.
-- The optional [NVIDIA Parakeet TDT v3 ONNX conversion](https://huggingface.co/ysdede/parakeet-tdt-0.6b-v3-onnx) by ysdede (CC BY 4.0) downloads on first use. Allow about 670 MB for mobile/WASM or 1.26 GB for desktop WebGPU FP16, plus runtime memory. IndexedDB caches the model where available. Use HTTPS or localhost. Recognition runs in a dedicated worker. Only finalized phrases can submit a move.
+- The optional [NVIDIA Parakeet TDT v3 ONNX conversion](https://huggingface.co/ysdede/parakeet-tdt-0.6b-v3-onnx) by ysdede (CC BY 4.0) downloads on first use. Allow about 670 MB for mobile/WASM or 1.26 GB for desktop WebGPU FP16, plus runtime memory. Eve asks before fetching missing model files. Compatible desktops can choose the smaller CPU model too. The worker fetches the model files and Vercel-hosted ONNX runtime in parallel. Opening Eve warms an existing IndexedDB cache after the first setup. Background warmup never downloads weights or opens the mic. Private browsing or low storage may prevent caching. Use HTTPS or localhost. Recognition runs in a dedicated worker. Only finalized phrases can submit a move.
 - Moves and study controls are local. Conversation sends text, board position, recent moves and a shallow alternative to the Eve service on Vercel. Raw mic audio stays on the device. Only enable continuous listening where you are comfortable sending unrecognized commands as questions. The optional browser read-aloud service can use an online voice.
 
 ### Agent and browser tools
 
 The Vite plugin mounts the Eve service at `/eve/v1`. The public chess channel accepts a bounded JSON request at `/eve/v1/chess/ask` and validates a structured reply. GPT-OSS 20B runs on AI Gateway with Qwen3.5 Flash as fallback. Vercel supplies project OIDC. For local chat, provide Gateway credentials to the development server (for example, export `AI_GATEWAY_API_KEY` before `npm run dev`). Static builds without the agent still support board controls and local study. Gateway and workflow usage can incur costs. The burst guard is per instance, not a global spending cap.
 
-Eve can inspect a copy with `study_position`. The client resolves suggested moves against chessops and displays a button for the player. A small renderer maps `@json-render/core` specs onto the same one-bit framebuffer as the game. The prebuilt terminal adapter currently targets an older version of `tui`.
+Eve can inspect a copy with `study_position`. The browser requests NDJSON for progress, tool activity and the final reply. Plain JSON is also supported. The client checks suggestions against chessops. Click a move in a generated line to explore on a copy, then use Return to go back. Only the explicit Play button commits a suggestion. A small renderer maps `@json-render/core` specs onto the same one-bit framebuffer as the game. The prebuilt terminal adapter currently targets an older version of `tui`.
 
 Browsers with WebMCP expose five tools through `document.modelContext` (or the older `navigator.modelContext`).
 
@@ -85,7 +85,8 @@ shows the number of distinct people advertising that unrated clock, not a count
 of everyone online or a guarantee that they'll accept. **Esc** cancels a search
 or premove; **R** opens the resign confirmation. On the opponent's turn you can
 select a piece or queue one premove. Tap two squares or drag a piece on either
-board; corner marks show capture targets, including conditional pawn diagonals.
+board. Corner marks show capture targets, including conditional pawn diagonals.
+Drops settle immediately. A live drop is a visual preview until FICS confirms it, and a rejection restores the last confirmed position.
 A premove only fires if the next server position
 makes it legal. **Q/R/B/N** choose a promotion (or use arrows and Return).
 

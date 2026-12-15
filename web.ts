@@ -89,7 +89,8 @@ async function play() {
       if (e.key === '/' || (e.key.toLowerCase() === 'e' && access.hidden)) {
         e.preventDefault()
         e.stopPropagation()
-        send('toggle')
+        if (access.hidden) send('toggle')
+        else focus()
       } else if (!access.hidden && (e.key === 'Escape' || e.key.length === 1 || e.key.startsWith('Arrow') || e.key === 'Enter')) {
         if ((e.target as Element).tagName === 'BUTTON' && e.key === 'Enter') return
         e.stopPropagation()

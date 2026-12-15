@@ -10,7 +10,7 @@ export const inputRight = (visible: number) => (W + visible) / 2 - 164
 export type Action = [label: string, value: string]
 export type Line = {
   title: string; body: string; actions: Action[]; graph?: number[]; index?: number
-  question?: string; activity?: Activity; variation?: string[]; tool?: string
+  question?: string; activity?: Activity; variation?: string[]; tool?: string; footer?: string
 }
 export type AudioSettings = { sounds: boolean; speech: boolean }
 export type PanelState = AudioSettings & {
@@ -31,6 +31,7 @@ export function specification(line: Line): Spec {
   if (line.question) add('prompt','Question',{ text: line.question })
   add('text','Transcript',{ title: line.title, body: line.body })
   if (line.activity || line.tool) add('tool','ToolCall',{ ...line.activity, tool: line.tool })
+  if (line.footer) add('footer','Footer',{text:line.footer})
   if (line.graph) add('graph','Evaluation',{ scores: line.graph, index: line.index })
   if (line.variation?.length) add('line','Variation',{ moves: line.variation, index: line.index })
   line.actions.forEach(([caption, command], i) => add('action' + i, 'Button', { caption, command }))
@@ -133,19 +134,20 @@ export class Panel extends Surface {
     }
     for (const y of [0,24,96,inputTop,159]) this.rect(left, y, visible, 1, P)
     for (const x of [left,right-1]) this.rect(x, 0, 1, panelHeight, P)
-    const tree = evaluateStaticSpec(spec, { hasComponent: name => ['Stack','Question','Transcript','Button','ToolCall','Evaluation','Variation'].includes(name) })
+    const tree = evaluateStaticSpec(spec, { hasComponent: name => ['Stack','Question','Transcript','Button','ToolCall','Footer','Evaluation','Variation'].includes(name) })
     if (tree.status !== 'ok' || tree.root?.status !== 'render') return
     const nodes = (tree.root.children ?? []).filter(c => c.status === 'render')
     const actions = nodes.filter(c => c.type === 'Button')
     const line = nodes.find(c => c.type === 'Variation')
     const call = nodes.find(c => c.type === 'ToolCall')
+    const footer = nodes.find(c => c.type === 'Footer')
     const graph = nodes.find(c => c.type === 'Evaluation')
     const prompt = nodes.find(c => c.type === 'Question')
     const reply = nodes.find(c => c.type === 'Transcript')!.props
     const busy = state.busy || state.preparing
     const phase = Math.floor(now / 125)
     const rows = wrap(String(reply.body), room)
-    const capacity = graph ? 2 : 4 - Number(!!prompt) - Number(!!line || busy || !!call)
+    const capacity = graph ? 2 : 4 - Number(!!prompt) - Number(!!line || busy || !!call || !!footer)
     this.pages = Math.max(1, Math.ceil(rows.length / capacity))
     const page = Math.min(state.page, this.pages-1)
     const more = this.pages > 1
@@ -163,7 +165,7 @@ export class Panel extends Surface {
     for (let y = 7; y <= 17; y += 2) this.rect(start,y,edge-start-6,1,P)
     if (more) button(edge,0,75,24,'More '+(page+1)+'/'+this.pages,'more')
     button(right-147,0,70,24, state.speech ? '✓ Voice' : 'Voice', 'speech')
-    button(right-77,0,76,24, state.sounds ? '✓ Sound' : 'Sound', 'sound')
+    button(right-77,0,77,24, state.sounds ? '✓ Sound' : 'Sound', 'sound')
 
     let y = 33
     if (prompt) {
@@ -206,12 +208,18 @@ export class Panel extends Surface {
       })
       this.rect(left+12+Math.floor((Number(graph.props.index)+0.5)*dx),63,2,28,P)
       hit(left+12,62,room,32,'graph')
+    } else if (footer) {
+      text(left+11,76,fit(glyphs(String(footer.props.text)),room))
     } else if (call) {
       const {stage, legal, tool} = call.props
       const caption = tool || (stages[String(stage)] + (typeof legal === 'number' ? '   ·   ' + legal + ' legal moves' : ''))
       text(left+11,76,fit((stage === 'failed' ? '!  ' : '✓  ') + caption, room))
     }
-    if (!actions.length && state.busy) text(left+11,106,'Press Esc to stop')
+    if (!actions.length && state.busy) {
+      const legal = call?.props.legal
+      const progress = typeof legal === 'number' ? '✓  Study position   ·   ' + legal + ' legal moves' : 'Esc to stop'
+      text(left+11,106,progress)
+    }
     actions.forEach((node,i) => {
       const x = left + Math.floor(visible*i/actions.length)
       const end = left + Math.floor(visible*(i+1)/actions.length)
@@ -222,6 +230,6 @@ export class Panel extends Surface {
     this.editor(state,left,end,now)
     button(end,inputTop,55,34,state.busy && !state.draft ? 'Stop' : 'Send','send',!!state.draft || state.busy)
     button(end+55,inputTop,46,34,state.active && !state.listening ? 'Stop' : 'Mic','mic',state.active && !state.listening)
-    button(end+101,inputTop,62,34,state.listening ? 'Stop' : 'Listen','listen',state.listening)
+    button(end+101,inputTop,63,34,state.listening ? 'Stop' : 'Listen','listen',state.listening)
   }
 }

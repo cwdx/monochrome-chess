@@ -172,3 +172,95 @@ test('bitmap speech typography normalizes nonbreaking hyphens and spaces without
   assert.deepEqual(render('Eve','Well‑known line'), render('Eve','Well-known line'))
   assert.notDeepEqual(render('Eve','e4'), render('Eve Eve','e4'))
 })
+
+test('Eve streams only allowlisted tool facts and recovers a checked line from a matching board', async () => {
+  const route = coach.routes[0]
+  assert.ok('handler' in route)
+  const handler = route.handler as unknown as (request: Request, ctx: object) => Promise<Response>
+  const send = async () => ({
+    async *stream() {
+      yield {type:'model.started'}
+      yield {type:'content.delta',data:{delta:'private'}}
+      yield {type:'call.requested',data:{callId:'a',capability:{kind:'tool',name:'study_position'},input:{fen:INITIAL_FEN,line:['e4','c5']}}}
+      yield {type:'call.started',data:{callId:'a'}}
+      yield {type:'call.settled',data:{callId:'a',outcome:'completed',output:{legal:['Nf3','d4'],private:'private'}}}
+      yield {type:'call.requested',data:{callId:'b',capability:{kind:'tool',name:'private'},input:'private'}}
+      yield {type:'call.settled',data:{callId:'b',outcome:'failed'}}
+    },
+    result:async()=>({data:{reply:'Try this.',panel:'none',san:'',line:[]}}),
+  })
+  const response = await handler(new Request('https://example.org/eve/v1/chess/ask',{
+    method:'POST', headers:{'content-type':'application/json',accept:'application/x-ndjson','x-rook-crown':'1'},
+    body: JSON.stringify({thread:crypto.randomUUID(),question:'What line?',mode:'2P',record:[],fen:INITIAL_FEN}),
+  }), {from:()=>({send})})
+  assert.match(response.headers.get('content-type')!, /ndjson/)
+  const events = (await response.text()).trim().split('\n').map(s=>JSON.parse(s))
+  assert.deepEqual(events, [{stage:'accepted'}, {stage:'thinking'}, {stage:'study'}, {stage:'checked',legal:2},
+    {result:{reply:'Try this.',panel:'none',san:'',line:['e4','c5']}}])
+})
+
+test('chunked NDJSON renders a clickable variation without moving the game and drops illegal lines', async t => {
+  let line = ['e4','c5','Nf3']
+  t.mock.method(globalThis,'fetch',async()=>new Response(new ReadableStream({
+    start(c) {
+      const bytes = new TextEncoder().encode('{"stage":"study"}\n{"stage":"checked","legal":27}\n' +
+        JSON.stringify({result:{reply:'Try this…',panel:'move',san:'e4',line}}) + '\n')
+      for (let i=0; i<bytes.length; i+=3) c.enqueue(bytes.slice(i,i+3))
+      c.close()
+    },
+  }),{headers:{'content-type':'application/x-ndjson'}}))
+  const {desk,g} = fixture()
+  assert.deepEqual(await desk.askFromTool('Show me a line'), {answer:'Try this…'})
+  const panel = desk.draw(418)
+  const ply = panel.hits.find(h=>h.id === 'ply:2')!
+  desk.click(ply.x+1, ply.y+1)
+  assert.deepEqual(desk.board.history.map(e=>e.san),['e4','c5'])
+  assert.equal(g.history.length,0)
+  desk.action('home')
+  line = ['e4','e6','e3']
+  await desk.askFromTool('Another')
+  assert.ok(!desk.draw(640).hits.some(h=>h.id.startsWith('ply:')))
+  assert.equal(g.history.length,0)
+})
+
+test('the dark editor blinks only while focused, preserves long selection offsets and has contiguous targets', () => {
+  const {desk} = fixture()
+  const panel = desk.panel
+  const state = desk.state
+  const spec = specification({title:'Eve',body:'Hello',actions:[['A','a'],['B','b'],['C','c']]})
+  Object.assign(state,{draft:'Nf3',focused:true,start:1,end:1,blinkAt:0})
+  panel.paint(spec,state,418,0)
+  const on = panel.bits.slice()
+  assert.ok(on.reduce((s,b)=>s+b,0)<on.length/4)
+  assert.equal(panel.caretAt(135),0)
+  assert.equal(panel.caretAt(145),1)
+  for (let x=111;x<529;x++) {
+    assert.ok(panel.hit(x,108))
+    assert.ok(panel.hit(x,139))
+  }
+  panel.paint(spec,state,418,550)
+  assert.notDeepEqual(on,panel.bits)
+  Object.assign(state,{draft:'a'.repeat(400),start:400,end:400})
+  panel.paint(spec,state,418,0)
+  assert.equal(panel.caretAt(364),400)
+  assert.ok(panel.caretAt(135)>300)
+  state.focused = false
+  panel.paint(spec,state,418,0)
+  const blurred = panel.bits.slice()
+  panel.paint(spec,state,418,550)
+  assert.deepEqual(blurred,panel.bits)
+})
+
+test('model downloads only start through the setup controls and Escape restores the prior actions', () => {
+  const {desk,events} = fixture()
+  desk.action('cpu-model')
+  desk.voiceSetup(true)
+  assert.ok(desk.draw(418).hits.some(h=>h.id==='gpu-model'))
+  desk.key('escape')
+  assert.equal(events.at(-1)?.type,'stop-mic')
+  assert.equal(desk.draw(418).hit(135,108),'hint')
+  assert.ok(!events.some(e=>e.type==='download'))
+  desk.voiceSetup(false)
+  desk.action('cpu-model')
+  assert.deepEqual(events.at(-1),{type:'download',cpu:true})
+})

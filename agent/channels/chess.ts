@@ -70,23 +70,34 @@ export default defineChannel({
           const emit = (event: object) => {
             if (!stop.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'))
           }
-          const calls = new Set<string>()
+          const checkedLine = z.object({
+            fen: z.literal(snapshot.fen),
+            line: z.array(z.string().regex(/^[a-hKQRBN0-8Ox=+#-]{2,10}$/)).min(1).max(6),
+          })
+          const calls = new Map<string, string[] | undefined>()
+          let variation: string[] | undefined
           try {
             emit({ stage: 'accepted' })
             for await (const event of turn.stream({ signal })) {
               if (event.type === 'model.started') emit({ stage: 'thinking' })
               if (event.type === 'call.requested' && event.data.capability.kind === 'tool' &&
-                  event.data.capability.name === 'study_position') calls.add(event.data.callId)
+                  event.data.capability.name === 'study_position') {
+                calls.set(event.data.callId, checkedLine.safeParse(event.data.input).data?.line)
+              }
               if (event.type === 'call.started' && calls.has(event.data.callId)) emit({ stage: 'study' })
-              if (event.type === 'call.settled' && calls.delete(event.data.callId)) {
+              if (event.type === 'call.settled' && calls.has(event.data.callId)) {
                 const value = event.data.output
                 const legal = value && typeof value === 'object' && 'legal' in value && Array.isArray(value.legal)
                   ? value.legal.length : undefined
                 const ok = event.data.outcome === 'completed' && !(value && typeof value === 'object' && 'error' in value)
+                const line = calls.get(event.data.callId)
+                if (ok && line) variation = line
+                calls.delete(event.data.callId)
                 emit({ stage: ok ? 'checked' : 'failed', legal })
               }
             }
             const data = await result(signal)
+            if (data && !data.line.length && variation) data.line = variation
             emit(data ? { result: data } : { error: true })
           } catch {
             emit({ error: true })
