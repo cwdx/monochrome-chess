@@ -15,7 +15,7 @@
         background: black;
         color: white;
       }
-      #live-status {
+      #live-status, #eve-access {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -70,10 +70,22 @@
   </head>
   <body>
     <output id="live-status" aria-live="polite"></output>
+    <div id="eve-access">
+      <button id="eve-toggle" aria-keyshortcuts="/" aria-expanded="false">Eve chess companion</button>
+      <section hidden aria-label="Eve">
+        <output aria-live="polite"></output>
+        <input id="eve-input" maxlength="400" aria-label="Move or ask Eve" enterkeyhint="send" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <div id="eve-actions"></div>
+        <button data-command="mic">One voice command</button>
+        <button data-command="listen">Continuous listening</button>
+        <button data-command="sound">Toggle sounds</button>
+        <button data-command="speech">Toggle spoken replies</button>
+      </section>
+    </div>
     <div class="board-area"><main>
       <div
         id="terminal"
-        aria-label="Rook &amp; Crown. Use the arrow keys and Enter to move. Press G to open Live Blitz. Press 2 or 3 to change boards."
+        aria-label="Rook &amp; Crown. Use the arrow keys and Enter to move. Press / for Eve or G to open Live Blitz. Press 2 or 3 to change boards."
       ></div>
     </main></div>
     <script type="module" src="/web.ts"></script>

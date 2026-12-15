@@ -8,5 +8,5 @@
     "types": ["node", "vite/client"],
     "skipLibCheck": true
   },
-  "include": ["*.ts"]
+  "include": ["*.ts", "companion/**/*.ts", "agent/**/*.ts"]
 }

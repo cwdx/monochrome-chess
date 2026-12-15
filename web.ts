@@ -7,9 +7,16 @@ import { W, H } from './projection.ts'
 import { preferenceCookie, readPreferences } from './preferences.ts'
 import type { Recovery } from './recovery.ts'
 
+import { registerChessTools } from './companion/webmcp.ts'
+import { GameAudio } from './companion/audio.ts'
+import { Voice } from './companion/voice.ts'
+import { panelHeight } from './companion/panel.ts'
+
+let height = H, visible = W
 const screen = document.querySelector('main')!
 function crop(width: number) {
-  screen.style.setProperty('--aspect', String(width / H))
+  visible = width
+  screen.style.setProperty('--aspect', String(width / height))
   screen.style.setProperty('--image-width', (W / width) * 100 + '%')
 }
 crop(W)
@@ -17,6 +24,27 @@ crop(W)
 async function play() {
   const core = await GhosttyCore.load({ wasmPath })
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+  const audio = new GameAudio()
+  const voice = new Voice(worker, audio)
+  const toggle = document.querySelector<HTMLButtonElement>('#eve-toggle')!
+  const access = document.querySelector<HTMLElement>('#eve-access section')!
+  const entry = document.querySelector<HTMLInputElement>('#eve-input')!
+  const actions = document.querySelector<HTMLElement>('#eve-actions')!
+  const send = (key: string, value?: string) => worker.postMessage({type:'desk',key,value})
+  toggle.onclick = () => send('toggle')
+  access.onclick = event => {
+    const action = (event.target as HTMLElement).dataset.command
+    if (action) send('action',action)
+  }
+  entry.oninput = () => { audio.interrupt(); send('draft',entry.value) }
+  entry.onkeydown = event => {
+    if (event.isComposing) return
+    if (['Escape','Enter','Tab','PageDown','ArrowUp','ArrowDown'].includes(event.key) ||
+        (!entry.value && ['ArrowRight','ArrowLeft'].includes(event.key))) {
+      event.preventDefault()
+      send(event.key.toLowerCase().replace('arrow',''))
+    }
+  }
   const host = document.querySelector<HTMLElement>('#terminal')!
 
   // Keep the terminal's image backing store at the original resolution.
@@ -24,17 +52,47 @@ async function play() {
   const term = new WTerm(host, {
     core,
     cols: W / 8,
-    rows: H / 16,
+    rows: (H + panelHeight) / 16,
     autoResize: false,
     scrollbackLines: 0,
     maxImageWidth: W,
-    maxImageHeight: H,
+    maxImageHeight: H + panelHeight,
     cursorBlink: false,
     onData: (data) => worker.postMessage({ type: 'data', data }),
   })
   await term.init()
   host.querySelector('textarea')!.inputMode = 'none'
   term.focus()
+  const focus = () => entry.focus({preventScroll:true})
+  window.addEventListener('keydown', e => {
+    if (e.isComposing) return
+    if (!e.repeat) audio.unlock()
+    if (e.code === 'Space' && e.ctrlKey) {
+      e.stopPropagation()
+      e.preventDefault()
+      if (!e.repeat) {
+        if (access.hidden) send('toggle')
+        void voice.start(false,true)
+      }
+    } else if (e.target !== entry && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (e.key === '/' || (e.key.toLowerCase() === 'e' && access.hidden)) {
+        e.preventDefault()
+        e.stopPropagation()
+        send('toggle')
+      } else if (!access.hidden && (e.key === 'Escape' || e.key.length === 1 || e.key.startsWith('Arrow') || e.key === 'Enter')) {
+        if ((e.target as Element).tagName === 'BUTTON' && e.key === 'Enter') return
+        e.stopPropagation()
+        e.preventDefault()
+        focus()
+        if (e.key.length === 1) {
+          entry.value += e.key
+          send('draft', entry.value)
+        } else send(e.key.toLowerCase().replace('arrow',''))
+      }
+    }
+  }, true)
+  window.addEventListener('keyup', e => { if (e.code === 'Space') voice.release() })
+  window.addEventListener('pagehide', () => { voice.stop(); audio.interrupt() })
   const saved = readPreferences(document.cookie)
   const status = document.querySelector<HTMLOutputElement>('#live-status')!
   const storageKey = 'rook-crown-board-v1'
@@ -45,9 +103,39 @@ async function play() {
     event.returnValue = ''
   }
   worker.onmessage = ({ data }) => {
-    if (data.type === 'crop') crop(data.width)
+    if (data.type === 'ready') {
+      if (new URLSearchParams(location.search).get('eve') === '1') send('toggle')
+      void registerChessTools(worker).catch(error => console.warn('WebMCP unavailable', error))
+    } else if (data.type === 'expanded') {
+      height = data.value ? H + panelHeight : H
+      crop(visible)
+      toggle.setAttribute('aria-expanded', String(data.value))
+      access.hidden = !data.value
+      if (data.value && matchMedia('(pointer:fine)').matches) focus()
+    } else if (data.type === 'announce') {
+      access.querySelector('output')!.textContent = data.text
+      actions.replaceChildren(...data.actions.map(([label, command]: string[]) => {
+        const button = document.createElement('button')
+        button.textContent = label
+        button.dataset.command = command
+        return button
+      }))
+      if (data.speak) audio.say(data.text)
+    } else if (data.type === 'audio') audio.configure(data)
+    else if (data.type === 'sound') audio.play(data.name)
+    else if (data.type === 'stop-mic') voice.stop()
+    else if (data.type === 'microphone') void voice.start(data.continuous)
+    else if (data.type === 'focus') focus()
+    else if (data.type === 'clear-input') entry.value = ''
+    else if (data.type === 'close-input') {
+      entry.value = ''
+      voice.stop()
+      audio.interrupt()
+      term.focus()
+    } else if (data.type === 'crop') crop(data.width)
     else if (data.type === 'preferences') document.cookie = preferenceCookie(data.value) + (location.protocol === 'https:' ? '; Secure' : '')
     else if (data.type === 'checkpoint') {
+      voice.changed()
       try { sessionStorage.setItem(storageKey, JSON.stringify(data.value)) } catch {}
     } else if (data.type === 'in-game') {
       if (data.value) window.addEventListener('beforeunload', warnBeforeLeaving)
@@ -60,12 +148,13 @@ async function play() {
   const view = new URLSearchParams(location.search).get('view')
   const flat = view === '2d' || (view !== '3d' && saved.flat)
   const portrait = matchMedia('(max-width: 639px) and (max-aspect-ratio: 1/1)')
-  worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows, flat, portrait: portrait.matches, saved, recovery })
+  worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows, flat, portrait: portrait.matches, saved, recovery, audio: audio.settings })
   const checkNetwork = () => worker.postMessage({ type: 'network', online: navigator.onLine })
   window.addEventListener('online', checkNetwork)
   window.addEventListener('offline', checkNetwork)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkNetwork()
+    else { voice.stop(); audio.interrupt() }
   })
   portrait.onchange = () => worker.postMessage({ type: 'portrait', value: portrait.matches })
 
@@ -75,14 +164,17 @@ async function play() {
     if (action === 'press') {
       event.preventDefault()
       screen.setPointerCapture(event.pointerId)
-      term.focus()
+      audio.unlock()
+      audio.interrupt()
+      if (access.hidden) term.focus()
     }
     const rect = host.getBoundingClientRect()
     const x = Math.floor(((event.clientX - rect.left) * W) / rect.width)
-    const y = Math.floor(((event.clientY - rect.top) * H) / rect.height)
-    const visible = screen.getBoundingClientRect()
-    const inside = event.clientX >= visible.left && event.clientX < visible.right &&
-      event.clientY >= visible.top && event.clientY < visible.bottom
+    const y = Math.floor(((event.clientY - rect.top) * height) / rect.height)
+    if (action === 'press' && !access.hidden && y >= H + 126 && x < W - (W - visible) / 2 - 166) focus()
+    const bounds = screen.getBoundingClientRect()
+    const inside = event.clientX >= bounds.left && event.clientX < bounds.right &&
+      event.clientY >= bounds.top && event.clientY < bounds.bottom
     worker.postMessage({ type: 'pointer', action, x: action === 'release' && !inside ? -1 : x, y })
   }
   screen.onpointerdown = (event) => pointer(event, 'press')

@@ -1,3 +1,5 @@
+import type { Desk } from './companion/desk.ts'
+import { panelHeight } from './companion/panel.ts'
 import { createImage, drawImage, updateImage, runApp, type AppOptions, type Frame } from 'tui'
 import { Game, computer, promotions } from './game.ts'
 import { sequence, type Sequence } from './animation.ts'
@@ -17,7 +19,7 @@ function viewport(f: Frame) {
   return { x: (columns - w) >> 1, y: (rows - h) >> 1, columns: w, rows: h }
 }
 
-export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void, onChanges?: () => void, onMode?: (mode: PlayMode) => void) {
+export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void, onChanges?: () => void, onMode?: (mode: PlayMode) => void, desk?: Desk) {
   const fics = g instanceof FicsGame ? g : undefined
   const scene = new Scene(),
     menu = new MenuBar()
@@ -26,6 +28,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   let resultShown = false
   const rgba = new Uint8Array(W * H * 4)
   const image = createImage(rgba, W, H)
+  const expanded = desk && new Uint8Array(W * (H + panelHeight) * 4)
   let width = W
   let cursor = false,
     dirty = true,
@@ -237,8 +240,20 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       redrawInput()
       return
     }
-
-    const prev = menu.open, hover = menu.hover
+    if (desk && action === 'press' && y < 21 && x >= W - (W - menu.width(g)) / 2 - 42) {
+      desk.toggle()
+      return
+    }
+    if (desk?.study && y >= 22) {
+      if (action === 'press') {
+        const cell = g.flat ? flatHit(x, y) : hit(x, y)
+        if (cell !== undefined) desk.puzzleSquare(orient(cell, g.flip))
+      }
+      return
+    }
+    if (desk?.study && action === 'press') desk.action('home')
+    const prev = menu.open,
+      hover = menu.hover
     const result = menu.pointer(g, x, y, action)
     if (result !== undefined) {
       if (!result && prev === menu.open && hover === menu.hover) return
@@ -275,7 +290,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
         dirty = true
       }
     }
-    if (!motion && !menu.sheet && menu.open === -1 && cpuTurn()) {
+    if (!desk?.study && !motion && !menu.sheet && menu.open === -1 && cpuTurn()) {
       cpuAt ??= f.time + 250
       if (f.time >= cpuAt) {
         const reply = computer(g.pos, g.depth)
@@ -303,20 +318,25 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     const clocks = fics?.clocks()
     const clockKey = clocks && clocks.white + '/' + clocks.black + '/' + clocks.turn
     if (dirty || clockKey !== shownClocks || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
-      scene.paint(g, cursor, motion, elapsed, drag)
-      menu.draw(scene, g, now, !!motion, clocks)
+      const board = desk?.board ?? g
+      scene.paint(board, !desk?.study && cursor, desk?.study ? undefined : motion, elapsed, desk?.study ? undefined : drag)
+      menu.draw(scene, board, now, !desk?.study && !!motion, clocks, desk && { open: desk.open, study: !!desk.study })
       shownClocks = clockKey
       if (width !== menu.width(g)) {
         width = menu.width(g)
         onCrop?.(width)
       }
       scene.rgba(rgba)
-      updateImage(image)
+      if (desk?.open && expanded) {
+        expanded.set(rgba)
+        desk.draw(width).rgba(expanded.subarray(rgba.length))
+        updateImage(image, expanded, W, H + panelHeight)
+      } else updateImage(image, rgba, W, H)
       minute = now.getMinutes()
       lastFrame = tick
       dirty = false
     }
-    drawImage(f, viewport(f), image)
+    drawImage(f, desk ? { x: 0, y: 0, columns: W / 8, rows: image.height / 16 } : viewport(f), image)
     if (motion || cpuAt !== undefined) f.animate()
   }
 
@@ -343,6 +363,18 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   }
   return {
     ...opts,
+    invalidate() {
+      dirty = true
+      redraw()
+    },
+    invoke(key: string) {
+      cancelDrag()
+      if (!g.promotion && key !== 'escape') menu.close()
+      command(key)
+      onChanges?.()
+      dirty = true
+      redraw()
+    },
     pointer,
     setPortrait(portrait: boolean) {
       if (menu.portrait === portrait) return
@@ -351,7 +383,8 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       dirty = true
       redraw()
     },
-    sync(previous: (typeof g.history)[number] | undefined) {
+    sync(previous: (typeof g.history)[number] | undefined, direct = false) {
+      if (direct) { cancelDrag(); menu.close() }
       if (fics?.phase === 'playing' && menu.sheet === 'lobby') menu.close()
       if (!g.promotion && menu.sheet === 'promote') menu.close()
       if (press && (!g.canSelect() || g.selected !== press.from || !g.canPick(press.from))) cancelDrag()
@@ -367,13 +400,13 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   }
 }
 
-export function start(flat = false, onCrop?: (width: number) => void, g = new Game(), onChanges?: () => void, onMode?: (mode: PlayMode) => void) {
+export function start(flat = false, onCrop?: (width: number) => void, g = new Game(), onChanges?: () => void, onMode?: (mode: PlayMode) => void, desk?: Desk) {
   const fics = g instanceof FicsGame ? g : undefined
   g.flat = flat
-  const opts = options(g, undefined, onCrop, onChanges, onMode)
+  const opts = options(g, undefined, onCrop, onChanges, onMode, desk)
   const app = runApp(opts)
   const timer = setInterval(app.redraw, fics ? 100 : 15000)
   opts.bindQuit(app.stop)
   void app.done().then(() => clearInterval(timer))
-  return { ...app, sync: opts.sync, pointer: opts.pointer, setPortrait: opts.setPortrait }
+  return { ...app, invalidate: opts.invalidate, invoke: opts.invoke, sync: opts.sync, pointer: opts.pointer, setPortrait: opts.setPortrait }
 }

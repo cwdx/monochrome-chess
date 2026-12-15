@@ -36,7 +36,7 @@ export function moves(pos: Chess): NormalMove[] {
 
 const values: Record<Role, number> = { pawn: 100, knight: 320, bishop: 330, rook: 500, queen: 900, king: 0 }
 
-function evaluate(pos: Chess) {
+export function evaluate(pos: Chess) {
   let score = 0
   for (const [square, piece] of pos.board) {
     if (piece.role === 'king') continue
