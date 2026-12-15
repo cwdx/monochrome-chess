@@ -3,6 +3,7 @@ import type { Piece, Square, Role } from 'chessops/types'
 import { Surface, K, P, CLEAR } from './ink.ts'
 import { file, row, orient, project, center, H, W } from './projection.ts'
 import { sprite, crozier } from './sprites.ts'
+import { brackets, type DragPreview } from './board-input.ts'
 import { drawFlat } from './flat.ts'
 import { courtyard } from './court.ts'
 import type { Game } from './game.ts'
@@ -289,6 +290,12 @@ function highlight(s: Surface, sq: Square, inset: number) {
   }
 }
 
+export function projectedCorners(sq: Square, inset = 0.075) {
+  const far = 1 - inset
+  return [[inset, inset], [far, inset], [far, far], [inset, far]]
+    .map(([u, v]) => project(file(sq) + u, row(sq) + v))
+}
+
 export class Scene extends Surface {
   ids = new Int16Array(W * H)
   constructor() {
@@ -297,7 +304,7 @@ export class Scene extends Surface {
 
   // Save a second buffer for picking. A click on a plume can be two ranks
   // above the soldier's feet. The white keyline is outside its hit area.
-  private draw(f: Figure) {
+  private draw(f: Figure, pickable = true) {
     if (f.fall === 1) return
     const art = cel(f)
     const width = art.width,
@@ -330,7 +337,7 @@ export class Scene extends Surface {
           b = pixels[below + col] ?? CLEAR
         if (color !== CLEAR) {
           this.bits[dest] = l === CLEAR || r === CLEAR || a === CLEAR || b === CLEAR ? K : stipple(color, i, j)
-          this.ids[dest] = f.sq
+          if (pickable) this.ids[dest] = f.sq
         } else if (l !== CLEAR || r !== CLEAR || a !== CLEAR || b !== CLEAR) this.bits[dest] = P
       }
     }
@@ -367,10 +374,10 @@ export class Scene extends Surface {
     }
   }
 
-  paint(game: Game, cursor = false, seq?: Sequence, elapsed = 0) {
+  paint(game: Game, cursor = false, seq?: Sequence, elapsed = 0, drag?: DragPreview) {
     this.ids.fill(-1)
     if (game.flat) {
-      drawFlat(this, game, cursor, seq, elapsed)
+      drawFlat(this, game, cursor, seq, elapsed, drag)
       return this
     }
     this.bits.set(ground.bits)
@@ -393,6 +400,7 @@ export class Scene extends Surface {
     const layer = (f: Figure) => (f.strike ? 2 : Number(f.active))
     men.sort((a, b) => layer(a) - layer(b) || a.y - b.y)
     for (const f of men) {
+      if (f.sq === drag?.from) continue
       // A short contact shadow and a foreshortened cast of the moving figure.
       if (f.fall === 1) continue
       const r = Math.round((f.piece.role === 'pawn' ? 15 : 22) * f.scale)
@@ -422,14 +430,26 @@ export class Scene extends Surface {
     }
     if (selected !== undefined) highlight(this, orient(selected, game.flip), 0.03)
     if (cursor && !moving) highlight(this, orient(game.cursor, game.flip), 0.13)
-    for (const f of men) this.draw(f)
+    for (const f of men) if (f.sq !== drag?.from) this.draw(f)
     if (actor && victim && m) effect(this, actor, victim, m)
+    if (game.premove) {
+      for (const sq of [game.premove.from, game.premove.to])
+        brackets(this, projectedCorners(orient(sq, game.flip)), sq === game.premove.to ? 0.42 : 0.22)
+    }
     for (const sq of options) {
-      const { x, y, size } = center(orient(sq, game.flip))
-      const r = Math.round(size / 9)
-      this.oval(x, y, r + 2, r + 1, P, K)
-      this.oval(x, y, r - 1, r - 2, K)
-      if (board.occupied.has(sq)) this.rect(x - 2, y - 1, 5, 2, P)
+      const screenSquare = orient(sq, game.flip)
+      if (selected !== undefined && game.isCapture(selected, sq)) {
+        brackets(this, projectedCorners(screenSquare), drag?.target === sq ? 0.42 : 0.26)
+      } else {
+        const { x, y, size } = center(screenSquare)
+        const r = Math.round(size / 9)
+        this.oval(x, y, r + 2, r + 1, P, K)
+        this.oval(x, y, r - 1, r - 2, K)
+      }
+    }
+    if (drag) {
+      const lifted = men.find((f) => f.sq === drag.from)
+      if (lifted) this.draw({ ...lifted, x: lifted.x + drag.dx, y: lifted.y + drag.dy }, false)
     }
     return this
   }

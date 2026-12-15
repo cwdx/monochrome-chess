@@ -6,7 +6,7 @@ import { preview } from 'vite'
 import { Chess } from 'chessops/chess'
 import { makeFen, parseFen } from 'chessops/fen'
 import { parseUci, parseSquare } from 'chessops/util'
-import { flatCenter, W, H } from './projection.ts'
+import { center, flatCenter, W, H } from './projection.ts'
 
 const server = process.env.BASE_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 5196 } })
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ['--no-sandbox'] })
@@ -103,6 +103,25 @@ try {
     const { x, y } = flatCenter(parseSquare(name)!)
     await tap(x, y)
   }
+  const cdp = await page.context().newCDPSession(page)
+  const touchDrag = async (from: string, to: string, during?: () => Promise<void>) => {
+    const rect = await page.locator('#terminal').boundingBox()
+    assert.ok(rect)
+    const point = (square: string) => {
+      const { x, y } = flatCenter(parseSquare(square)!)
+      return { x: rect.x + rect.width * x / W, y: rect.y + rect.height * y / H }
+    }
+    const a = point(from), b = point(to)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [a] })
+    for (let i = 1; i <= 5; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove', touchPoints: [{ x: a.x + (b.x - a.x) * i / 5, y: a.y + (b.y - a.y) * i / 5 }],
+      })
+    }
+    if (during) await during()
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await page.waitForTimeout(130)
+  }
   const cookieHas = async (key: string, value: unknown) => {
     const cookie = (await page.context().cookies()).find(({ name }) => name === 'rook-crown')
     return cookie && JSON.parse(decodeURIComponent(cookie.value))[key] === value
@@ -120,11 +139,9 @@ try {
   await tap(383, 286) // Find opponent
   await wait(() => wire.includes('seek 2 1 unrated formula'), 'Expected exact seek')
   await wait(async () => (await status()) === 'Your move', 'Match opened board')
-  await square('e2')
-  await square('e4')
+  await touchDrag('e2', 'e4')
   await wait(async () => (await status()) === 'Opponent to move', 'Waiting for opponent after acknowledged e4')
-  await square('a7')
-  await square('b8')
+  await touchDrag('a7', 'b8', async () => { await visual('blitz-drag-capture') })
   await visual('blitz-promotion')
   await tap(427, 205) // Knight card
   assert.ok(!wire.includes('a7b8=N'), 'Promotion must remain queued until the turn changes')
@@ -189,8 +206,21 @@ try {
   await square('e7')
   await square('e5')
   await wait(async () => (await saved())?.local?.moves.join(',') === 'e2e4,e7e5', 'Local play and legal history resume after refresh')
+  await page.keyboard.press('3')
+  await wait(async () => !!await cookieHas('flat', false), 'Switch to perspective')
+  const rect = await page.locator('#terminal').boundingBox()
+  assert.ok(rect)
+  const e2d4 = (square: 'd2' | 'd4') => {
+    const { x, y } = center(parseSquare(square))
+    return [rect.x + rect.width * x / W, rect.y + rect.height * y / H] as const
+  }
+  await page.mouse.move(...e2d4('d2'))
+  await page.mouse.down()
+  await page.mouse.move(...e2d4('d4'), { steps: 8 })
+  await page.mouse.up()
+  await wait(async () => (await saved())?.local?.moves.join(',') === 'e2e4,e7e5,d2d4', 'Perspective mouse drag')
   assert.deepEqual(errors, [])
-  console.log('Phone touch: in-TUI lobby, 2+1, promotion capture, automatic reconnect, interrupted board, OTB refresh')
+  console.log('Phone touch: drag-to-move, drag-to-capture promotion, automatic reconnect, and OTB refresh')
 } finally {
   await browser.close()
   await server?.httpServer.close()

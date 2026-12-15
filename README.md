@@ -54,7 +54,9 @@ Open **Play → Live Blitz** (or press **G**) in the terminal or browser. Choose
 shows the number of distinct people advertising that unrated clock, not a count
 of everyone online or a guarantee that they'll accept. **Esc** cancels a search
 or premove; **R** opens the resign confirmation. On the opponent's turn you can
-select a piece or queue one premove. It only fires if the next server position
+select a piece or queue one premove. Tap two squares or drag a piece on either
+board; corner marks show capture targets, including conditional pawn diagonals.
+A premove only fires if the next server position
 makes it legal. **Q/R/B/N** choose a promotion (or use arrows and Return).
 
 **Play → Over the Board** returns to the local game without losing its position.
