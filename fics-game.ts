@@ -25,7 +25,7 @@ export function parseStyle12(line: string) {
   }
 }
 
-export const blitzControls = ['3+0', '3+2', '5+0'] as const
+export const blitzControls = ['2+1', '3+0', '3+2', '5+0'] as const
 export type BlitzControl = (typeof blitzControls)[number]
 export function isBlitzControl(value: string): value is BlitzControl {
   return blitzControls.some((control) => control === value)

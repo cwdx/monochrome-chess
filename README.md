@@ -62,15 +62,14 @@ unchanged. This mode needs outbound TCP access to `freechess.org:5000`.
 
 ### Play modes on the Vercel site
 
-Choose **OTB** for two players sharing the board (or choose Play Computer in
-Settings), or open **Live Blitz**, select **3+0**, **3+2**, or **5+0**, and click
-**Find opponent**. Selecting Live Blitz alone does not enter a queue. Switching
-back preserves the local board; leaving a live game closes the guest connection.
+Choose **OTB** for two players sharing the board (Play Computer is still in
+Settings), or choose **Live Blitz** for guest play on FICS. Select **2+1**,
+**3+0**, **3+2** (default), or **5+0**, then click **Find opponent**. The browser
+connects directly to FICS's public Timeseal WebSocket. No proxy, login or extra
+hosting is needed. Searches time out after 45 seconds; a disconnected FICS
+guest match cannot be resumed reliably.
 
-The same-origin Vercel WebSocket route connects to FICS over TCP. It accepts
-only supported guest seeks, cancel, resign, and chess moves; no free-form
-commands or destination addresses. It filters out registered computer accounts
-through the FICS seek formula. Searches time out after 45 seconds, and a new
-connection does not recover a disconnected FICS guest game. Vercel WebSocket
-duration limits apply (configured for 800 seconds on the existing project).
-Use `vercel dev` to run the API route locally; Vite alone serves offline OTB.
+The local board stays in memory while you switch modes. A first-party cookie
+remembers the mode, time control, 2D/3D, battle setting, local board orientation,
+opponent and difficulty. It does not save an active game or rejoin matchmaking
+on reload. Direct ports can be blocked by some networks; OTB remains available.

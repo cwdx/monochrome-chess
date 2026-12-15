@@ -5,6 +5,7 @@ import { GhosttyCore } from '@wterm/ghostty'
 import wasmPath from '@wterm/ghostty/ghostty-vt.wasm?url'
 import { W, H } from './projection.ts'
 import { blitzControls, isBlitzControl, type FicsGame } from './fics-game.ts'
+import { preferenceCookie, readPreferences } from './preferences.ts'
 
 const screen = document.querySelector('main')!
 function crop(width: number) {
@@ -33,6 +34,7 @@ async function play() {
   })
   await term.init()
   host.querySelector('textarea')!.inputMode = 'none'
+  const saved = readPreferences(document.cookie)
   const otb = document.querySelector<HTMLButtonElement>('#otb-mode')!
   const live = document.querySelector<HTMLButtonElement>('#fics-mode')!
   const control = document.querySelector<HTMLSelectElement>('#time-control')!
@@ -42,7 +44,7 @@ async function play() {
   const status = document.querySelector<HTMLOutputElement>('#live-status')!
   let mode: 'otb' | 'fics' = 'otb'
   let phase: FicsGame['phase'] = 'offline'
-  for (const value of blitzControls) control.add(new Option(value, value, value === '5+0', value === '5+0'))
+  for (const value of blitzControls) control.add(new Option(value, value, value === saved.control, value === saved.control))
   function setMode(next: typeof mode) {
     if (next === mode || (phase === 'playing' && !confirm('Leave the active FICS game?'))) return
     otb.disabled = live.disabled = true
@@ -58,6 +60,7 @@ async function play() {
   resign.onclick = () => { if (confirm('Resign this FICS game?')) action('resign') }
   worker.onmessage = ({ data }) => {
     if (data.type === 'crop') crop(data.width)
+    else if (data.type === 'preferences') document.cookie = preferenceCookie(data.value) + (location.protocol === 'https:' ? '; Secure' : '')
     else if (data.type === 'mode-ready') {
       mode = data.mode
       otb.disabled = live.disabled = false
@@ -84,9 +87,10 @@ async function play() {
     } else if (typeof data === 'string' || data instanceof Uint8Array) term.write(data)
   }
   worker.onerror = fail
-  const flat = new URLSearchParams(location.search).get('view') === '2d'
+  const view = new URLSearchParams(location.search).get('view')
+  const flat = view === '2d' || (view !== '3d' && saved.flat)
   const portrait = matchMedia('(max-width: 639px) and (max-aspect-ratio: 1/1)')
-  worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows, flat, portrait: portrait.matches })
+  worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows, flat, portrait: portrait.matches, saved })
   portrait.onchange = () => worker.postMessage({ type: 'portrait', value: portrait.matches })
 
   // A click on a character needs more precision than a terminal cell.

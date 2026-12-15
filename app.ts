@@ -14,7 +14,7 @@ function viewport(f: Frame) {
   return { x: (columns - w) >> 1, y: (rows - h) >> 1, columns: w, rows: h }
 }
 
-export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void) {
+export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void, onChanges?: () => void) {
   const fics = g instanceof FicsGame ? g : undefined
   const scene = new Scene(),
     menu = new MenuBar()
@@ -171,6 +171,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
         select(square)
       }
     }
+    onChanges?.()
     dirty = true
     redraw()
   }
@@ -232,6 +233,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       }
       if (key.ctrl || key.alt) return false
       command(key.base)
+      onChanges?.()
       dirty = true
       return true
     },
@@ -258,10 +260,10 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   }
 }
 
-export function start(flat = false, onCrop?: (width: number) => void, g = new Game()) {
+export function start(flat = false, onCrop?: (width: number) => void, g = new Game(), onChanges?: () => void) {
   const fics = g instanceof FicsGame ? g : undefined
   g.flat = flat
-  const opts = options(g, undefined, onCrop)
+  const opts = options(g, undefined, onCrop, onChanges)
   const app = runApp(opts)
   const timer = setInterval(app.redraw, fics ? 250 : 15000)
   opts.bindQuit(app.stop)

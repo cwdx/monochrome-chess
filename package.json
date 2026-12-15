@@ -16,12 +16,10 @@
     "@wterm/dom": "0.6.1",
     "@wterm/ghostty": "0.6.1",
     "chessops": "0.15.1",
-    "tui": "0.5.0",
-    "ws": "8.21.0"
+    "tui": "0.5.0"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
-    "@types/ws": "8.18.1",
     "playwright-core": "1.66.0",
     "typescript": "7.0.2",
     "vite": "8.4.2"

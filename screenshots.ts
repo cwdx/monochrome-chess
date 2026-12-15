@@ -64,7 +64,7 @@ try {
   await page.goto('/?view=2d')
   g.flat = true
   await verify('flat')
-  await page.goto('/')
+  await page.goto('/?view=3d')
   g.flat = false
   await verify('opening')
   await tap(175, 10)
@@ -141,6 +141,7 @@ try {
   await verify('flat-undo')
 
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.context().clearCookies()
   await page.goto('/?view=2d')
   g.reset()
   g.flat = true
