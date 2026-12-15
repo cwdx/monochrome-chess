@@ -1,10 +1,12 @@
 import { createImage, drawImage, updateImage, runApp, type AppOptions, type Frame } from 'tui'
-import { Game, computer, promotions, targets } from './game.ts'
+import { Game, computer, promotions } from './game.ts'
 import { sequence, type Sequence } from './animation.ts'
 import { H, W, center, flatHit, hit, orient } from './projection.ts'
 import { Scene } from './scene.ts'
 import { MenuBar } from './menu.ts'
-import { FicsGame } from './fics-game.ts'
+import { FicsGame, blitzControls, isBlitzControl } from './fics-game.ts'
+
+type PlayMode = 'otb' | 'fics'
 
 function viewport(f: Frame) {
   const { columns, rows } = f.rect
@@ -14,10 +16,13 @@ function viewport(f: Frame) {
   return { x: (columns - w) >> 1, y: (rows - h) >> 1, columns: w, rows: h }
 }
 
-export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void, onChanges?: () => void) {
+export function options(g = new Game(), clock = () => new Date(), onCrop?: (width: number) => void, onChanges?: () => void, onMode?: (mode: PlayMode) => void) {
   const fics = g instanceof FicsGame ? g : undefined
   const scene = new Scene(),
     menu = new MenuBar()
+  if (fics && onMode) menu.sheet = 'lobby'
+  let seenResult: ReturnType<Game['result']>
+  let resultShown = false
   const rgba = new Uint8Array(W * H * 4)
   const image = createImage(rgba, W, H)
   let width = W
@@ -36,19 +41,57 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   function command(k: string) {
     if (!k) return
     if (k === 'escape') {
-      if (!menu.sheet) fics?.cancelSeek()
-      g.promotion = undefined
-      g.selected = undefined
+      if (!menu.sheet || menu.sheet === 'lobby') fics?.cancelSeek()
+      g.clearInput()
       menu.close()
       cursor = false
       return
     }
     if (g.promotion) {
-      const promotion = promotions['qrbn'.indexOf(k)]
+      if (k === 'left' || k === 'right') {
+        menu.role = (menu.role + (k === 'left' ? 3 : 1)) % promotions.length
+        return
+      }
+      const promotion = promotions[k === 'enter' ? menu.role : k.length === 1 ? 'qrbn'.indexOf(k) : -1]
       if (promotion) {
-        g.play({ ...g.promotion, promotion })
+        const previous = g.history.at(-1)
+        g.promote(promotion)
         menu.close()
-        begin()
+        if (previous !== g.history.at(-1)) begin()
+      }
+      return
+    }
+    if (k === 'dismiss') { menu.close(); return }
+    if (menu.sheet === 'result') {
+      if (k === 'again' || k === 'enter') {
+        menu.close()
+        if (fics) menu.sheet = 'lobby'
+        else {
+          g.reset()
+          motion = cpuAt = undefined
+        }
+      }
+      return
+    }
+    if (k === 'local' && fics) {
+      menu.close()
+      if (fics.phase === 'playing') menu.sheet = 'leave'
+      else onMode?.('otb')
+      return
+    }
+    if (menu.sheet === 'leave' && (k === 'leave' || k === 'enter')) {
+      fics?.resign()
+      menu.close()
+      onMode?.('otb')
+      return
+    }
+    if (fics && menu.sheet === 'lobby') {
+      if (k === 'left' || k === 'right') k = blitzControls[(blitzControls.indexOf(fics.control) + (k === 'left' ? 3 : 1)) % blitzControls.length]
+      if (isBlitzControl(k) && fics.phase !== 'playing' && fics.phase !== 'seeking') fics.control = k
+      if (k === 'o' || k === 'enter') {
+        if (fics.phase === 'seeking') fics.cancelSeek()
+        else if (fics.phase !== 'playing') fics.seek()
+        else menu.close()
       }
       return
     }
@@ -67,7 +110,16 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       quit()
       return
     }
-    if (fics && k === 'o') return fics.seek()
+    if (k === 'g') {
+      if (fics) menu.sheet = 'lobby'
+      else onMode?.('fics')
+      return
+    }
+    if (fics && k === 'o') {
+      if (fics.phase === 'seeking') fics.cancelSeek()
+      else fics.seek()
+      return
+    }
     if (fics && k === 'r' && fics.phase === 'playing') {
       menu.sheet = 'resign'
       return
@@ -98,7 +150,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
     } else if (['p', 's', 'k'].includes(k)) g.depth = 'psk'.indexOf(k) + 1
     else if (k === 'b') g.battle = !g.battle
     else if (k === 'f') g.flip = !g.flip
-    else if (!motion && !cpuTurn()) {
+    else if ((!motion || g.flat || fics) && !cpuTurn() && g.canSelect()) {
       if (k === 'enter' || k === 'space') {
         cursor = true
         select(g.cursor)
@@ -124,9 +176,13 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   }
 
   function select(square: number) {
+    if (g.flat || fics) motion = undefined
     const before = g.history.length
     g.choose(square)
-    if (g.promotion) menu.sheet = 'promote'
+    if (g.promotion) {
+      menu.sheet = 'promote'
+      menu.role = 0
+    }
     if (before !== g.history.length) begin()
   }
 
@@ -145,11 +201,11 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       if (!result && prev === menu.open && hover === menu.hover) return
       command(result)
     } else {
-      if (action === 'move' || motion || cpuTurn() || g.status()) return
+      if (action === 'move' || (motion && !g.flat && !fics) || cpuTurn() || !g.canSelect()) return
       const cell = g.flat ? flatHit(x, y) : hit(x, y)
       const floor = cell === undefined ? undefined : orient(cell, g.flip)
       const id = scene.ids[y * W + x]
-      const options = g.selected === undefined ? [] : targets(g.pos, g.selected)
+      const options = g.selected === undefined ? [] : g.destinations(g.selected)
       let square = floor
       // Legal markers always win. Otherwise prefer the foremost visible man,
       // except at the center of an occupied square under another silhouette.
@@ -161,7 +217,7 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       if (action === 'press') {
         cursor = false
         if (square !== undefined) select(square)
-        else g.selected = undefined
+        else g.clearInput()
         drag = g.selected === undefined ? undefined : { x, y }
       } else {
         const from = drag
@@ -196,13 +252,26 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
         }
       }
     } else cpuAt = undefined
+    const result = g.result()
+    if (result?.title !== seenResult?.title || result?.detail !== seenResult?.detail) {
+      resultShown = false
+      seenResult = result
+      dirty = true
+    }
+    if (!result && menu.sheet === 'result') menu.close()
+    if (result && !resultShown && !motion && (!menu.sheet || menu.sheet === 'lobby' || menu.sheet === 'resign')) {
+      menu.close()
+      menu.sheet = 'result'
+      resultShown = dirty = true
+    }
     const elapsed = f.time - (startAt ?? f.time)
     const tick = Math.floor(elapsed / (g.flat ? 24 : 40))
     const clocks = fics?.clocks()
-    if (dirty || clocks !== shownClocks || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
+    const clockKey = clocks && clocks.white + '/' + clocks.black + '/' + clocks.turn
+    if (dirty || clockKey !== shownClocks || minute !== now.getMinutes() || (motion && lastFrame !== tick)) {
       scene.paint(g, cursor, motion, elapsed)
       menu.draw(scene, g, now, !!motion, clocks)
-      shownClocks = clocks
+      shownClocks = clockKey
       if (width !== menu.width(g)) {
         width = menu.width(g)
         onCrop?.(width)
@@ -249,6 +318,8 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
       redraw()
     },
     sync(previous: (typeof g.history)[number] | undefined) {
+      if (fics?.phase === 'playing' && menu.sheet === 'lobby') menu.close()
+      if (!g.promotion && menu.sheet === 'promote') menu.close()
       if (g.history.at(-1) && previous !== g.history.at(-1)) begin()
       else if (!g.history.length) motion = undefined
       dirty = true
@@ -260,12 +331,12 @@ export function options(g = new Game(), clock = () => new Date(), onCrop?: (widt
   }
 }
 
-export function start(flat = false, onCrop?: (width: number) => void, g = new Game(), onChanges?: () => void) {
+export function start(flat = false, onCrop?: (width: number) => void, g = new Game(), onChanges?: () => void, onMode?: (mode: PlayMode) => void) {
   const fics = g instanceof FicsGame ? g : undefined
   g.flat = flat
-  const opts = options(g, undefined, onCrop, onChanges)
+  const opts = options(g, undefined, onCrop, onChanges, onMode)
   const app = runApp(opts)
-  const timer = setInterval(app.redraw, fics ? 250 : 15000)
+  const timer = setInterval(app.redraw, fics ? 100 : 15000)
   opts.bindQuit(app.stop)
   void app.done().then(() => clearInterval(timer))
   return { ...app, sync: opts.sync, pointer: opts.pointer, setPortrait: opts.setPortrait }

@@ -11,32 +11,17 @@
         margin: 0;
         height: 100dvh;
         display: grid;
-        grid-template-rows: auto minmax(0, 1fr);
         justify-items: center;
         background: black;
         color: white;
       }
-      nav {
-        align-self: center;
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: center;
-        gap: 6px;
-        padding: 7px;
-        font: 12px ui-monospace, monospace;
+      #live-status {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
       }
-      nav button, nav select {
-        font: inherit;
-        color: white;
-        background: black;
-        border: 1px solid #777;
-        padding: 5px 8px;
-      }
-      nav [aria-pressed="true"] { background: white; color: black; }
-      nav :disabled { opacity: .55; }
-      #live-controls:not([hidden]) { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center; }
-      #live-status { min-width: 0; text-align: center; }
       .board-area { width: 100%; min-height: 0; display: grid; place-items: center; container-type: size; }
       main {
         width: min(100cqw, calc(100cqh * var(--aspect)));
@@ -84,20 +69,11 @@
     </style>
   </head>
   <body>
-    <nav aria-label="Play mode">
-      <button id="otb-mode" type="button" aria-pressed="true" disabled>OTB</button>
-      <button id="fics-mode" type="button" aria-pressed="false" disabled>Live Blitz</button>
-      <span id="live-controls" hidden>
-        <select id="time-control" aria-label="Blitz time control"></select>
-        <button id="find-opponent" type="button">Find opponent</button>
-        <button id="resign-game" type="button" hidden>Resign</button>
-      </span>
-      <output id="live-status" aria-live="polite"></output>
-    </nav>
+    <output id="live-status" aria-live="polite"></output>
     <div class="board-area"><main>
       <div
         id="terminal"
-        aria-label="Rook &amp; Crown. Use the arrow keys and Enter to move. Press 2 or 3 to change boards."
+        aria-label="Rook &amp; Crown. Use the arrow keys and Enter to move. Press G to open Live Blitz. Press 2 or 3 to change boards."
       ></div>
     </main></div>
     <script type="module" src="/web.ts"></script>

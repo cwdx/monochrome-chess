@@ -2,7 +2,7 @@ import type { Square } from 'chessops/types'
 import { Surface, K, P, MID } from './ink.ts'
 import { label, width } from './font.ts'
 import { cell, flatCenter, orient, W, H, framedWidth } from './projection.ts'
-import { type Game, targets } from './game.ts'
+import type { Game } from './game.ts'
 import { sample, type Sequence } from './animation.ts'
 import { landscape } from './landscape.ts'
 import { stamp } from './staunton.ts'
@@ -61,10 +61,20 @@ export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, e
     }
     return
   }
+  if (g.premove) {
+    for (const sq of [g.premove.from, g.premove.to]) {
+      const p = at(sq)
+      for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+        const x = p.x + dx * (half - 3), y = p.y + dy * (half - 3)
+        s.line(P, x, y - 9 * dy, x, y, x - 9 * dx, y)
+        s.line(K, x - dx, y - 9 * dy, x - dx, y - dy, x - 9 * dx, y - dy)
+      }
+    }
+  }
   if (g.selected !== undefined) {
     const p = at(g.selected)
     for (let i = 0; i < 4; i++) border(s, p.x, p.y, half - i, i === 2 ? P : K)
-    for (const sq of targets(g.pos, g.selected)) {
+    for (const sq of g.destinations(g.selected)) {
       const { x, y } = at(sq)
       if (g.pos.board.occupied.has(sq)) {
         for (const a of [-1, 1])

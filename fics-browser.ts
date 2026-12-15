@@ -77,6 +77,7 @@ export function connectBrowserFics(game: FicsGame, update: (previous: FicsGame['
       send('iset ms 0')
       send('set style 12')
       send('set formula !computer')
+      game.enableSeekFeed()
     }
     if (step === 'ready') {
       const lines = buffer.replace(/fics%\s*/gi, '\n').split('\n')
@@ -90,8 +91,7 @@ export function connectBrowserFics(game: FicsGame, update: (previous: FicsGame['
   ws.onclose = () => {
     cleanup()
     if (stopped) return
-    game.phase = 'offline'
-    game.message = 'FICS disconnected · try again'
+    game.disconnect()
     update(game.history.at(-1))
   }
   update(game.history.at(-1))

@@ -41,8 +41,6 @@ const stdin = {
 
 type Message =
   | { type: 'start'; columns: number; rows: number; flat: boolean; portrait: boolean; saved: Preferences }
-  | { type: 'mode'; value: 'otb' | 'fics' }
-  | { type: 'fics'; action: 'find' | 'cancel' | 'resign' | 'control'; control: BlitzControl }
   | { type: 'portrait'; value: boolean }
   | { type: 'data'; data: string }
   | { type: 'pointer'; action: 'press' | 'move' | 'release'; x: number; y: number }
@@ -56,12 +54,14 @@ const local = new Game()
 local.mode = '2P'
 let online: FicsGame | undefined
 let closeFics: (() => void) | undefined
-let control = defaults.control
+let control: BlitzControl = defaults.control
 let requested = false
 let lastPreferences = ''
 
 function publish() {
-  if (online) self.postMessage({ type: 'fics-state', phase: online.phase, message: online.status() })
+  if (online) control = online.control
+  const status = online?.premove ? 'Premove queued. Escape to cancel.' : online?.status() ?? (online ? 'Your move' : '')
+  self.postMessage({ type: 'status', value: status })
   const current = online ?? local
   const value: Preferences = {
     mode, control, flat: current.flat, battle: current.battle,
@@ -105,16 +105,15 @@ function makeOnline() {
   game.battle = local.battle
   game.control = control
   game.phase = 'offline'
-  game.message = 'Choose a clock · Find opponent'
+  game.message = 'Connecting to FICS…'
   game.reconnect = () => connect(true)
   return game
 }
 
 function showBoard() {
   const game = online ?? local
-  app = mount(game.flat, (width) => self.postMessage({ type: 'crop', width }), game, publish)
+  app = mount(game.flat, (width) => self.postMessage({ type: 'crop', width }), game, publish, (next) => { void changeMode(next).catch(reportError) })
   app.setPortrait(portrait)
-  self.postMessage({ type: 'mode-ready', mode })
   publish()
 }
 
@@ -143,16 +142,6 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
   } else if (data.type === 'data') {
     const bytes = encoder.encode(data.data)
     for (const input of inputs) input(bytes)
-  } else if (data.type === 'mode') {
-    changeMode(data.value).catch(reportError)
-  } else if (data.type === 'fics' && online) {
-    control = data.control
-    online.control = control
-    if (data.action === 'find') connect(true)
-    else if (data.action === 'cancel') online.cancelSeek()
-    else if (data.action === 'resign') online.resign()
-    app?.sync(online.history.at(-1))
-    publish()
   } else if (data.type === 'portrait') {
     portrait = data.value
     app?.setPortrait(portrait)
@@ -190,4 +179,5 @@ async function run(columns: number, rows: number, flat: boolean, saved: Preferen
   control = saved.control
   if (mode === 'fics') online = makeOnline()
   showBoard()
+  if (online) connect()
 }

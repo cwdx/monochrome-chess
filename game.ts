@@ -5,7 +5,7 @@ import { kingCastlesTo, squareFile, squareRank } from 'chessops/util'
 
 export const promotions = ['queen', 'rook', 'bishop', 'knight'] as const
 
-function promotes(pos: Chess, from: Square, to: Square) {
+export function promotes(pos: Chess, from: Square, to: Square) {
   return pos.board.pawn.has(from) && (to < 8 || to >= 56)
 }
 
@@ -82,6 +82,7 @@ export class Game {
   cursor: Square = 12
   selected?: Square
   promotion?: NormalMove
+  premove?: NormalMove
   mode: 'CPU' | '2P' | 'FICS' = 'CPU'
   depth = 2
   flip = false
@@ -97,6 +98,33 @@ export class Game {
     if (outcome) return outcome.winner ? outcome.winner.toUpperCase() + ' WINS' : 'DRAW'
     if (this.repetition() >= 3) return 'DRAW · REPETITION'
     if (this.pos.halfmoves >= 100) return 'DRAW · 50 MOVES'
+  }
+
+  destinations(from: Square) {
+    return targets(this.pos, from)
+  }
+
+  canSelect() {
+    return !this.status()
+  }
+
+  clearInput() {
+    this.selected = this.promotion = this.premove = undefined
+  }
+
+  promote(role: (typeof promotions)[number]) {
+    if (!this.promotion) return
+    const move = { ...this.promotion, promotion: role }
+    this.promotion = undefined
+    this.play(move)
+  }
+
+  result(): { title: string; detail: string } | undefined {
+    const outcome = this.pos.outcome()
+    if (outcome?.winner) return { title: outcome.winner === 'white' ? 'White wins' : 'Black wins', detail: 'Checkmate' }
+    if (outcome) return { title: 'Draw', detail: this.pos.isStalemate() ? 'Stalemate' : 'Insufficient material' }
+    if (this.repetition() >= 3) return { title: 'Draw', detail: 'Threefold repetition' }
+    if (this.pos.halfmoves >= 100) return { title: 'Draw', detail: 'Fifty-move rule' }
   }
 
   play(input: NormalMove, server = false) {
@@ -138,6 +166,6 @@ export class Game {
     this.pos = Chess.default()
     this.history = []
     this.cursor = 12
-    this.selected = this.promotion = undefined
+    this.clearInput()
   }
 }
