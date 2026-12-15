@@ -18,7 +18,11 @@ try {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   const shot = (name: string) => page.screenshot({ path: 'shots/' + name + '.png' })
-  const tap = (x: number, y: number) => page.mouse.click(x * 2, y * 2)
+  const tap = async (x: number, y: number) => {
+    const frame = await page.locator('main').boundingBox()
+    assert.ok(frame)
+    await page.mouse.click(frame.x + x * frame.width / W, frame.y + y * frame.height / H)
+  }
   const scene = new Scene(),
     g = new Game()
   async function verify(name: string) {
@@ -60,13 +64,13 @@ try {
   await page.goto('/?view=2d')
   g.flat = true
   await verify('flat')
-  await page.goto('/')
+  await page.goto('/?view=3d')
   g.flat = false
   await verify('opening')
   await tap(175, 10)
   await page.waitForTimeout(100)
   await shot('settings')
-  await tap(190, 53)
+  await page.keyboard.press('Escape')
   g.mode = '2P'
   for (const [from, to] of [
     ['e2', 'e4'],
@@ -137,6 +141,7 @@ try {
   await verify('flat-undo')
 
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.context().clearCookies()
   await page.goto('/?view=2d')
   g.reset()
   g.flat = true
