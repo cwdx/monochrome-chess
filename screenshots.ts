@@ -142,6 +142,7 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.context().clearCookies()
+  await page.evaluate(() => sessionStorage.clear())
   await page.goto('/?view=2d')
   g.reset()
   g.flat = true
