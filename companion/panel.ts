@@ -29,7 +29,8 @@ export function specification(line: Line): Spec {
   return { root: 'root', elements }
 }
 
-const glyphs = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ')
+const glyphs = (s: string) => s.normalize('NFKD').replace(/\p{Mark}/gu, '').replace(/\.\.\./g, '…')
+  .replace(/[‐‑−]/g, '-').replace(/→/g, ' to ').replace(/[•⋅]/g, '·').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ')
 function fit(value: string, space: number, tail = false) {
   if (width(value) <= space) return value
   let shortened = ''
@@ -80,8 +81,10 @@ export class Panel extends Surface {
       const p = node.props
       if (node.type === 'Transcript') {
         const title = fit(state.mic || glyphs(String(p.title)), right - left - 263)
-        this.rect(left + 27, 10, width(title) + 14, 17, P)
-        label(this, left + 33, 13, title)
+        if (title !== 'Eve') {
+          this.rect(left + 27, 10, width(title) + 14, 17, P)
+          label(this, left + 33, 13, title)
+        }
         const rows: string[] = []
         let line = ''
         for (const word of glyphs(String(p.body)).split(' ')) {
