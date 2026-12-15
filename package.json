@@ -13,10 +13,15 @@
   "license": "GPL-3.0-or-later",
   "type": "module",
   "dependencies": {
+    "@json-render/core": "0.24.0",
     "@wterm/dom": "0.6.1",
     "@wterm/ghostty": "0.6.1",
+    "ai": "7.1.5",
     "chessops": "0.15.1",
-    "tui": "0.5.0"
+    "eve": "1.14.0",
+    "parakeet.js": "1.4.4",
+    "tui": "0.5.2",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
