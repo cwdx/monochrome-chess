@@ -8,7 +8,7 @@ import { drawFlat } from './flat.ts'
 import { titleBar, zoomBox } from './mac.ts'
 import { isLive } from './companion/commands.ts'
 import type { Desk } from './companion/desk.ts'
-import { arrange, paired, contains, fitImage, logical, type Layout } from './layout.ts'
+import { arrange, paired, contains, fitImage, logical, type Layout, type Region } from './layout.ts'
 import { DeskWindow } from './desktop.ts'
 import { RecordPanel } from './record.ts'
 import { createImage, drawImage, updateImage, runApp, type AppOptions, type Frame } from 'tui'
@@ -48,16 +48,12 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
   let record: RecordPanel | undefined
   let overlay: Surface | undefined
   let windowFrame: DeskWindow | undefined
-  const compose = (s: Surface, x = 0, y = 0) => {
-    if (frame.scale === 2) s.doubleInto(rgba, frame.width, x, y)
-    else s.rgba(rgba, frame.width, x, y)
-  }
+  const compose = (s: Surface, x = 0, y = 0) => s.rgba(rgba, frame.width, x, y, frame.scale)
   let sizeChanged = true,
     flat = g.flat
   const terminal = table.native
   const menu = terminal?.menu ?? new MenuBar(table)
   let textMode = false
-  let heldSquare: { square: number; again: boolean } | undefined
   let replay: Replay | undefined
   let introStart: number | undefined
   let introFrame: number | undefined
@@ -67,7 +63,6 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
   let lastQuip = ''
   let transition = false
   let transient = 0
-  let secondPress = false
   let diagramButton: '2' | '3' | undefined
   let livePhase: FicsGame['phase'] | undefined
   if (fics && !fics.interrupted && fics.phase !== 'playing' && fics.phase !== 'watching') {
@@ -83,7 +78,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     minute = -1
   let redraw = () => {},
     quit = () => {}
-  let press: { from: number; x: number; y: number; tapAgain: boolean } | undefined
+  let press: { from: number; x: number; y: number; tapAgain: boolean; diagram?: Region } | undefined
   let drag: DragPreview | undefined
   // A drop has already travelled to its destination. Keep a display-only
   // position while choosing a promotion or waiting for the server to echo it.
@@ -97,7 +92,6 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
   }
   const cancelDrag = () => {
     press = drag = undefined
-    secondPress = false
     diagramButton = undefined
   }
   function redrawInput() {
@@ -123,6 +117,20 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     }
     redrawInput()
     return true
+  }
+
+  function openNetwork(sheet?: Table['onConnect']) {
+    if (desk.study) desk.action('home')
+    menu.close()
+    if (!fics) {
+      table.onConnect = sheet
+      onMode('fics')
+      return
+    }
+    if (fics.needsLogin || sheet === 'account') menu.sheet = 'account'
+    else if (fics.phase === 'playing' || fics.phase === 'watching') menu.sheet = 'lobby'
+    else menu.sheet = sheet ?? 'lobby'
+    if (menu.sheet === 'watch') fics.listGames()
   }
 
   function command(k: string) {
@@ -258,16 +266,10 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
         motion = undefined
         return
       }
-      if (k === 'sound' || k === 'speech') {
-        desk.action(k)
-        return
-      }
-      if (k === 'intro-pref') {
-        p.intro = !p.intro
-        return
-      }
-      if (k === 'info-pref') {
-        p.info = !p.info
+      if (k === 'sound' || k === 'speech') return desk.action(k)
+      if (k === 'intro-pref' || k === 'info-pref') {
+        const pref = k === 'intro-pref' ? 'intro' : 'info'
+        p[pref] = !p[pref]
         return
       }
       if (k === 'audio-settings') {
@@ -326,16 +328,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       if (k === 'enter') menu.close()
       return
     }
-    if (k === 'a' || k === 'account') {
-      if (study) desk.action('home')
-      menu.close()
-      if (fics) menu.sheet = 'account'
-      else {
-        table.onConnect = 'account'
-        onMode('fics')
-      }
-      return
-    }
+    if (k === 'a' || k === 'account') return openNetwork('account')
     if (fics && (menu.sheet === 'account' || (menu.sheet === 'lobby' && k === 'login'))) {
       const change = canChangeAccount(fics)
       if (k === 'enter') k = !fics.registered && change ? 'login' : 'g'
@@ -375,19 +368,8 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       menu.sheet = 'lobby'
       return
     }
-    if (k === 'g' || k === 'offers' || k === 'watch' || k === 'invite') {
-      if (study) desk.action('home')
-      menu.close()
-      if (fics) {
-        menu.sheet = k === 'g' || fics.phase === 'playing' || fics.phase === 'watching' ? 'lobby' : k
-        if (fics.needsLogin) menu.sheet = 'account'
-        if (menu.sheet === 'watch') fics.listGames()
-      } else {
-        table.onConnect = k === 'g' ? undefined : k
-        onMode('fics')
-      }
-      return
-    }
+    if (k === 'g') return openNetwork()
+    if (k === 'offers' || k === 'watch' || k === 'invite') return openNetwork(k)
     if (fics && (menu.sheet === 'lobby' || k === 'o')) {
       if (fics.needsLogin) {
         menu.sheet = 'account'
@@ -460,7 +442,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       return
     }
     if (k === 'earlier' || k === 'later') {
-      menu.scrollRecord(k === 'earlier', source.history.length)
+      menu.scrollRecord(k === 'earlier')
       return
     }
     if (k === 'both') {
@@ -588,9 +570,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       }
       motion = cpuAt = undefined
       cursor = false
-    } else if (k === '?') menu.sheet = 'help'
-    else if (k === 'h') menu.sheet = 'record'
-    else if (k === 'm') {
+    } else if (k === 'm') {
       g.mode = g.mode === 'CPU' ? '2P' : 'CPU'
       g.selected = undefined
     } else if (k === 'l') g.depth = (g.depth % 3) + 1
@@ -659,15 +639,31 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     }
   }
 
-  function squaresAt(x: number, y: number) {
-    const cell = g.flat && !second ? flatHit(x, y, scene.width, scene.height) : hit(x, y, scene)
+  // Selection, a second tap to deselect and drag ownership work the same
+  // on the perspective court, the diagram and the text terminal.
+  function pressSquare(square: number, x: number, y: number, diagram?: Region) {
+    if (desk.study) return desk.puzzleSquare(square)
+    if (cpuTurn() || !g.canSelect()) return
+    cursor = false
+    const tapAgain = g.selected === square
+    if (!tapAgain) select(square)
+    if (g.selected === square && g.canPick(square)) press = { from: square, x, y, tapAgain, diagram }
+  }
+
+  function squaresAt(x: number, y: number, diagram?: Region) {
+    const flat = diagram || (g.flat && !second)
+    const cell = diagram
+      ? flatHit(x - diagram.x, y - diagram.y, diagram.width, diagram.height)
+      : flat
+        ? flatHit(x, y, scene.width, scene.height)
+        : hit(x, y, scene)
     const floor = cell === undefined ? undefined : orient(cell, g.flip)
-    const id = g.flat && !second ? -1 : scene.ids[y * scene.width + x]
+    const id = flat ? -1 : scene.ids[y * scene.width + x]
     return { cell, floor, piece: id >= 0 ? id : undefined }
   }
 
-  function dropTarget(x: number, y: number, from: number) {
-    const { floor, piece } = squaresAt(x, y)
+  function dropTarget(x: number, y: number, from: number, diagram?: Region) {
+    const { floor, piece } = squaresAt(x, y, diagram)
     const options = g.destinations(from)
     if (floor !== undefined && options.includes(floor)) return floor
     if (piece !== undefined && options.includes(piece) && g.isCapture(from, piece)) return piece
@@ -695,22 +691,35 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       return
     }
     if (action === 'press') transition = false
-    if (press && !contains({ x: 0, y: 0, ...frame.board }, x, y) && !secondPress) {
-      if (action === 'release') {
-        cancelDrag()
-        redrawInput()
+    // A drag cannot transfer to another board, a menu or the desk.
+    if (press && action !== 'press') {
+      const { from, diagram, tapAgain } = press
+      const inside = diagram ? contains(diagram, x, y) : x >= 0 && x < scene.width && y >= 0 && y < scene.height
+      if (!inside || !g.canSelect() || !g.canPick(from) || g.selected !== from) {
+        if (action === 'release') {
+          cancelDrag()
+          redrawInput()
+        }
+        return
       }
+      const dx = x - press.x,
+        dy = y - press.y
+      const moved = !!drag || Math.hypot(dx, dy) >= 8
+      if (!moved && action === 'move') return
+      const target = moved ? dropTarget(x, y, from, diagram) : undefined
+      if (action === 'move') drag = { from, dx, dy, target }
+      else {
+        cancelDrag()
+        if (target !== undefined) select(target, true)
+        else if (!moved && tapAgain) select(from)
+        onChanges()
+      }
+      redrawInput()
       return
     }
-    if (!press && (menu.sheet || menu.open >= 0 || menu.captured)) {
-      const prev = menu.open,
-        hover = menu.hover
-      const key = menu.pointer(g, px, py, action)
-      if (key) command(key)
-      if (key || action !== 'move' || menu.captured || prev !== menu.open || hover !== menu.hover) {
-        if (action !== 'move') onChanges()
-        redrawInput()
-      }
+    const menuActive = menu.sheet || menu.open >= 0 || menu.captured
+    if (!press && menuActive) {
+      pointMenu(px, py, action, true)
       return
     }
     // On a small display the diagram itself is a shortcut. Close it to
@@ -739,11 +748,11 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       redrawInput()
       return
     }
-    if (pane && !press && (desk.pressing || (!record?.pressing && !secondPress && contains(pane, x, y)))) {
+    if (pane && !press && (desk.pressing || (!record?.pressing && contains(pane, x, y)))) {
       desk.pointer(px - pane.x / frame.scale, py - pane.y / frame.scale, action)
       return
     }
-    if (!press && !secondPress && record && frame.record && (record.pressing || contains(frame.record, x, y))) {
+    if (!press && record && frame.record && (record.pressing || contains(frame.record, x, y))) {
       if (action === 'move' && !record.pressing) return
       const key = record.pointer(px - frame.record.x / frame.scale, py - frame.record.y / frame.scale, action)
       if (key) {
@@ -753,69 +762,15 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       redrawInput()
       return
     }
-    if (frame.second && (secondPress || contains(frame.second, x, y))) {
-      const r = frame.second
-      const sq = contains(r, x, y) ? flatHit(x - r.x, y - r.y, r.width, r.height) : undefined
-      const square = sq === undefined ? undefined : orient(sq, g.flip)
-      if (action === 'press' && square !== undefined) {
-        if (desk.study) desk.puzzleSquare(square)
-        else if (!cpuTurn() && g.canSelect()) {
-          const tapAgain = g.selected === square
-          if (!tapAgain) select(square)
-          if (g.selected === square && g.canPick(square)) {
-            press = { from: square, x, y, tapAgain }
-            secondPress = true
-          }
-        }
-      } else if (action === 'move') {
-        if (!secondPress || !press) return
-        const dx = x - press.x,
-          dy = y - press.y
-        if (!drag && Math.hypot(dx, dy) < 8) return
-        drag = { from: press.from, dx, dy, target: square }
-        redrawInput()
-        return
-      } else if (action === 'release' && secondPress && press) {
-        const { from, tapAgain } = press
-        const target = square !== from || (tapAgain && !drag) ? square : undefined
-        cancelDrag()
-        if (target !== undefined && g.selected === from) select(target, true)
-      }
+    if (contains(diagram, x, y)) {
+      if (action !== 'press') return
+      const { floor: square } = squaresAt(x, y, diagram)
+      if (square !== undefined) pressSquare(square, x, y, diagram)
       onChanges()
       redrawInput()
       return
     }
-    if (x < 0 || x >= scene.width || y < 0 || y >= scene.height) {
-      if (action !== 'move' && press) {
-        cancelDrag()
-        redrawInput()
-      }
-      return
-    }
-
-    // A captured drag belongs to the board, even if it crosses a menu.
-    if (press && action !== 'press') {
-      const { x: sx, y: sy, from, tapAgain } = press
-      const farEnough = Math.hypot(x - sx, y - sy) >= 8
-      if (!g.canSelect() || !g.canPick(from) || g.selected !== from) {
-        cancelDrag()
-        redrawInput()
-        return
-      }
-      if (action === 'move') {
-        if (!drag && !farEnough) return
-        drag = { from, dx: x - sx, dy: y - sy, target: dropTarget(x, y, from) }
-        redrawInput()
-        return
-      }
-      const target = farEnough || drag ? dropTarget(x, y, from) : tapAgain ? from : undefined
-      const snap = farEnough || !!drag
-      cancelDrag()
-      if (target !== undefined) select(target, snap)
-      onChanges()
-      redrawInput()
-      return
-    }
+    if (x < 0 || x >= scene.width || y < 0 || y >= scene.height) return
     if (desk.study && py >= 20) {
       if (action === 'press') {
         const { floor, piece } = squaresAt(x, y)
@@ -824,34 +779,35 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       }
       return
     }
-    const prev = menu.open,
-      hover = menu.hover
     // Never let the extra touch area below the menu steal a back-rank piece.
     const overPiece = py >= 20 && (!g.flat || !!second) && scene.ids[y * scene.width + x] >= 0
-    const result = overPiece ? undefined : menu.pointer(g, px, py, action)
-    if (result !== undefined) {
-      if (!result && prev === menu.open && hover === menu.hover && action === 'move') return
-      command(result)
-    } else {
-      if (action !== 'press' || (motion && !g.flat && !fics) || cpuTurn() || !g.canSelect()) return
-      const { cell, floor, piece } = squaresAt(x, y)
-      const options = g.selected === undefined ? [] : g.destinations(g.selected)
-      let square = floor
-      if (piece !== undefined && (floor === undefined || !options.includes(floor))) {
-        const p = cell === undefined ? undefined : center(cell, scene)
-        if (!p || floor === undefined || !g.pos.board.occupied.has(floor) || Math.hypot(x - p.x, y - p.y) > 10)
-          square = piece
-      }
-      cursor = false
-      if (square === undefined) g.clearInput()
-      else if (square === g.selected) press = { from: square, x, y, tapAgain: true }
-      else {
-        select(square)
-        if (g.selected === square && g.canPick(square)) press = { from: square, x, y, tapAgain: false }
-      }
+    if (!overPiece && pointMenu(px, py, action)) return
+    if (action !== 'press' || (motion && !g.flat && !fics)) return
+    const { cell, floor, piece } = squaresAt(x, y)
+    const options = g.selected === undefined ? [] : g.destinations(g.selected)
+    let square = floor
+    if (piece !== undefined && (floor === undefined || !options.includes(floor))) {
+      const p = cell === undefined ? undefined : center(cell, scene)
+      if (!p || floor === undefined || !g.pos.board.occupied.has(floor) || Math.hypot(x - p.x, y - p.y) > 10)
+        square = piece
     }
+    if (square === undefined) g.clearInput()
+    else pressSquare(square, x, y)
     onChanges()
     redrawInput()
+  }
+
+  function pointMenu(x: number, y: number, action: 'press' | 'release' | 'move', active = false) {
+    const prev = menu.open,
+      hover = menu.hover
+    const key = menu.pointer(g, x, y, action)
+    if (key === undefined && !active) return false
+    if (key) command(key)
+    if (action !== 'move' || key || menu.captured || prev !== menu.open || hover !== menu.hover) {
+      if (action !== 'move') onChanges()
+      redrawInput()
+    }
+    return true
   }
 
   function view(f: Frame) {
@@ -859,7 +815,6 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     const plain = terminal?.useText(f) ?? false
     if (plain !== textMode) {
       textMode = plain
-      heldSquare = undefined
       motion = undefined
       cancelDrag()
       sizeChanged = dirty = true
@@ -906,15 +861,6 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       dirty = true
     }
     const now = new Date()
-    table.follow(g)
-    if (table.notice !== lastQuip) {
-      lastQuip = table.notice
-      quipEnd = f.time + 3050
-    }
-    if (table.notice && f.time > quipEnd) {
-      table.notice = lastQuip = ''
-      dirty = true
-    }
     if (transient === 1) transient = f.time + 155
     if (transient && f.time >= transient) {
       transient = 0
@@ -977,7 +923,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
               if (thinking !== request) return
               thinking = undefined
               if (g.pos !== position || previous !== g.history.at(-1) || !cpuTurn() || desk.study || depth !== g.depth)
-                return
+                return redrawInput()
               const reply = answer?.move ?? computer(g.pos, 2)
               if (reply && g.play(reply)) {
                 begin()
@@ -999,7 +945,15 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       thinking?.abort()
       thinking = undefined
     }
-    const result = g.result()
+    const result = table.follow(g)
+    if (table.notice !== lastQuip) {
+      lastQuip = table.notice
+      quipEnd = f.time + 3050
+    }
+    if (table.notice && f.time > quipEnd) {
+      table.notice = lastQuip = ''
+      dirty = true
+    }
     if (result?.title !== seenResult?.title || result?.detail !== seenResult?.detail) {
       resultShown = false
       seenResult = result
@@ -1026,9 +980,10 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     }
     desk.state.front = !menu.sheet
     desk.state.hideRecord = !!frame.record && frame.record.height >= 120 && table.prefs.record
+    const animating = opening || (replay && !replay.done) || (cpuAt !== undefined && !thinking) || table.notice
     if (plain && terminal) {
       terminal.draw(f, cursor, opening ? since : undefined, replay)
-      if (opening || (replay && !replay.done) || cpuAt !== undefined || table.notice) f.animate()
+      if (animating) f.animate()
       return
     }
     const elapsed = f.time - (startAt ?? f.time)
@@ -1037,38 +992,36 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     const clockKey = clocks && clocks.white + '/' + clocks.black + '/' + clocks.turn
     const panelTick = desk.tick(Date.now())
     const repaint = dirty || clockKey !== shownClocks || minute !== now.getMinutes() || (motion && lastFrame !== tick)
-    if (repaint) {
+    if (repaint && !replay) {
       const board = fics?.rewound ?? desk.board
       if (dropped && !g.promotion && !fics?.awaitingMove) dropped = undefined
+      // The record keeps the confirmed game. Both views show the same
+      // pending drop until a promotion is chosen or the server replies.
+      const preview = desk.study || fics?.rewound ? undefined : dropped
+      if (preview) preview.flip = board.flip
+      const position = preview ?? board
+      const flat = !second && board.flat
+      const active = !desk.study && !preview
+      scene.paint(
+        position,
+        active && cursor,
+        active && !second ? motion : undefined,
+        elapsed,
+        active && !press?.diagram ? drag : undefined,
+        flat
+      )
+      if (!preview && (second || (!motion && !drag))) markings(scene, board, table.prefs.markers, desk.arrows, flat)
       if (second && frame.second) {
-        const court = Object.create(board) as Game
-        court.flat = false
-        scene.paint(court, !desk.study && cursor, undefined, 0, secondPress ? undefined : drag)
         second.bits.fill(1)
-        drawFlat(second, board, cursor, undefined, 0, secondPress ? drag : undefined)
+        drawFlat(second, position, !preview && cursor, undefined, 0, press?.diagram ? drag : undefined)
         titleBar(second, 0, 0, second.width, desk.study ? 'Analysis Board' : 'Flat Board', true, !menu.sheet)
         if (!menu.sheet) zoomBox(second, second.width - 21, diagramButton === '2')
         if (diagramButton === '3') second.rect(11, 7, 8, 8)
-        const flatBoard = Object.create(board) as Game
-        flatBoard.flat = true
-        markings(second, flatBoard, table.prefs.markers, desk.arrows)
+        if (!preview) markings(second, board, table.prefs.markers, desk.arrows, true)
         // The diagram has its own pixel grid. Only the controls use the
         // larger text scale on narrow screens.
         second.rgba(rgba, frame.width, frame.second.x, frame.second.y)
-        markings(scene, court, table.prefs.markers, desk.arrows)
-      } else if (dropped && !desk.study) {
-        dropped.flat = g.flat
-        dropped.flip = g.flip
-        scene.paint(dropped)
-      } else
-        scene.paint(
-          board,
-          !desk.study && cursor,
-          desk.study ? undefined : motion,
-          elapsed,
-          desk.study ? undefined : drag
-        )
-      if (!second && !motion && !dropped && !drag) markings(scene, board, table.prefs.markers, desk.arrows)
+      }
       if (transient && g.history.length) {
         const pt = center(orient(g.history.at(-1)!.move.to, g.flip), scene)
         for (let i = 0; i < 8; i++) {
@@ -1117,17 +1070,14 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     if (repaint || panelTick !== shownPanel) {
       shownPanel = panelTick
       const r = frame.desk
-      if (r) {
+      if (r && !replay) {
         const size = logical(r, frame.scale)
         const panel = desk.draw(size.width, size.height)
         if (!menu.sheet) windowFrame?.paint(panel, panel.titleWidth)
         compose(panel, r.x, r.y)
       }
-      if (overlay) {
-        if (frame.scale === 1) overlay.overlayInto(rgba, frame.width)
-        else compose(overlay)
-      }
       if (replay) replay.paint(rgba, frame.width, frame.height, f.time, screen)
+      else if (overlay) compose(overlay)
       if (opening) paintIntroRGBA(rgba, frame.width, frame.height, since)
       updateImage(image, rgba, frame.width, frame.height)
       minute = now.getMinutes()
@@ -1135,7 +1085,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       dirty = false
     }
     drawImage(f, !table.native ? { x: 0, y: 0, columns: W / 8, rows: H / 16 } : viewport(f, frame), image)
-    if (motion || transient || !!table.notice || opening || (replay && !replay.done) || cpuAt !== undefined) f.animate()
+    if (motion || transient || animating) f.animate()
   }
 
   const opts: AppOptions = {
@@ -1148,30 +1098,18 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
           if (m.action !== 'press' && m.action !== 'release') return true
           if (m.button !== 'left') return true
           const down = m.action === 'press'
-          if (down) heldSquare = undefined
+          if (down) cancelDrag()
           if (table.opening !== 'off' || replay) {
             if (down) command('escape')
           } else {
             const hit = terminal.pointer(m.x, m.y, down)
             if (typeof hit === 'string') command(hit)
             else if (hit !== undefined) {
-              if (desk.study) {
-                if (down) desk.puzzleSquare(hit)
-              } else if (!cpuTurn() && g.canSelect()) {
-                if (down) {
-                  const again = hit === g.selected
-                  if (!again) select(hit)
-                  if (g.selected === hit) heldSquare = { square: hit, again }
-                } else if (
-                  heldSquare &&
-                  g.selected === heldSquare.square &&
-                  (heldSquare.again || hit !== heldSquare.square)
-                )
-                  select(hit)
-              }
+              if (down) pressSquare(hit, m.x, m.y)
+              else if (press && press.from === g.selected && (press.tapAgain || hit !== press.from)) select(hit)
             }
           }
-          if (!down) heldSquare = undefined
+          if (!down) cancelDrag()
           onChanges()
           redrawInput()
           return true
@@ -1195,17 +1133,13 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
   }
   return {
     ...opts,
-    invalidate() {
-      dirty = true
-      redraw()
-    },
+    invalidate: redrawInput,
     invoke(key: string) {
       cancelDrag()
       if (!g.promotion && key !== 'escape') menu.close()
       command(key)
       onChanges()
-      dirty = true
-      redraw()
+      redrawInput()
     },
     pointer,
     setViewport(view: Extent) {
@@ -1244,8 +1178,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
         if (!press && !(dropped && last.pos.turn === fics?.side)) begin()
       } else if (!g.history.length) motion = undefined
       if (!fics?.awaitingMove && !g.promotion) dropped = undefined
-      dirty = true
-      redraw()
+      redrawInput()
     },
     dispose() {
       thinking?.abort()

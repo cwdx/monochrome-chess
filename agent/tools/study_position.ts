@@ -1,8 +1,8 @@
 import { defineTool } from 'eve/tools'
 import { z } from 'zod'
-import { parseFen, makeFen } from 'chessops/fen'
-import { Chess } from 'chessops/chess'
-import { makeSan, parseSan } from 'chessops/san'
+import { readPosition, positionFacts } from '../position.ts'
+import type { Chess } from 'chessops/chess'
+import { makeSan, makeSanAndPlay, parseSan } from 'chessops/san'
 import { makeSquare, kingCastlesTo } from 'chessops/util'
 import { between } from 'chessops/attacks'
 import { computer, moves } from '../../game.ts'
@@ -30,27 +30,19 @@ export default defineTool({
     'Inspect a FEN or test up to six consecutive moves on a copy. Returns canonical SAN, legal replies, checks, castling paths, en passant, the outcome and a shallow two-ply candidate. Use an empty line for the position as it stands.',
   inputSchema: z.object({ fen: z.string().max(120), line: z.array(z.string().max(10)).max(6) }),
   execute({ fen, line }) {
-    const parsed = parseFen(fen).chain((setup) => Chess.fromSetup(setup))
-    if (parsed.isErr || parsed.value.board.occupied.size() > 32) return { error: 'Invalid position' }
-    const pos = parsed.value
+    const pos = readPosition(fen)
+    if (!pos) return { error: 'Invalid position' }
     const played: string[] = []
     for (const san of line) {
       const move = parseSan(pos, san)
       if (!move || pos.isEnd()) return { error: 'Illegal move: ' + san }
-      played.push(makeSan(pos, move))
-      pos.play(move)
+      played.push(makeSanAndPlay(pos, move))
     }
     const choice = computer(pos, 2)
     const legal = pos.isEnd() ? [] : moves(pos)
     return {
-      fen: makeFen(pos.toSetup()),
+      ...positionFacts(pos),
       played,
-      turn: pos.turn,
-      check: pos.isCheck(),
-      checkers: [...pos.ctx().checkers].map(makeSquare),
-      mate: pos.isCheckmate(),
-      stalemate: pos.isStalemate(),
-      outcome: pos.outcome(),
       castling: { short: castle(pos, 'h'), long: castle(pos, 'a') },
       enPassant: legal.filter((m) => m.to === pos.epSquare && pos.board.pawn.has(m.from)).map((m) => makeSan(pos, m)),
       suggestion: choice && makeSan(pos, choice),

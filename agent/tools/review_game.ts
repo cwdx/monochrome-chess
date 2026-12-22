@@ -1,12 +1,12 @@
 import { defineTool } from 'eve/tools'
 import { z } from 'zod'
 import { between } from 'chessops/attacks'
-import { Chess } from 'chessops/chess'
-import { makeFen, parseFen } from 'chessops/fen'
+import type { Chess } from 'chessops/chess'
+import { positionFacts, readPosition } from '../position.ts'
 import { makeSan, makeSanAndPlay, parseSan } from 'chessops/san'
 import type { Role } from 'chessops/types'
 import { makeSquare, opposite } from 'chessops/util'
-import { Game, moves } from '../../game.ts'
+import { Game, moves, matingMoves } from '../../game.ts'
 
 const inputSchema = z.strictObject({
   startFen: z.string().min(1).max(120),
@@ -20,19 +20,6 @@ function material(pos: Chess) {
   const count = { white: 0, black: 0 }
   for (const [, piece] of pos.board) count[piece.color] += points[piece.role]
   return count
-}
-
-function facts(pos: Chess) {
-  const outcome = pos.outcome()
-  return {
-    fen: makeFen(pos.toSetup()),
-    turn: pos.turn,
-    check: pos.isCheck(),
-    mate: pos.isCheckmate(),
-    stalemate: pos.isStalemate(),
-    outcome: outcome && { winner: outcome.winner ?? null },
-    material: material(pos),
-  }
 }
 
 // Inspect the checking pieces after a mating move, including discovered check.
@@ -50,7 +37,7 @@ function matingChecks(pos: Chess) {
 function inspect(game: Game, index: number) {
   const played = game.history[index]
   const pos = played?.pos ?? game.pos
-  const state = facts(pos)
+  const state = positionFacts(pos)
   const legal: string[] = []
   const mates = []
   if (!state.outcome) {
@@ -66,7 +53,7 @@ function inspect(game: Game, index: number) {
     index,
     legal,
     playedNext: played?.san,
-    checkers: [...pos.ctx().checkers].map(makeSquare),
+    material: material(pos),
     mateInOne: mates.map((m) => m.san),
     matingChecks: mates,
     castlingRights: state.fen.split(' ')[2],
@@ -76,42 +63,29 @@ function inspect(game: Game, index: number) {
 
 // Treat consecutive captures and promotions as a single material change.
 // A pawn taken and immediately recaptured is not a lasting one-pawn swing.
-function exchanges(game: Game) {
-  const rows = new Map<number, { afterIndex: number; whiteMinusBlackBefore: number; whiteMinusBlackAfter: number }>()
-  const changes = (index: number) => /[x=]/.test(game.history[index].san)
-  const balance = (index: number) => {
-    const count = material(game.history[index]?.pos ?? game.pos)
+function exchangeAt(game: Game, index: number) {
+  const changes = (ply: number) => /[x=]/.test(game.history[ply]?.san ?? '')
+  if (!changes(index) || changes(index - 1)) return
+  const balance = (ply: number) => {
+    const count = material(game.history[ply]?.pos ?? game.pos)
     return count.white - count.black
   }
-  for (let index = 0; index < game.history.length; ) {
-    if (!changes(index)) {
-      index++
-      continue
-    }
-    const first = index
-    while (index < game.history.length && changes(index)) index++
-    rows.set(first, { afterIndex: index, whiteMinusBlackBefore: balance(first), whiteMinusBlackAfter: balance(index) })
-  }
-  return rows
+  let afterIndex = index + 1
+  while (changes(afterIndex)) afterIndex++
+  return { afterIndex, whiteMinusBlackBefore: balance(index), whiteMinusBlackAfter: balance(afterIndex) }
 }
 
 // At most one layer of legal moves per position, including the final position.
 // Prioritize mating opportunities, promotions and larger changes in material.
 function overview(game: Game) {
-  const windows = exchanges(game)
   const events = []
   for (let index = 0; index <= game.history.length; index++) {
     const played = game.history[index]
     const pos = played?.pos ?? game.pos
     if (pos.isEnd()) continue
-    const mateInOne: string[] = []
-    for (const move of moves(pos)) {
-      const next = pos.clone()
-      next.play(move)
-      if (next.isCheckmate()) mateInOne.push(makeSan(pos, move))
-    }
+    const mateInOne = Array.from(matingMoves(pos), ({ move }) => makeSan(pos, move))
     const san = played?.san
-    const exchange = windows.get(index)
+    const exchange = exchangeAt(game, index)
     const change = exchange ? Math.abs(exchange.whiteMinusBlackAfter - exchange.whiteMinusBlackBefore) : 0
     const givesCheck = san?.endsWith('+') || san?.endsWith('#')
     const castle = san?.startsWith('O-O')
@@ -140,7 +114,7 @@ function overview(game: Game) {
     .slice(0, 6)
     .map((e) => e.moment)
     .sort((a, b) => a.index - b.index)
-  return { ...facts(game.pos), plies: game.history.length, moments }
+  return { ...positionFacts(game.pos), material: material(game.pos), plies: game.history.length, moments }
 }
 
 export function reviewGame(request: z.infer<typeof inputSchema>) {
@@ -148,10 +122,10 @@ export function reviewGame(request: z.infer<typeof inputSchema>) {
   if (!input.success) return { error: 'Invalid review request' }
   const { startFen, record, index } = input.data
   if (index > record.length) return { error: 'Index exceeds the record' }
-  const parsed = parseFen(startFen).chain((setup) => Chess.fromSetup(setup))
-  if (parsed.isErr || parsed.value.board.occupied.size() > 32) return { error: 'Invalid starting position' }
+  const pos = readPosition(startFen)
+  if (!pos) return { error: 'Invalid starting position' }
   const game = new Game()
-  game.pos = parsed.value
+  game.pos = pos
   // Verify the whole score before exposing any position, even an earlier one.
   for (const [i, san] of record.entries()) {
     const move = parseSan(game.pos, san)

@@ -15,8 +15,8 @@ import { randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { eveEndpoint } from './terminal-desk.ts'
-import { isBlitzControl } from './fics-game.ts'
-import { introRate, prepareIntroAudio } from './intro-audio.ts'
+import { isBlitzControl } from './fics-profile.ts'
+import { effectNotes, introRate, prepareIntroAudio } from './intro-audio.ts'
 import { importPGN, readEntries } from './library.ts'
 import { preferenceCookie, readPreferences, type Preferences } from './preferences.ts'
 import type { AudioSettings } from './companion/panel.ts'
@@ -247,20 +247,8 @@ export function wave(samples: Float32Array) {
   return bytes
 }
 
-const notes: Record<string, number[]> = {
-  move: [720],
-  castle: [720, 515],
-  capture: [410, 1260],
-  tick: [1180],
-  check: [1318, 2636],
-  mic: [880],
-  match: [659, 988],
-  promotion: [523, 659, 784, 1046],
-  mate: [392, 523, 659, 784, 1046],
-  result: [784, 659, 523],
-}
 export function effect(name: string) {
-  const tune = notes[name]
+  const tune = effectNotes[name]
   if (!tune) return
   const tap = ['move', 'castle', 'capture', 'tick'].includes(name)
   const step = name === 'capture' ? 0.021 : 0.095

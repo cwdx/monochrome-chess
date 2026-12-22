@@ -1,3 +1,4 @@
+import { validLogin, type FicsLogin } from './fics-profile.ts'
 import { bindSender, type FicsGame } from './fics-game.ts'
 
 // FICS's own public WebSocket port uses Timeseal binary packets.
@@ -21,22 +22,6 @@ export function timeseal(command: string, now = Date.now()) {
   for (let i = 0; i < padded; i++) packet[i] = ((packet[i] | 128) ^ key.charCodeAt(i % key.length)) - 32
   packet.set([128, 10], padded)
   return packet
-}
-
-export type FicsLogin = { handle: string; password: string }
-
-export function validLogin(login: FicsLogin) {
-  // FICS handles are letters only. Timeseal carries seven-bit text and
-  // treats line endings and control bytes as protocol delimiters.
-  return (
-    !!login &&
-    typeof login.handle === 'string' &&
-    /^[A-Za-z]{3,17}$/.test(login.handle) &&
-    !/^guest$/i.test(login.handle) &&
-    typeof login.password === 'string' &&
-    /^[ -~]{1,128}$/.test(login.password) &&
-    login.password.trim().length > 0
-  )
 }
 
 const loginPrompt = /(?:^|\n)\s*login:\s*$/i

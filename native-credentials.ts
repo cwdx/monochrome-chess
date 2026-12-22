@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { validLogin, type FicsLogin } from './fics-websocket.ts'
+import { validLogin, type FicsLogin } from './fics-profile.ts'
 
 export class CredentialError extends Error {
   readonly code: 'unavailable' | 'failed'

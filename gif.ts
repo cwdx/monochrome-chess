@@ -3,30 +3,14 @@
 import type { Surface } from './ink.ts'
 
 export function engraving(width: number, height: number) {
-  const bytes = [
-    71,
-    73,
-    70,
-    56,
-    57,
-    97,
-    width & 255,
-    width >> 8,
-    height & 255,
-    height >> 8,
-    128,
-    0,
-    0,
-    0,
-    0,
-    0,
-    255,
-    255,
-    255,
-  ]
+  const bytes = Array.from(new TextEncoder().encode('GIF89a'))
+  const word = (n: number) => bytes.push(n & 255, n >> 8)
+  word(width)
+  word(height)
+  bytes.push(128, 0, 0) // Global table with two colours, black background
+  bytes.push(0, 0, 0, 255, 255, 255)
   const next = new Uint16Array(8192)
   const previous = new Uint8Array(width * height).fill(255)
-  const word = (n: number) => bytes.push(n & 255, n >> 8)
 
   function frame(surface: Surface, delay: number) {
     // Only the rectangle enclosing changed pixels needs another copy.
@@ -106,5 +90,9 @@ export function engraving(width: number, height: number) {
     }
     bytes.push(0)
   }
-  return { frame, finish: () => Uint8Array.from([...bytes, 59]) }
+  function finish() {
+    bytes.push(59)
+    return Uint8Array.from(bytes)
+  }
+  return { frame, finish }
 }

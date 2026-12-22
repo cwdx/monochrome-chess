@@ -169,15 +169,16 @@ export class Table {
     }
     if (same && result && !this.ended && !tail?.san.endsWith('#')) sound('result')
     this.ended = !!result
-    if (!tail || !result || this.saved === tail) return
+    if (!tail || !result || this.saved === tail) return result
     this.saved = tail
     this.save(game)
     this.groom ||= appointment(game)
     this.duel = undefined
-    if (!(game instanceof FicsGame) || !game.side || resultCode(game) === '*') return
+    if (!(game instanceof FicsGame) || !game.side || resultCode(game) === '*') return result
     const opponent = game.side === 'white' ? game.black : game.white
-    if (!opponent) return
+    if (!opponent) return result
     const points = result.title === 'Draw' ? 0.5 : result.title === 'You won' ? 1 : 0
     this.duel = this.rivals.result(game.account, opponent, points)
+    return result
   }
 }

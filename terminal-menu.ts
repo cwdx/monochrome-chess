@@ -3,7 +3,18 @@ import { isLive } from './companion/commands.ts'
 import type { Desk } from './companion/desk.ts'
 import { blitzControls, FicsGame } from './fics-game.ts'
 import { promotions, type Game } from './game.ts'
-import { levels, menus, profileRows, type MenuBar } from './menu.ts'
+import {
+  confirmation,
+  gameInfo,
+  levels,
+  matchHeader,
+  menus,
+  opponents,
+  profileRows,
+  sides,
+  watchControls,
+  type MenuBar,
+} from './menu.ts'
 import { canChangeAccount } from './table.ts'
 import { courtTitles } from './vizier.ts'
 
@@ -50,7 +61,7 @@ export class TerminalMenu {
       items.push({ key, label })
     }
     const check = (key: string, label: string, on: boolean) => add(key, marked(label, on))
-    let title = '',
+    let title: string = s ? m.title(s, g) : '',
       initial = '',
       headings: string[] = []
     if (!s) {
@@ -62,38 +73,29 @@ export class TerminalMenu {
         if (!disabled) add(key, (checked ? '* ' : '') + label + (key.length === 1 ? '  ' + key.toUpperCase() : ''))
       if (!m.open) add('q', 'Quit  Q')
     } else if (s === 'prefs') {
-      title = 'Preferences'
       for (const [label, key, on] of m.preferences(g, desk?.state)) check(key, label, on)
       add('quiet', 'Quiet mode')
       add('audio-settings', 'Voice settings')
       if (!isLive(g)) add('intro', 'Replay intro')
       add('dismiss', 'Done')
     } else if (s === 'player') {
-      title = 'Play The Vizier'
-      for (const side of ['White', 'Black', 'Random'])
-        check(side.toLowerCase(), 'Your side: ' + side, m.side === side.toLowerCase())
-      levels.forEach((level, i) => check('psk'[i], 'Strength: ' + level, m.strength === i + 1))
+      for (const [side, key] of sides) check(key, 'Your side: ' + side, m.side === key)
+      levels.forEach(([level, key], i) => check(key, 'Strength: ' + level, m.strength === i + 1))
       add('start-cpu', 'Start game')
     } else if (s === 'opponent') {
-      title = 'Choose an opponent'
-      add('player', 'The Vizier')
-      add('two', 'Two players')
-      add('g', 'Live Blitz')
+      for (const [label, key] of opponents) add(key, label)
     } else if (s === 'promote') {
-      title = 'Promote pawn to'
       promotions.forEach((role, i) => add('qrbn'[i], 'QRBN'[i] + '  ' + role))
     } else if (s === 'new' || s === 'leave' || s === 'resign') {
-      title = s === 'new' ? 'Replace this position?' : s === 'leave' ? 'Leave and resign?' : 'Resign this game?'
+      const [label, key] = confirmation[s]
       add('escape', 'Cancel')
-      add(s === 'new' ? 'confirm' : s, s === 'new' ? 'New game' : s === 'leave' ? 'Leave' : 'Resign')
+      add(key, label)
     } else if ((s === 'players' || s === 'stored') && f) {
       const { lines, actions } = m.directory.page(f, s)
-      title = s === 'players' ? 'Players' : 'Stored games'
       info.push(...lines)
       for (const row of actions) for (const [label, key] of row) add(key, label)
       initial = 'dismiss'
     } else if (s === 'account' && f) {
-      title = 'FICS Account'
       const change = canChangeAccount(f)
       if (f.registered) {
         info.push('Signed in as ' + f.guest, 'Class      Rating    Won   Lost   Drew')
@@ -122,7 +124,6 @@ export class TerminalMenu {
       }
       if (t.notice && !info.includes(t.notice)) info.push(t.notice)
     } else if (s === 'lobby' && f && f.phase !== 'playing' && f.phase !== 'watching') {
-      title = 'Live Blitz'
       info.push(join(f.message, f.myRating))
       if (f.seeking) {
         info.push((f.rated ? 'Rated' : 'Unrated') + ' ' + f.control)
@@ -145,37 +146,21 @@ export class TerminalMenu {
         initial = f.control
       }
     } else if (s === 'info' || s === 'lobby') {
-      title = s === 'lobby' ? 'Live Blitz' : 'Game information'
+      const { mode, status, moves } = gameInfo(g)
       if (f?.matchType) {
         const clocks = f.clocks()
         info.push(
-          join(
-            '#' + f.id,
-            f.matchControl,
-            f.matchType,
-            f.matchRated === undefined ? '' : f.matchRated ? 'Rated' : 'Unrated'
-          )
-        )
-        info.push(
+          matchHeader(f),
           join('White', f.white, f.whiteRating, clocks?.white),
           join('Black', f.black, f.blackRating, clocks?.black)
         )
-      } else info.push(f?.message ?? (g.mode === 'CPU' ? 'The Vizier - ' + levels[g.depth - 1] : 'Two players'))
-      info.push(g.result()?.title ?? (g.pos.turn === 'white' ? 'White' : 'Black') + ' to move')
-      if (g.history.length)
-        info.push(
-          g.history
-            .slice(-5)
-            .map((move) => move.san)
-            .join('  ')
-        )
+      } else info.push(mode)
+      info.push(status, moves)
       add('dismiss', s === 'lobby' ? 'Resume' : 'Close')
       if (f?.phase === 'watching') {
         info.push(f.watchStatus)
         if (s === 'lobby') add('stop-watch', 'Stop watching  W')
-        add('rewind', 'Rewind')
-        add('forward', 'Next move')
-        add('jump-live', 'Jump to Live')
+        for (const [label, key] of watchControls) add(key, label)
       }
       if (f) add('players', 'Players')
       if (s === 'lobby' && f?.phase === 'playing') {
@@ -195,7 +180,6 @@ export class TerminalMenu {
       add('decline', 'Cancel')
       add('accept', t.invitation ? 'Challenge' : 'Accept')
     } else if (s === 'invite' && f) {
-      title = 'Invite a friend'
       info.push(
         'Play ' + f.control + ' unrated.',
         f.guest ? 'You are ' + f.guest + '. Stay connected.' : 'Waiting for a FICS handle...'
@@ -203,25 +187,19 @@ export class TerminalMenu {
       if (f.guest) add('invite-link', 'Get link')
       add('dismiss', 'Cancel')
     } else if (s === 'library') {
-      title = 'Game library'
       const e = t.entries[t.selected]
+      info.push(...m.libraryLines())
       if (e) {
-        info.push(
-          join(e.date, t.selected + 1 + ' of ' + t.entries.length),
-          join(e.white, e.whiteElo, e.score, e.black, e.blackElo)
-        )
-        info.push(e.note ? 'Move ' + Math.ceil((e.ply ?? 1) / 2) + '  ' + e.note : e.board.moves.length + ' half-moves')
         add('open-record', 'Review')
         add('replay-saved', 'Replay')
         add('export-saved', 'Export PGN')
         add('star', e.star ? 'Unstar' : 'Star')
         if (t.selected > 0) add('newer', 'Newer')
         if (t.selected + 1 < t.entries.length) add('older', 'Older')
-      } else info.push('Your finished games will appear here.')
+      }
       add('import', 'Open PGN')
       if (t.notice && !info.includes(t.notice)) info.push(t.notice)
     } else if (s === 'record') {
-      title = 'Move record'
       if (!source.history.length) info.push('No moves yet.')
       source.history.forEach(({ pos, san }, i) => {
         add('ply:' + (i + 1), pos.fullmoves + (pos.turn === 'white' ? '.   ' : '... ') + san)
@@ -232,24 +210,13 @@ export class TerminalMenu {
         add('jump-live', 'Jump to Live')
       } else if (isLive(g)) info.push('Review is available after the game.')
     } else if (s === 'result') {
-      title = g.result()?.title ?? 'Game over'
-      info.push(g.result()?.detail ?? '')
-      const line = m.resultLine(g)
-      if (line) info.push(line)
-      add('review', f?.interrupted ? 'Review locally' : 'Review')
-      if (desk?.canAsk && !f?.interrupted) add('debrief', 'Ask The Vizier')
-      if (g.history.length) add('replay', 'Replay finish')
-      if (!f?.interrupted && g.pos.isCheckmate()) add('share', 'Share finish')
-      add('export', 'Export PGN')
-      if (!f?.interrupted) add('library', 'Game library')
-      else add('local', 'Over the board')
-      if (f?.side && !f.interrupted) {
-        if (f.rematchLabel) add('rematch', f.rematchLabel)
-        add('g', 'Lobby')
-        add('again', (f.rated ? 'Rated ' : 'Another ') + f.control)
-      } else add('again', !f ? 'New game' : f.needsLogin ? 'FICS account' : 'Back to lobby')
+      info.push(g.result()?.detail ?? '', m.resultLine(g))
+      for (const row of m.resultActions(g, desk?.canAsk))
+        for (const [label, key] of row) if (key !== 'dismiss') add(key, label)
+      // A text menu can show both alternatives where the dialog fits only one.
+      if (items.some((item) => item.key === 'share')) add('export', 'Export PGN')
+      if (items.some((item) => item.key === 'rematch')) add('library', 'Game library')
     } else if (s === 'honours') {
-      title = 'Court Appointments'
       info.push('From the Game Library', ...courtTitles(t.entries, t.groom))
       add('dismiss', 'Close')
     } else {

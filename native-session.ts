@@ -1,4 +1,5 @@
-import { loginRejected, validLogin, type FicsLogin } from './fics-websocket.ts'
+import { validLogin, type FicsLogin } from './fics-profile.ts'
+import { loginRejected } from './fics-websocket.ts'
 import type { FicsGame } from './fics-game.ts'
 import type { NativeStorage } from './native.ts'
 

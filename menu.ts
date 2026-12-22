@@ -15,28 +15,32 @@ import { makeSquare } from 'chessops/util'
 type Item = [title: string, key: string, checked?: boolean, disabled?: boolean]
 type Menu = { title: string; x: number; items: Item[] }
 type Button = { x: number; y: number; w: number; h: number; key: string }
-export type Sheet =
-  | 'help'
-  | 'honours'
-  | 'record'
-  | 'new'
-  | 'promote'
-  | 'resign'
-  | 'leave'
-  | 'lobby'
-  | 'account'
-  | 'players'
-  | 'stored'
-  | 'result'
-  | 'player'
-  | 'prefs'
-  | 'offers'
-  | 'watch'
-  | 'library'
-  | 'invite'
-  | 'incoming'
-  | 'info'
-  | 'opponent'
+// Each sheet has one title and a default height at desktop scale.
+const sheets = {
+  help: ['ChessDuel 64', 224],
+  honours: ['Court Appointments', 238],
+  prefs: ['Preferences', 280],
+  record: ['Move Record', 254],
+  library: ['Game Library', 264],
+  lobby: ['Live Blitz', 248],
+  account: ['FICS Account', 248],
+  players: ['Players', 252],
+  stored: ['Stored Games', 222],
+  player: ['Play The Vizier', 211],
+  new: ['Start a new game?', 110],
+  resign: ['Resign this game?', 110],
+  leave: ['Leave and resign?', 110],
+  result: ['Game over', 201],
+  info: ['Game Information', 154],
+  opponent: ['Choose an opponent', 136],
+  invite: ['Invite a Friend', 156],
+  incoming: ['Game invitation', 129],
+  promote: ['Promote pawn to…', 174],
+  watch: ['Watch', 228],
+  offers: ['Open Games', 228],
+} as const
+export type Sheet = keyof typeof sheets
+
 const bar = 20,
   menuWidth = 192
 // Reserve both ten-character clocks, including the fractional second, before
@@ -48,12 +52,56 @@ const fullHeadings = headingWidth(17, 'File', 'Edit', 'Game', 'Move', 'Board', '
 const compactHeadings = headingWidth(13, 'Game', 'Move', 'Board', 'Network', 'Window')
 const tightHeadings = headingWidth(11, 'Game', 'Move', 'Board', 'Net')
 const crest = [0x0180, 0x43c2, 0x67e6, 0x7ffe, 0x3ffc, 0, 0x1ff8, 0x0ff0, 0x0e70, 0x0c30, 0x1c38, 0x3ffc, 0x3ffc]
-export const levels = ['Page', 'Squire', 'Knight']
+type Action = [label: string, key: string]
+export const opponents: Action[] = [
+  ['The Vizier…', 'player'],
+  ['Two Players', 'two'],
+  ['Live Blitz…', 'g'],
+]
+export const sides: Action[] = [
+  ['White', 'white'],
+  ['Black', 'black'],
+  ['Random', 'random'],
+]
+export const levels: Action[] = [
+  ['Page', 'p'],
+  ['Squire', 's'],
+  ['Knight', 'k'],
+]
+export const watchControls: Action[] = [
+  ['Rewind', 'rewind'],
+  ['Next', 'forward'],
+  ['Jump to Live', 'jump-live'],
+]
+export const confirmation = {
+  new: ['New Game', 'confirm'],
+  leave: ['Leave', 'leave'],
+  resign: ['Resign', 'resign'],
+} satisfies Record<string, Action>
+
 type DeskState = { canAsk?: boolean; open: boolean; study: boolean; sounds?: boolean; speech?: boolean }
 const fit = (t: string, n: number, measure = width) => {
   if (measure(t) <= n) return t
   while (t.length && measure(t + '…') > n) t = t.slice(0, -1)
   return t + '…'
+}
+
+export function matchHeader(f: FicsGame) {
+  const state = f.phase === 'watching' ? 'Watching' : 'Game'
+  const rated = f.matchRated === undefined ? '' : f.matchRated ? 'Rated' : 'Unrated'
+  return [state + ' #' + f.id, f.matchControl, f.matchType, rated].filter(Boolean).join('   ·   ')
+}
+
+export function gameInfo(g: Game) {
+  const mode = g.mode === 'CPU' ? 'The Vizier · ' + levels[g.depth - 1][0] : 'Two Players'
+  return {
+    mode: g instanceof FicsGame ? g.message : mode,
+    status: g.result()?.title ?? (g.pos.turn === 'white' ? 'White to move' : 'Black to move'),
+    moves: g.history
+      .slice(-5)
+      .map(({ san }) => san)
+      .join('   '),
+  }
 }
 
 export function profileRows(f: FicsGame) {
@@ -206,6 +254,49 @@ export class MenuBar {
       ['Spoken replies', 'speech', audio?.speech ?? false],
       ['Last move', 'markers', p.markers],
       ['Game info', 'info-pref', p.info],
+    ]
+  }
+
+  title(sheet: Sheet, g: Game) {
+    return (sheet === 'result' && g.result()?.title) || sheets[sheet][0]
+  }
+
+  libraryLines() {
+    const { entries, selected } = this.table
+    const e = entries[selected]
+    if (!e) return ['Your finished games will appear here.']
+    return [
+      e.date + '    ' + (selected + 1) + ' of ' + entries.length,
+      [e.white, e.whiteElo, '  ' + e.score + '  ', e.black, e.blackElo].filter(Boolean).join(' '),
+      e.note ? 'Move ' + Math.ceil((e.ply ?? 1) / 2) + '   ' + e.note : e.board.moves.length + ' half-moves',
+    ]
+  }
+
+  resultActions(g: Game, canAsk = false): Action[][] {
+    const f = g instanceof FicsGame ? g : undefined
+    const replay: Action[] = g.history.length ? [['Replay', 'replay']] : []
+    const close: Action = ['Close', 'dismiss']
+    const pgn: Action = ['Export PGN', 'export']
+    if (f?.interrupted)
+      return [
+        [['Review locally', 'review'], pgn],
+        [...replay, ['Over the Board', 'local']],
+        [close, [f.needsLogin ? 'FICS Account…' : 'Back to lobby', 'again']],
+      ]
+    const review: Action[] = [['Review', 'review']]
+    if (canAsk) review.push(['Ask The Vizier', 'debrief'])
+    const rematch = f?.rematchLabel
+    let again = 'New Game'
+    if (f?.needsLogin) again = 'FICS Account…'
+    else if (f?.side) again = (f.rated ? 'Rated ' : 'Another ') + f.control
+    else if (f) again = 'Back to lobby'
+    return [
+      [...review, ...replay],
+      [
+        g.pos.isCheckmate() ? ['Share Finish', 'share'] : pgn,
+        rematch ? [rematch, 'rematch'] : ['Game Library', 'library'],
+      ],
+      [f?.side ? ['Lobby', 'g'] : close, [again, 'again']],
     ]
   }
 
@@ -379,7 +470,7 @@ export class MenuBar {
         ':' +
         String(now.getMinutes()).padStart(2, '0') +
         (now.getHours() < 12 ? ' AM' : ' PM')
-      const mode = g.mode === 'CPU' ? levels[g.depth - 1] : 'Two Players'
+      const mode = g.mode === 'CPU' ? levels[g.depth - 1][0] : 'Two Players'
       if (!san && !desk?.study) this.clockStart = end
       const t = (san ?? mode) + '   ' + status
       caption(
@@ -426,31 +517,12 @@ export class MenuBar {
       p = t.prefs,
       which = this.sheet
     const stride = this.touchSpan
-    const sizes: Record<Sheet, number> = {
-      prefs: Math.max(280, 38 + stride * 7),
-      record: Math.max(254, 92 + stride * 6),
-      library: 264,
-      help: 224,
-      honours: 238,
-      result: 201,
-      lobby: 248,
-      account: 248,
-      players: 252,
-      stored: 222,
-      player: 211,
-      new: 110,
-      leave: 110,
-      resign: 110,
-      opponent: 136,
-      info: f?.matchType ? 218 : 154,
-      invite: 156,
-      incoming: 129,
-      promote: 174,
-      offers: 228,
-      watch: 228,
-    }
+    let height: number = sheets[which][1]
+    if (which === 'prefs') height = Math.max(height, 38 + stride * 7)
+    if (which === 'record') height = Math.max(height, 92 + stride * 6)
+    if (which === 'info' && f?.matchType) height = 218
     const bw = Math.min(354, w - 12),
-      bh = Math.min(h - bar - 6, sizes[which])
+      bh = Math.min(h - bar - 6, height)
     const dlg = this.dialog
     if (!dlg || dlg.sheet !== which || dlg.width !== w || dlg.height !== h || dlg.h !== bh) {
       this.drag = undefined
@@ -465,32 +537,9 @@ export class MenuBar {
       }
     }
     const { x, y } = this.dialog!
-    const names: Record<Sheet, string> = {
-      help: 'ChessDuel 64',
-      honours: 'Court Appointments',
-      prefs: 'Preferences',
-      record: 'Move Record',
-      library: 'Game Library',
-      lobby: 'Live Blitz',
-      account: 'FICS Account',
-      players: 'Players',
-      stored: 'Stored Games',
-      player: 'Play The Vizier',
-      new: 'Start a new game?',
-      resign: 'Resign this game?',
-      leave: 'Leave this game?',
-      result: g.result()?.title ?? 'Game over',
-      info: 'Game Information',
-      opponent: 'Choose an opponent',
-      invite: 'Invite a Friend',
-      incoming: 'Game invitation',
-      promote: 'Promote pawn to…',
-      watch: 'Watch',
-      offers: 'Open Games',
-    }
     box(s, x, y, bw, bh)
     box(s, x + 3, y + 3, bw - 6, bh - 6, false)
-    titleBar(s, x + 3, y + 3, bw - 6, names[which], true)
+    titleBar(s, x + 3, y + 3, bw - 6, this.title(which, g), true)
     const centered = (text: string, dy: number) => {
       const line = fit(text, bw - 24, textWidth)
       prose(s, x + ((bw - textWidth(line)) >> 1), y + dy, line)
@@ -499,12 +548,13 @@ export class MenuBar {
       this.buttons.push({ x: left, y: top, w: sw, h: sh, key })
       return this.pressedOver && this.pressed?.key === key
     }
-    const buttons = (dy: number, items: string[][], primary = '') => {
+    const buttons = (dy: number, items: Action[], primary = '') => {
       const slot = Math.floor((bw - 20) / items.length)
       items.forEach(([title, key], i) => {
         const left = x + 10 + slot * i
         const down = control(left, y + dy - 6, slot, 32, key)
-        button(s, left + 6, y + dy, slot - 12, fit(title, slot - 19), key === primary, down)
+        const text = key === 'debrief' && slot < 104 ? 'Ask Vizier' : fit(title, slot - 19)
+        button(s, left + 6, y + dy, slot - 12, text, key === primary, down)
       })
     }
     // The close box always takes the same path as Escape, including
@@ -512,9 +562,7 @@ export class MenuBar {
     if (control(x, y, 36, 31, 'escape')) s.rect(x + 14, y + 10, 8, 8)
     const bottom = bh - 34
     const matchDetails = (game: FicsGame) => {
-      const state = game.phase === 'watching' ? 'Watching' : 'Game'
-      const kind = game.matchRated === undefined ? '' : game.matchRated ? 'Rated' : 'Unrated'
-      centered([state + ' #' + game.id, game.matchControl, game.matchType, kind].filter(Boolean).join('   ·   '), 39)
+      centered(matchHeader(game), 39)
       for (const [i, side] of (['white', 'black'] as const).entries()) {
         const top = y + 66 + 23 * i
         const rating = side === 'white' ? game.whiteRating : game.blackRating
@@ -526,7 +574,7 @@ export class MenuBar {
         label(s, right - width(details), top, details)
       }
     }
-    const ok = () => buttons(bottom, [['Close', 'dismiss']], 'dismiss')
+    const ok = (...actions: Action[]) => buttons(bottom, [...actions, ['Close', 'dismiss']], 'dismiss')
     if (which === 'promote' && g.promotion) {
       promotions.forEach((role, i) => {
         const slot = Math.floor((bw - 24) / 4),
@@ -604,38 +652,24 @@ export class MenuBar {
         else buttons(bottom, [pending ? ['Close', 'dismiss'] : [change ? 'Back to lobby' : 'Back', 'g']])
       }
     } else if (which === 'lobby' && f) {
-      const live = f.phase === 'playing' || f.phase === 'watching'
-      if (live) {
+      if (f.phase === 'watching') {
         matchDetails(f)
-        centered(
-          f.phase === 'watching'
-            ? f.watchStatus
-            : f.drawOffered
-              ? 'Your opponent offers a draw.'
-              : (g.pos.turn === 'white' ? 'White' : 'Black') + ' to move',
-          118
-        )
-        buttons(
-          158,
-          f.phase === 'watching'
-            ? [['Stop watching', 'stop-watch']]
-            : [
-                [f.drawOffered ? 'Accept Draw' : 'Offer Draw', 'draw'],
-                ['Resign…', 'r'],
-              ]
-        )
+        centered(f.watchStatus, 118)
+        buttons(158, [['Stop watching', 'stop-watch']])
+        buttons(bottom, watchControls)
+      } else if (f.phase === 'playing') {
+        matchDetails(f)
+        centered(f.drawOffered ? 'Your opponent offers a draw.' : gameInfo(f).status, 118)
+        buttons(158, [
+          [f.drawOffered ? 'Accept Draw' : 'Offer Draw', 'draw'],
+          ['Resign…', 'r'],
+        ])
         buttons(
           bottom,
-          f.phase === 'watching'
-            ? [
-                ['Rewind', 'rewind'],
-                ['Next', 'forward'],
-                ['Jump to Live', 'jump-live'],
-              ]
-            : [
-                ['Account…', 'account'],
-                ['Resume', 'dismiss'],
-              ],
+          [
+            ['Account…', 'account'],
+            ['Resume', 'dismiss'],
+          ],
           'dismiss'
         )
       } else {
@@ -715,21 +749,9 @@ export class MenuBar {
       )
     } else if (which === 'player') {
       centered('Your side', 39)
-      buttons(
-        61,
-        [
-          ['White', 'white'],
-          ['Black', 'black'],
-          ['Random', 'random'],
-        ],
-        this.side
-      )
+      buttons(61, sides, this.side)
       centered('Playing strength', 99)
-      buttons(
-        121,
-        levels.map((l, i) => [l, 'psk'[i]]),
-        'psk'[this.strength - 1]
-      )
+      buttons(121, levels, levels[this.strength - 1][1])
       buttons(
         bottom,
         [
@@ -739,14 +761,8 @@ export class MenuBar {
         'start-cpu'
       )
     } else if (which === 'opponent') {
-      buttons(40, [
-        ['The Vizier…', 'player'],
-        ['Two Players', 'two'],
-      ])
-      buttons(bottom, [
-        ['Cancel', 'dismiss'],
-        ['Live Blitz…', 'g'],
-      ])
+      buttons(40, opponents.slice(0, 2))
+      buttons(bottom, [['Cancel', 'dismiss'], opponents[2]])
     } else if (which === 'prefs') {
       const gap = Math.min(Math.max(36, stride), Math.floor((bh - 38) / 7))
       const step = Math.min(Math.max(33, stride), Math.floor((bh - 38 - 2 * gap) / 5))
@@ -760,62 +776,29 @@ export class MenuBar {
         ['Voice settings…', 'audio-settings'],
         ['Quiet mode', 'quiet'],
       ])
-      const actions = [['Done', 'dismiss']]
+      const actions: Action[] = [['Done', 'dismiss']]
       if (!isLive(g)) actions.unshift(['Replay intro', 'intro'])
       buttons(bottom, actions, 'dismiss')
     } else if (which === 'result') {
       centered(g.result()?.detail ?? '', 39)
       centered(this.resultLine(g), 62)
-      if (f?.interrupted) {
-        buttons(93, [
-          ['Review locally', 'review'],
-          ['Export PGN', 'export'],
-        ])
-        buttons(128, [...(g.history.length ? [['Replay', 'replay']] : []), ['Over the Board', 'local']])
-        buttons(
-          bottom,
-          [
-            ['Close', 'dismiss'],
-            [f.needsLogin ? 'FICS Account…' : 'Back to lobby', 'again'],
-          ],
-          'again'
-        )
-        return
-      }
-      const actions = [['Review', 'review']]
-      if (desk?.canAsk) actions.push(['Ask Vizier', 'debrief'])
-      if (g.history.length) actions.push(['Replay', 'replay'])
-      buttons(93, actions)
-      const next = f?.rematchLabel
-      buttons(128, [
-        [g.pos.isCheckmate() ? 'Share Finish' : 'Export PGN', g.pos.isCheckmate() ? 'share' : 'export'],
-        [next ?? 'Game Library', next ? 'rematch' : 'library'],
-      ])
-      buttons(
-        bottom,
-        [
-          [next ? 'Lobby' : 'Close', next ? 'g' : 'dismiss'],
-          [f ? (next ? (f.rated ? 'Rated ' : 'Another ') + f.control : 'Back to lobby') : 'New Game', 'again'],
-        ],
-        'again'
-      )
+      const [review, files, next] = this.resultActions(g, desk?.canAsk)
+      buttons(93, review)
+      buttons(128, files)
+      buttons(bottom, next, 'again')
     } else if (which === 'resign' || which === 'leave' || which === 'new') {
       centered(which === 'new' ? 'Replace this position?' : 'This ends your current game.', 40)
-      buttons(
-        bottom,
-        [
-          ['Cancel', 'escape'],
-          [which === 'new' ? 'New Game' : which === 'leave' ? 'Leave' : 'Resign', which === 'new' ? 'confirm' : which],
-        ],
-        which === 'new' ? 'confirm' : 'escape'
-      )
+      buttons(bottom, [['Cancel', 'escape'], confirmation[which]], which === 'new' ? 'confirm' : 'escape')
     } else if (which === 'record') {
       const game = source ?? g,
         offset = game.history[0]?.pos.turn === 'black' ? 1 : 0,
         total = game.history.length + offset
       const row = Math.max(19, stride)
       this.pageSize = Math.max(1, Math.min(8, Math.floor((bh - 84) / row)))
-      const start = Math.max(0, Math.ceil(total / 2) - this.pageSize - this.recordOffset)
+      // A Black-to-move PGN can occupy one more row than half the ply count.
+      const last = Math.max(0, Math.ceil(total / 2) - this.pageSize)
+      this.recordOffset = Math.min(this.recordOffset, last)
+      const start = last - this.recordOffset
       if (!total) centered('No moves yet.', 65)
       for (let n = start; n < start + this.pageSize; n++) {
         const top = y + 34 + ((row - 19) >> 1) + (n - start) * row
@@ -840,14 +823,8 @@ export class MenuBar {
       ])
     } else if (which === 'library') {
       const e = t.entries[t.selected]
-      if (!e) centered('Your finished games will appear here.', 60)
-      else {
-        centered(e.date + '    ' + (t.selected + 1) + ' of ' + t.entries.length, 41)
-        centered([e.white, e.whiteElo, '  ' + e.score + '  ', e.black, e.blackElo].filter(Boolean).join(' '), 65)
-        centered(
-          e.note ? 'Move ' + Math.ceil((e.ply ?? 1) / 2) + '   ' + e.note : e.board.moves.length + ' half-moves',
-          89
-        )
+      this.libraryLines().forEach((line, i) => centered(line, e ? 41 + i * 24 : 60))
+      if (e) {
         buttons(115, [
           ['Newer', 'newer'],
           [e.star ? 'Unstar' : 'Star', 'star'],
@@ -864,26 +841,14 @@ export class MenuBar {
         ['Close', 'dismiss'],
       ])
     } else if (which === 'info') {
-      const moves = g.history
-        .slice(-5)
-        .map((e) => e.san)
-        .join('   ')
-      const status = g.result()?.title || (g.pos.turn === 'white' ? 'White to move' : 'Black to move')
+      const { mode, status, moves } = gameInfo(g)
       if (f?.matchType) {
         matchDetails(f)
         centered(f.phase === 'watching' ? f.watchStatus : status, 120)
         centered(moves, 145)
-        buttons(
-          bottom,
-          [
-            ['Players…', 'players'],
-            f.phase === 'watching' ? ['Moves…', 'h'] : ['Account…', 'account'],
-            ['Close', 'dismiss'],
-          ],
-          'dismiss'
-        )
+        ok(['Players…', 'players'], f.phase === 'watching' ? ['Moves…', 'h'] : ['Account…', 'account'])
       } else {
-        centered(f?.message ?? (g.mode === 'CPU' ? 'The Vizier    ·    ' + levels[g.depth - 1] : 'Two Players'), 38)
+        centered(mode, 38)
         centered(t.notice || status, 65)
         centered(moves, 88)
         ok()
@@ -899,19 +864,12 @@ export class MenuBar {
       centered('Return selects. Escape cancels.', 112)
       centered('G  Live Blitz    /  The Vizier    V  View', 132)
       centered('F  Flip    H  Moves    U  Undo    N  New', 152)
-      buttons(
-        bottom,
-        [
-          [bw < 332 ? 'Settings…' : 'Preferences…', 'prefs'],
-          ...(p.commentary ? [['Court…', 'honours']] : []),
-          ['Close', 'dismiss'],
-        ],
-        'dismiss'
-      )
+      const actions: Action[] = [[bw < 332 ? 'Settings…' : 'Preferences…', 'prefs']]
+      if (p.commentary) actions.push(['Court…', 'honours'])
+      ok(...actions)
     }
   }
-  scrollRecord(earlier: boolean, length: number) {
-    const next = this.recordOffset + (earlier ? this.pageSize : -this.pageSize)
-    this.recordOffset = Math.max(0, Math.min(Math.ceil(length / 2) - this.pageSize, next))
+  scrollRecord(earlier: boolean) {
+    this.recordOffset = Math.max(0, this.recordOffset + (earlier ? this.pageSize : -this.pageSize))
   }
 }

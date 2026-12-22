@@ -1,5 +1,33 @@
 export const handle = /^[a-zA-Z][a-zA-Z0-9_]{0,16}$/
 
+export const blitzControls = ['2+1', '3+0', '3+2', '5+0'] as const
+export type BlitzControl = (typeof blitzControls)[number]
+export function isBlitzControl(value: string): value is BlitzControl {
+  return blitzControls.some((control) => control === value)
+}
+
+export function isMemberHandle(name: string) {
+  return typeof name === 'string' && /^[a-z]{3,17}$/i.test(name) && !/^guest$/i.test(name)
+}
+
+export function isFicsHandle(name: string) {
+  return isMemberHandle(name) || /^Guest[a-z0-9]{4}$/i.test(name)
+}
+
+export type FicsLogin = { handle: string; password: string }
+
+export function validLogin(login: FicsLogin) {
+  // FICS handles are letters only. Timeseal carries seven-bit text and
+  // treats line endings and control bytes as protocol delimiters.
+  return (
+    !!login &&
+    isMemberHandle(login.handle) &&
+    typeof login.password === 'string' &&
+    /^[ -~]{1,128}$/.test(login.password) &&
+    login.password.trim().length > 0
+  )
+}
+
 export type Rating = { category: string; rating: string; wins: number; losses: number; draws: number }
 export type MatchInfo = {
   id?: number

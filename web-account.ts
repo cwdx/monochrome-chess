@@ -1,4 +1,4 @@
-import { validLogin, type FicsLogin } from './fics-websocket.ts'
+import { isMemberHandle, validLogin, type FicsLogin } from './fics-profile.ts'
 
 // PasswordCredential isn't present in all browsers or the standard DOM types.
 // Only the opted-in public handle lives in app storage. The browser owns the
@@ -11,7 +11,7 @@ export type LoginAttempt = { id: number; login: FicsLogin }
 function remembered() {
   try {
     const handle = localStorage.getItem(key)
-    if (handle && /^[a-z]{3,17}$/.test(handle) && handle !== 'guest') return handle
+    if (handle && isMemberHandle(handle)) return handle.toLowerCase()
   } catch {}
 }
 

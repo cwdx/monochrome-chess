@@ -1,3 +1,4 @@
+import { bayer } from './model.ts'
 import { CLEAR, K, P, Surface } from './ink.ts'
 
 // The title is cut on a 60-pixel grid. Initials and small capitals
@@ -101,14 +102,13 @@ const { word, digits } = logo()
 export const titleWidth = word.width + 6 + digits.width
 
 export function drawTitle(s: Surface, x: number, y: number, reveal = 1, drop = 0) {
-  const screen = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
   function place(a: Surface, left: number, top: number, progress: number) {
     for (let j = 0; j < a.height; j++)
       for (let i = 0; i < a.width; i++) {
         const c = a.bits[j * a.width + i]
         if (
           c !== CLEAR &&
-          (progress === 1 || i + j * 0.35 + screen[(i & 3) + 4 * (j & 3)] * 2.4 < progress * (a.width + 60))
+          (progress === 1 || i + j * 0.35 + bayer[(i & 3) + 4 * (j & 3)] * 2.4 < progress * (a.width + 60))
         )
           s.dot(left + i, top + j, c)
       }

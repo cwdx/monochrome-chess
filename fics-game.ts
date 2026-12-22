@@ -16,6 +16,9 @@ import {
 import { formatClock, Game, promotes, promotions } from './game.ts'
 import {
   category,
+  isBlitzControl,
+  isFicsHandle,
+  type BlitzControl,
   handle,
   parseMatchInfo,
   parseRating,
@@ -25,11 +28,8 @@ import {
   type Rating,
   type WatchGame,
 } from './fics-profile.ts'
-export type { WatchGame } from './fics-profile.ts'
+export { blitzControls, isBlitzControl, type BlitzControl, type WatchGame } from './fics-profile.ts'
 
-export function isFicsHandle(name: string) {
-  return /^(?:Guest[a-zA-Z0-9]{4}|[a-zA-Z]{3,17})$/i.test(name) && !/^guest$/i.test(name)
-}
 export type Offer = {
   id: number
   name: string
@@ -88,12 +88,6 @@ export function parseStyle12(line: string) {
     verbose: f[27],
     ticking: f[31] === '1' || (f[31] === undefined && +f[26] > 1),
   }
-}
-
-export const blitzControls = ['2+1', '3+0', '3+2', '5+0'] as const
-export type BlitzControl = (typeof blitzControls)[number]
-export function isBlitzControl(value: string): value is BlitzControl {
-  return blitzControls.some((control) => control === value)
 }
 
 type Snapshot = NonNullable<ReturnType<typeof parseStyle12>>

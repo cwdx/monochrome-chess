@@ -3,7 +3,7 @@ import { restoreBoard } from '../recovery.ts'
 import { makeSan, parseSan } from 'chessops/san'
 import { makeSquare } from 'chessops/util'
 import { kingAttacks } from 'chessops/attacks'
-import { Game, computer, evaluate, moves } from '../game.ts'
+import { Game, computer, evaluate, matingMoves } from '../game.ts'
 import { shareMetadata } from '../library.ts'
 
 const book = [
@@ -25,11 +25,11 @@ const book = [
   ['e4 c5 Nf3 d6 d4 cxd4 Nxd4', 'Open Sicilian'],
   ['e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6', 'Sicilian, Najdorf'],
   ['e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6', 'Sicilian, Dragon'],
-]
+].sort(([a], [b]) => b.length - a.length)
 
 export function opening(g: Game) {
   const record = g.history.map((e) => e.san).join(' ') + ' '
-  return book.filter(([line]) => record.startsWith(line + ' ')).sort(([a], [b]) => b.length - a.length)[0]
+  return book.find(([line]) => record.startsWith(line + ' '))
 }
 
 const lessons = [
@@ -114,11 +114,12 @@ export const puzzles = [
   ...positions,
 ]
 
-function playLine(g: Game, line: string[]) {
+export function playLine(g: Game, line: string[], canonical = false) {
   for (const san of line) {
     const move = parseSan(g.pos, san)
-    if (!move || !('from' in move) || !g.play(move)) throw new Error('Illegal continuation')
+    if (!move || !('from' in move) || !g.play(move) || (canonical && g.history.at(-1)?.san !== san)) return false
   }
+  return true
 }
 
 export function copyBoard(source: Game, index = source.history.length, shareHistory = false) {
@@ -148,11 +149,7 @@ export function checkArrows(pos: Game['pos']) {
 // Check the terminal state before trusting positional heuristics. This scan
 // is local to the selected ply, not the complete game on every redraw.
 export function mateInOne(pos: Game['pos']) {
-  if (pos.isEnd()) return
-  for (const move of moves(pos)) {
-    const next = pos.clone()
-    next.play(move)
-    if (!next.isCheckmate()) continue
+  for (const { move, next } of matingMoves(pos)) {
     const san = makeSan(pos, move)
     const arrows = checkArrows(next)
     const { from, to } = arrows[0]
@@ -178,7 +175,7 @@ export function mateInOne(pos: Game['pos']) {
   }
 }
 
-export function balance(g: Game, mate = !g.status() && !!mateInOne(g.pos)) {
+function balance(g: Game, mate = false) {
   const outcome = g.pos.outcome()
   if (outcome) return outcome.winner === 'white' ? 1000 : outcome.winner ? -1000 : 0
   if (g.status()) return 0
@@ -188,7 +185,7 @@ export function balance(g: Game, mate = !g.status() && !!mateInOne(g.pos)) {
 // A branch carries its original move numbers and full prefix. The
 // clickable strip starts at the fork, while a replay uses the whole record.
 export class Study {
-  game = new Game()
+  game!: Game
   index = 0
   scores: number[] = []
   kind: 'Review' | 'Variation' | 'Lesson' | 'Puzzle'
@@ -203,32 +200,27 @@ export class Study {
 
   constructor(kind: Study['kind'], current: Game, n = 0, variation?: string[]) {
     this.kind = kind
-    const g = (this.record = kind === 'Variation' || kind === 'Review' ? copyBoard(current) : new Game())
+    const fresh = kind === 'Lesson' || (kind === 'Puzzle' && n >= 0)
+    const g = (this.record = fresh ? new Game() : copyBoard(current))
     g.mode = '2P'
-    if (kind === 'Lesson') {
-      this.lesson = lessonsByOpening[n % lessonsByOpening.length]
-      playLine(g, this.lesson.moves.split(' '))
-    }
-    if (kind === 'Puzzle') {
-      if (n < 0) this.record = copyBoard(current)
-      else {
-        const setup = puzzles[n % puzzles.length]
-        this.mateInTwo = setup.startsWith('2:')
-        if (setup.includes('/')) {
-          if (!restoreBoard(g, { fen: setup.replace(/^2:/, ''), moves: [] })) throw new Error('Invalid puzzle')
-        } else playLine(g, setup.split(' '))
-      }
-    }
-    if (kind === 'Variation') {
+    if (fresh) {
+      if (kind === 'Lesson') this.lesson = lessonsByOpening[n % lessonsByOpening.length]
+      const setup = kind === 'Lesson' ? this.lesson.moves : puzzles[n % puzzles.length]
+      this.mateInTwo = setup.startsWith('2:')
+      const valid = setup.includes('/')
+        ? restoreBoard(g, { fen: setup.replace(/^2:/, ''), moves: [] })
+        : playLine(g, setup.split(' '))
+      if (!valid) throw new Error('Invalid study')
+    } else if (kind === 'Variation') {
       this.start = g.history.length
-      if (variation) playLine(g, variation)
-      else
+      if (variation) {
+        if (!playLine(g, variation)) throw new Error('Illegal continuation')
+      } else
         for (let i = 0; i < 4; i++) {
           const m = computer(g.pos, 2)
           if (!m || !g.play(m)) break
         }
-    }
-    if (kind === 'Review') {
+    } else if (kind === 'Review') {
       this.scores = g.history.map(
         ({ pos, san }) => (pos.turn === 'white' ? 1 : -1) * (san.endsWith('#') ? 1000 : evaluate(pos))
       )
@@ -261,7 +253,7 @@ export class Study {
     if (this.kind === 'Lesson' && this.index > 0) return this.lesson.notes[this.index - 1]
     if (this.mate) return side + ' has mate in one. ' + this.mate.san
     if (!this.index) return side + ' to move.'
-    const score = balance(this.game, false)
+    const score = balance(this.game)
     const mark = (score >= 0 ? '+' : '') + (score / 100).toFixed(2)
     return side + ' to move. Static balance ' + mark + '.'
   }

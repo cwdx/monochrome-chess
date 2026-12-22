@@ -1,4 +1,4 @@
-import { isBlitzControl, type BlitzControl } from './fics-game.ts'
+import { isBlitzControl, type BlitzControl } from './fics-profile.ts'
 
 export type Preferences = {
   mode: 'otb' | 'fics'

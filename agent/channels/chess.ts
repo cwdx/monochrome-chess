@@ -1,8 +1,7 @@
 import { defineChannel, POST, type ChannelSendOptions } from 'eve/channels'
 import { z } from 'zod'
-import { parseFen } from 'chessops/fen'
+import { readPosition } from '../position.ts'
 import { panels, privateInput } from '../../companion/intents.ts'
-import { Chess } from 'chessops/chess'
 
 const input = z.strictObject({
   thread: z.uuid(),
@@ -46,6 +45,8 @@ const output = z.strictObject({
   line: z.array(z.string().max(10)).max(6).default([]),
 })
 
+const outputSchema = z.toJSONSchema(output, { target: 'draft-7' }) as ChannelSendOptions['outputSchema']
+
 // Short per-instance burst limit in addition to Eve's session budget.
 const limits = new Map<string, { at: number; count: number }>()
 function admit(key: string) {
@@ -74,13 +75,12 @@ export default defineChannel({
       if (Number(headers.get('content-length')) > 4096) return new Response(null, { status: 413 })
       if (!admit(requestIp ?? 'local')) return new Response(null, { status: 429 })
       const body = input.safeParse(await request.json().catch(() => null))
-      if (!body.success || parseFen(body.data.fen).chain((setup) => Chess.fromSetup(setup)).isErr)
-        return new Response(null, { status: 400 })
+      if (!body.success || !readPosition(body.data.fen)) return new Response(null, { status: 400 })
       const { thread, question, ...snapshot } = body.data
       const turn = await from(thread).send(question, {
         context: ['Current board: ' + JSON.stringify(snapshot)],
         auth: null,
-        outputSchema: z.toJSONSchema(output, { target: 'draft-7' }) as ChannelSendOptions['outputSchema'],
+        outputSchema,
       })
       const timeout = AbortSignal.timeout(35_000)
       const result = async (signal: AbortSignal) => {
