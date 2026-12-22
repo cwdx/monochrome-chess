@@ -280,7 +280,7 @@ async function play() {
       else window.removeEventListener('beforeunload', warnBeforeLeaving)
     } else if (data.type === 'status') {
       boardStatus = data.value
-      if (!opening && status.textContent !== data.value) status.textContent = data.value
+      if (!opening) status.textContent = boardStatus
     } else if (typeof data === 'string' || data instanceof Uint8Array) term.write(data)
   }
   worker.onerror = fail
@@ -341,7 +341,6 @@ async function play() {
     touch: matchMedia('(any-pointer: coarse)').matches,
     columns: term.cols,
     rows: term.rows,
-    flat: saved.flat,
     viewport: measure(),
     saved,
     recovery,

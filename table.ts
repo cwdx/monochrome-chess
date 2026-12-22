@@ -55,10 +55,16 @@ export class Table {
     Object.assign(this.local, { mode: localMode, cpuSide, depth, flip, flat, battle })
   }
 
+  newOnline() {
+    const { flat, battle, control } = this.prefs
+    return Object.assign(new FicsGame(), { flat, battle, control })
+  }
+
   preferences(online: FicsGame | undefined, desk: boolean) {
     const { local, prefs } = this
     const { cpuSide, depth, flip } = local
     const { flat, battle } = online ?? local
+    local.flat = flat
     local.battle = battle
     if (online) prefs.control = online.control
     Object.assign(prefs, {

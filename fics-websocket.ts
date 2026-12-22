@@ -36,11 +36,67 @@ export function loginRejected(message?: string) {
 
 const closed = 'FICS disconnected. Sign in again or play as a guest.'
 
-export function connectFicsSocket(
-  game: FicsGame,
-  update: (previous: FicsGame['history'][number] | undefined) => void,
-  login?: FicsLogin
-) {
+type Update = (previous: FicsGame['history'][number] | undefined) => void
+
+// Only a guest can reconnect automatically. A member gets one attempt,
+// even if the network comes back while the account dialog is open.
+export function openFics(game: FicsGame, update: Update, account: () => void, login?: FicsLogin, reachable = true) {
+  const member = game.needsLogin || !!login
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let attempts = 0
+  let connectedAt = 0
+  let close: (() => void) | undefined
+
+  function guest() {
+    clearTimeout(retry)
+    if (member || !reachable || game.phase !== 'offline') return
+    close = connectFicsSocket(game, (previous) => {
+      if (game.phase === 'idle' && !connectedAt) connectedAt = Date.now()
+      if (game.phase === 'playing') attempts = 0
+      if (game.phase === 'offline') {
+        if (connectedAt && Date.now() - connectedAt > 15000) attempts = 0
+        connectedAt = 0
+        if (reachable && attempts < 3) retry = setTimeout(guest, 1000 * 2 ** attempts++)
+      }
+      update(previous)
+    })
+  }
+
+  game.reconnect = () => {
+    if (member) return account()
+    attempts = 0
+    guest()
+  }
+  if (!member) {
+    game.phase = 'offline'
+    guest()
+  } else if (login) {
+    if (reachable) close = connectFicsSocket(game, update, login)
+    else {
+      game.disconnect()
+      game.needsLogin = true
+      game.authError = game.message = 'Offline. Reconnect and sign in again.'
+      update(game.history.at(-1))
+    }
+  }
+  login = undefined
+
+  return {
+    network(online: boolean) {
+      reachable = online
+      if (!online) clearTimeout(retry)
+      else if (game.phase === 'offline' && !member) game.reconnect()
+      else if (game.phase === 'playing') game.send('refresh')
+    },
+    close() {
+      clearTimeout(retry)
+      game.reconnect = () => {}
+      close?.()
+    },
+  }
+}
+
+export function connectFicsSocket(game: FicsGame, update: Update, login?: FicsLogin) {
   const member = login !== undefined
   const handle = login?.handle
   game.connecting()

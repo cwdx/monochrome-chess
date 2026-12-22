@@ -6,7 +6,7 @@ import { film } from './film.ts'
 import { Desk } from './companion/desk.ts'
 import type { Game } from './game.ts'
 import { TerminalView } from './terminal-view.ts'
-import { connectFicsSocket } from './fics-websocket.ts'
+import { openFics } from './fics-websocket.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
 import { exportPGN, finishLink, loadGame } from './library.ts'
 import { clipboard, copyLink, NativeAudio, NativeStorage, readGame, usage } from './native.ts'
@@ -41,7 +41,7 @@ async function run(args: string[]) {
   let allowResume = !guest
   const choice = { remember }
   let requestLogin = login
-  const initial = source ? readGame(source) : undefined
+  let imported = source ? readGame(source) : undefined
   const audio = new NativeAudio()
   const table = new Table()
   if (watch) table.onConnect = 'watch'
@@ -55,12 +55,11 @@ async function run(args: string[]) {
       table.notice = 'Could not save your FICS list.'
     }
   }
-  if (prefs.intro && prefs.motion && !initial && prefs.mode === 'otb') table.opening = 'wait'
+  if (prefs.intro && prefs.motion && !imported && prefs.mode === 'otb') table.opening = 'wait'
 
   const { local } = table
-  let game: Game = prefs.mode === 'fics' ? new FicsGame() : local
-  let imported = initial,
-    exported = false
+  let game: Game = prefs.mode === 'fics' ? table.newOnline() : local
+  let exported = false
   const files: string[] = []
   try {
     while (true) {
@@ -90,9 +89,6 @@ async function run(args: string[]) {
           }
         }
         requestLogin = false
-        online.flat = prefs.flat
-        online.battle = prefs.battle
-        online.control = prefs.control
         if (table.onConnect === 'watch') online.listGames()
       }
       let app: ReturnType<typeof start> | undefined
@@ -105,11 +101,8 @@ async function run(args: string[]) {
           return
         }
         if (mode === 'otb' && !online) return
-        next = mode === 'otb' ? local : new FicsGame()
-        if (next instanceof FicsGame && control) {
-          prefs.control = control
-          next.seek(control)
-        }
+        next = mode === 'otb' ? local : table.newOnline()
+        if (next instanceof FicsGame && control) next.seek(control)
         app?.stop()
       }
       const desk = new Desk(
@@ -181,7 +174,7 @@ async function run(args: string[]) {
               requestLogin = action.action === 'login'
               signOut = action.action === 'logout'
               allowResume = false
-              next = new FicsGame()
+              next = table.newOnline()
               app?.stop()
               break
             }
@@ -250,44 +243,29 @@ async function run(args: string[]) {
         imported = undefined
       }
       changed()
-      let retry: ReturnType<typeof setTimeout> | undefined
-      let attempts = 0
-      let close: (() => void) | undefined
-      if (online) {
-        const redraw = (previous: Game['history'][number] | undefined) => {
-          clearTimeout(retry)
-          if (member)
-            session.update(online, (message) => {
-              table.notice = message
-              app?.invalidate()
-            })
-          if (online.phase === 'playing') attempts = 0
-          if (!member && online.phase === 'offline' && attempts < 3)
-            retry = setTimeout(online.reconnect, 1000 * 2 ** attempts++)
-          app?.sync(previous)
-          changed()
-        }
-        if (member) {
-          // A dropped member session must never retry or fall back to a guest.
-          online.reconnect = () => app?.invoke('account')
-          if (credentials) close = connectFicsSocket(online, redraw, credentials)
-          credentials = undefined
-        } else {
-          online.reconnect = () => {
-            if (online.phase !== 'offline') return
-            close?.()
-            close = connectFicsSocket(online, redraw)
-          }
-          close = connectFicsSocket(online, redraw)
-        }
-      }
+      const connection =
+        online &&
+        openFics(
+          online,
+          (previous) => {
+            if (member)
+              session.update(online, (message) => {
+                table.notice = message
+                app?.invalidate()
+              })
+            app?.sync(previous)
+            changed()
+          },
+          () => app?.invoke('account'),
+          credentials
+        )
+      credentials = undefined
       try {
         await app.done()
       } finally {
         desk.stop()
         desk.port.engine?.close()
-        clearTimeout(retry)
-        close?.()
+        connection?.close()
         audio.close()
         await session.close()
         if (signOut && storage.remembered) {
