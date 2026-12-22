@@ -185,6 +185,10 @@ async function play() {
   worker.onmessage = ({ data }) => {
     if (data.type === 'ready') {
       void registerChessTools(worker).catch((error) => console.warn('WebMCP unavailable', error))
+    } else if (data.type === 'login-result') {
+      void account.result(data.id, data.handle, data.rejected)
+    } else if (data.type === 'forget-login') {
+      account.forget()
     } else if (data.type === 'account') {
       silence()
       if (data.action === 'logout') worker.postMessage({ type: 'logout' })
@@ -331,6 +335,8 @@ async function play() {
   window.visualViewport?.addEventListener('scroll', resize)
   worker.postMessage({
     type: 'start',
+    // Never sign into a challenge, a shared finish or an interrupted game.
+    identity: saved.mode === 'fics' && !hash && !recovery?.live ? await account.restore() : undefined,
     touch: matchMedia('(any-pointer: coarse)').matches,
     columns: term.cols,
     rows: term.rows,

@@ -8,7 +8,8 @@ import { classic, type Extent } from './projection.ts'
 import type { AudioSettings } from './companion/panel.ts'
 import { Game } from './game.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
-import { connectBrowserFics, validLogin, type FicsLogin } from './fics-browser.ts'
+import { connectFicsSocket, loginRejected, validLogin } from './fics-websocket.ts'
+import type { LoginAttempt } from './web-account.ts'
 import { defaults, type Preferences } from './preferences.ts'
 import { captureBoard, restoreBoard, type Recovery } from './recovery.ts'
 
@@ -50,10 +51,11 @@ const stdin = {
 }
 
 type Message =
-  | { type: 'login'; login: FicsLogin }
+  | ({ type: 'login' } & LoginAttempt)
   | { type: 'logout' }
   | {
       type: 'start'
+      identity?: LoginAttempt | null
       touch: boolean
       columns: number
       rows: number
@@ -202,11 +204,23 @@ function publish() {
   }
 }
 
-function connect(login?: FicsLogin) {
+function connect(identity?: LoginAttempt) {
   const game = online
-  if (!game || game.phase !== 'offline' || (game.needsLogin && !login)) return
+  if (!game || game.phase !== 'offline' || (game.needsLogin && !identity)) return
+  let id = identity?.id
+  function finishLogin() {
+    if (id === undefined) return
+    self.postMessage({
+      type: 'login-result',
+      id,
+      handle: game?.registered ? game.guest : undefined,
+      rejected: loginRejected(game?.authError),
+    })
+    id = undefined
+  }
   if (!canConnect) {
-    if (login) {
+    if (identity) {
+      finishLogin()
       game.authError = game.message = 'Offline. Reconnect and sign in again.'
       app?.sync(undefined)
       publish()
@@ -216,10 +230,11 @@ function connect(login?: FicsLogin) {
   clearTimeout(retryTimer)
   retryTimer = undefined
   closeFics?.()
-  closeFics = connectBrowserFics(
+  closeFics = connectFicsSocket(
     game,
     (previous) => {
       if (online !== game) return
+      if (game.registered || game.phase === 'offline') finishLogin()
       if (game.phase === 'idle' && !connectedAt) connectedAt = Date.now()
       if (game.phase === 'offline') {
         if (connectedAt && Date.now() - connectedAt > 15000) attempts = 0
@@ -231,9 +246,9 @@ function connect(login?: FicsLogin) {
       app?.sync(previous)
       publish()
     },
-    login
+    identity?.login
   )
-  login = undefined
+  identity = undefined
 }
 
 function makeOnline(saved?: Recovery['live']) {
@@ -277,7 +292,7 @@ function showBoard() {
   publish()
 }
 
-async function changeMode(next: typeof mode, seek?: BlitzControl, identity?: 'guest' | FicsLogin) {
+async function changeMode(next: typeof mode, seek?: BlitzControl, identity?: 'guest' | LoginAttempt) {
   if (!app || switching) return
   if (seek) control = seek
   if (next === mode && identity === undefined) {
@@ -289,6 +304,7 @@ async function changeMode(next: typeof mode, seek?: BlitzControl, identity?: 'gu
   }
   switching = true
   if (online) {
+    if (identity === 'guest' || next === 'otb') self.postMessage({ type: 'forget-login' })
     local.flat = online.flat
     local.battle = online.battle
   }
@@ -319,9 +335,17 @@ async function changeMode(next: typeof mode, seek?: BlitzControl, identity?: 'gu
 
 self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
   if (data.type === 'login' || data.type === 'logout') {
-    if (!online || switching || !canChangeAccount(online) || table.invitation) return
-    if (data.type === 'login' && !validLogin(data.login)) return
-    void changeMode('fics', undefined, data.type === 'login' ? data.login : 'guest').catch(reportError)
+    if (
+      !online ||
+      switching ||
+      !canChangeAccount(online) ||
+      table.invitation ||
+      (data.type === 'login' && !validLogin(data.login))
+    ) {
+      if (data.type === 'login') self.postMessage({ type: 'login-result', id: data.id })
+      return
+    }
+    void changeMode('fics', undefined, data.type === 'login' ? data : 'guest').catch(reportError)
   } else if (data.type === 'notice') {
     table.notice = data.text
     app?.invalidate()
@@ -405,6 +429,7 @@ async function run({
   saved,
   audio,
   recovery,
+  identity,
   entries,
   hash,
   opening,
@@ -444,9 +469,11 @@ async function run({
     mode = 'fics'
   } else if (link?.kind === 'finish') mode = 'otb'
   if (mode === 'fics') online = makeOnline(link ? undefined : recovery?.live)
-  if (online && !link && recovery?.member === true) {
+  if (link || recovery?.live || (identity && !validLogin(identity.login))) identity = undefined
+  if (online && !link && (recovery?.member === true || identity !== undefined)) {
     online.needsLogin = true
-    online.authError = online.message = 'Sign in again or continue as a guest.'
+    if (identity) online.message = 'Signing in to FICS…'
+    else online.authError = online.message = 'Sign in again or continue as a guest.'
     if (!online.interrupted) table.onConnect = 'account'
   }
   if (link) (online ?? local).flat = true
@@ -494,7 +521,8 @@ async function run({
   desk.state.commentary = saved.commentary
   if (saved.desk && !link) desk.toggle(true)
   showBoard()
-  if (online) connect()
+  if (online) connect(identity ?? undefined)
+  identity = undefined
   if (link?.kind === 'finish') desk.openPuzzle(link.game)
   if (hash && !link) self.postMessage({ type: 'link-error' })
   self.postMessage({ type: 'ready' })

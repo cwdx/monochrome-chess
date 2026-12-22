@@ -45,14 +45,14 @@ const compactHeadings = headingWidth(13, 'Game', 'Move', 'Board', 'Network', 'Wi
 const tightHeadings = headingWidth(11, 'Game', 'Move', 'Board', 'Net')
 const crest = [0x0180, 0x43c2, 0x67e6, 0x7ffe, 0x3ffc, 0, 0x1ff8, 0x0ff0, 0x0e70, 0x0c30, 0x1c38, 0x3ffc, 0x3ffc]
 const level = ['Page', 'Squire', 'Knight']
-type DeskState = { open: boolean; study: boolean; sounds?: boolean; speech?: boolean }
+type DeskState = { canAsk?: boolean; open: boolean; study: boolean; sounds?: boolean; speech?: boolean }
 const fit = (t: string, n: number) => {
   if (width(t) <= n) return t
   while (t.length && width(t + '…') > n) t = t.slice(0, -1)
   return t + '…'
 }
 
-function menus(g: Game, w: number, table: Table, study: boolean, source: Game = g) {
+export function menus(g: Game, w: number, table: Table, study: boolean, source: Game = g) {
   const f = g instanceof FicsGame ? g : undefined
   const playing = f?.phase === 'playing',
     watching = f?.phase === 'watching'
@@ -715,7 +715,7 @@ export class MenuBar {
       }
       buttons(
         93,
-        t.native
+        t.native && !desk?.canAsk
           ? [
               ['Review', 'review'],
               ['Replay Finish', 'replay'],

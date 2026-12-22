@@ -41,6 +41,15 @@ export class OpenGames {
     return rows
   }
 
+  list(g: FicsGame, watch: boolean) {
+    return { rows: this.rows(g, watch), selected: this.selected, expired: this.expired }
+  }
+
+  select(row: Row) {
+    this.selected = row
+    this.expired = false
+  }
+
   pointer(x: number, y: number, action: string) {
     const hit = this.hits.find((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
     if (action === 'press') this.down = hit
@@ -50,10 +59,7 @@ export class OpenGames {
     const down = this.down
     this.down = undefined
     if (!this.inside) return 'track'
-    if (down.key === 'select') {
-      this.selected = down.row
-      this.expired = false
-    }
+    if (down.key === 'select' && down.row) this.select(down.row)
     return down.key
   }
 
@@ -93,8 +99,7 @@ export class OpenGames {
               : 0
     if (step) {
       const index = this.selected ? rows.indexOf(this.selected) : step < 0 ? 0 : step === 1 ? -1 : 0
-      this.selected = rows[Math.max(0, Math.min(rows.length - 1, index + step))]
-      this.expired = false
+      this.select(rows[Math.max(0, Math.min(rows.length - 1, index + step))])
     }
   }
 

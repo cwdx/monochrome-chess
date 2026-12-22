@@ -41,7 +41,9 @@
         box-shadow: 3px 3px black;
         font: bold 15px Chicago, Geneva, sans-serif;
       }
-      dialog input { width: 100%; box-sizing: border-box; margin: 5px 0 12px; min-height: 40px; border-radius: 0; background: white; color: black; padding: 5px; font: 16px monospace; border: 1px solid black; }
+      dialog input:not([type=checkbox]) { width: 100%; box-sizing: border-box; margin: 5px 0 12px; min-height: 40px; border-radius: 0; background: white; color: black; padding: 5px; font: 16px monospace; border: 1px solid black; }
+      dialog .remember:not([hidden]) { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+      dialog .remember input { margin: 0; width: 20px; height: 20px; accent-color: black; flex-shrink: 0; }
       dialog button { float: right; padding: 4px 14px; margin-left: 12px; border: 1px solid black; border-radius: 6px; background: white; color: black; font: inherit; }
       dialog button:active { background: black; color: white; }
       dialog button[value=ok] { outline: 2px solid black; outline-offset: 2px; }
@@ -162,12 +164,13 @@
         </div>
         <fieldset>
           <label for="fics-handle">FICS handle</label>
-          <input id="fics-handle" required pattern="[A-Za-z]{3,17}" title="Use 3 to 17 letters." maxlength="17" autocomplete="username" autocapitalize="none" spellcheck="false" />
+          <input id="fics-handle" name="username" required pattern="[A-Za-z]{3,17}" title="Use 3 to 17 letters." maxlength="17" autocomplete="username" autocapitalize="none" spellcheck="false" />
           <label for="fics-password">Password</label>
-          <input id="fics-password" type="password" required maxlength="128" autocomplete="current-password" />
+          <input id="fics-password" name="password" type="password" required maxlength="128" autocomplete="current-password" />
+          <label class="remember" hidden><input id="fics-remember" type="checkbox" />Sign in automatically with this browser’s password manager</label>
         </fieldset>
         <p role="alert"></p>
-        <p>Your password goes straight to FICS. ChessDuel doesn’t save it. Leaving Live Blitz signs you out.</p>
+        <p>Your password goes directly to FICS. Leaving Live Blitz signs you out and turns off automatic sign-in.</p>
         <p>Signing in sets FICS board style 12 and turns on game offers. Other FICS clients may keep these settings.</p>
         <button value="ok" type="submit">Sign in</button><button type="button">Cancel</button>
       </form>

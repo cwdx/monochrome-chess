@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { timeseal, connectBrowserFics, validLogin, ficsWebSocket } from './fics-browser.ts'
+import { timeseal, connectFicsSocket, validLogin, ficsWebSocket } from './fics-websocket.ts'
 import { FicsGame } from './fics-game.ts'
 import { defaults, preferenceCookie, readPreferences } from './preferences.ts'
 
@@ -50,7 +50,7 @@ function fixture(t: TestContext, login?: { handle: string; password: string }) {
   const game = new FicsGame()
   const errors: string[] = []
   const states: string[] = []
-  const stop = connectBrowserFics(
+  const stop = connectFicsSocket(
     game,
     () => states.push(game.phase),
     login,

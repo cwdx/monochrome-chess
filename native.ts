@@ -14,6 +14,7 @@ import {
 import { randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
+import { eveEndpoint } from './terminal-desk.ts'
 import { isBlitzControl } from './fics-game.ts'
 import { introRate, prepareIntroAudio } from './intro-audio.ts'
 import { importPGN, readEntries } from './library.ts'
@@ -23,12 +24,19 @@ import type { AudioSettings } from './companion/panel.ts'
 export const dataFolder = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'chessduel64')
 export const usage = `ChessDuel 64    A bit medieval.
 
+node chessduel64.mjs [options]
 npm start -- [options]
+  --text                Use a character board even in a graphics terminal
   --2d, --3d            Choose a board
-  --local, --fics       Play locally or open the guest lobby
+  --local, --fics       Play locally or open Live Blitz
   --login               Sign in to FICS at a private terminal prompt
+  --remember            Sign in and save to the system keyring after success
+  --forget              Remove saved FICS sign-in and exit
+  --guest               Play as a guest without reading the keyring
+  --watch               Browse public games (also works with --login)
   --control 3+2         Pick 2+1, 3+0, 3+2 or 5+0
   --desk                Open The Vizier
+  --eve URL             Allow questions to this Eve server for this session
   --quiet               Mute music, effects, clock ticks and voice
   --speech              Read replies using a local system voice
   --no-intro            Skip the opening title
@@ -44,12 +52,17 @@ npm start -- [options]
 Preferences and the game library live in ${dataFolder}.
 Use --intro, --music, --sound, --ticks, --motion or --commentary to restore.
 Use --no-desk or --no-speech to turn those features off.
-The Open PGN and Note menu commands use the system clipboard.`
+Press Tab for menus, / for The Vizier and Esc to cancel.`
 
 export function options(args: string[], cookie = '', audio: AudioSettings = { sounds: true, speech: false }) {
   const prefs = readPreferences(cookie)
   const settings = { ...audio }
-  let login = false
+  const remember = args.includes('--remember')
+  const guest = args.includes('--guest')
+  let login = remember
+  let watch = false
+  let text = false
+  let eve: string | undefined
   let source: string | undefined, destination: string | undefined
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
@@ -57,12 +70,16 @@ export function options(args: string[], cookie = '', audio: AudioSettings = { so
       if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Missing value for ' + arg)
       return args[++i]
     }
+    if (arg === '--remember' || arg === '--guest') continue
     if (arg === '--login') {
       if (args[i + 1] && !args[i + 1].startsWith('--')) throw new Error('Run --login without arguments.')
       login = true
     } else if (/^--(?:login=|password|handle)/.test(arg)) {
       throw new Error('Enter credentials only at the --login prompt.')
-    } else if (arg === '--import') source = value()
+    } else if (arg === '--text') text = true
+    else if (arg === '--eve') eve = eveEndpoint(value())
+    else if (arg === '--watch') watch = true
+    else if (arg === '--import') source = value()
     else if (arg === '--export') destination = value()
     else if (arg === '--control') {
       const time = value()
@@ -89,10 +106,12 @@ export function options(args: string[], cookie = '', audio: AudioSettings = { so
       else throw new Error('Unknown option. Use --help for options.')
     }
   }
-  if (login && (source || args.includes('--local'))) throw new Error('Use --login without --local or --import.')
-  if (login) prefs.mode = 'fics'
+  if (guest && login) throw new Error('Use --guest without --login or --remember.')
+  if ((login || watch || guest) && (source || args.includes('--local')))
+    throw new Error('Use FICS without --local or --import.')
+  if (login || watch || guest) prefs.mode = 'fics'
   if (source) prefs.mode = 'otb'
-  return { prefs, settings, source, destination, login }
+  return { prefs, settings, source, destination, login, watch, text, eve, remember, guest }
 }
 
 export class NativeStorage {
@@ -108,6 +127,14 @@ export class NativeStorage {
     } catch {
       return undefined
     }
+  }
+
+  get remembered() {
+    return this.read('signin.json') === true
+  }
+
+  set remembered(enabled: boolean) {
+    this.write('signin.json', JSON.stringify(enabled))
   }
 
   load(args: string[]) {
