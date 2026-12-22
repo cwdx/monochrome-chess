@@ -4,7 +4,10 @@ import { preview } from 'vite'
 const server = process.env.BASE_URL
   ? null
   : await preview({ configFile: false, preview: { host: '127.0.0.1', port: 5188 } })
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ['--no-sandbox'] })
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM,
+  args: ['--enable-experimental-web-platform-features'],
+})
 try {
   const page = await browser.newPage({ baseURL: process.env.BASE_URL ?? server.resolvedUrls.local[0] })
   const errors = []
@@ -35,6 +38,17 @@ try {
   }
   await say('clock 3+2')
   await wait('Local clock set')
+  // Read the actual position through the browser's registered WebMCP tool.
+  await page.waitForFunction(async () =>
+    (await document.modelContext.getTools()).some((t) => t.name === 'chess_position')
+  )
+  const moves = await page.evaluate(async () => {
+    const ctx = document.modelContext
+    const tool = (await ctx.getTools()).find((t) => t.name === 'chess_position')
+    const result = await ctx.executeTool(tool, {})
+    return (typeof result === 'string' ? JSON.parse(result) : result).moves
+  })
+  assert.deepEqual(moves, [])
   await say('f3')
   await say('e5')
   await say('g4')
@@ -49,7 +63,7 @@ try {
   await say('retry')
   await wait('Try the improvement')
   assert.deepEqual(errors, [])
-  console.log('Clock, Stockfish worker, Eve context and saved retry passed')
+  console.log('WebMCP, clock, Stockfish worker, Eve context and saved retry passed')
 } finally {
   await browser.close()
   if (server) await server.close()

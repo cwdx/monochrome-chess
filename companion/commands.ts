@@ -1,3 +1,4 @@
+import { controls } from './intents.ts'
 import { makeSan } from 'chessops/san'
 import type { NormalMove, Role } from 'chessops/types'
 import { makeSquare, makeUci, roleToChar } from 'chessops/util'
@@ -40,6 +41,7 @@ export function clean(input: string) {
   return input
     .toLowerCase()
     .replace(/[,.!?]+/g, ' ')
+    .replace(/\bplay (?:the )?vizier\b/g, 'play computer')
     .replace(/\b(please|(?:hey )?(?:the )?vizier)\b/g, ' ')
     .replace(/\b(night|nite)\b/g, 'knight')
     .replace(/\b(captures?|take[s]?)\b/g, 'x')
@@ -58,64 +60,56 @@ export function seekTime(input: string) {
   return value && isBlitzControl(value) ? value : undefined
 }
 
-const controls = [
-  'seek 2+1',
-  'seek 3+0',
-  'seek 3+2',
-  'seek 5+0',
-  'cancel search',
-  'cancel premove',
-  'flip board',
-  'lobby',
-  'moves',
-  'sound off',
-  'sound on',
-  'voice off',
-  'voice on',
-  '2D',
-  '3D',
-  'both boards',
-  'preferences',
-  'open games',
-  'account',
-  'ratings',
-  'watch',
-  'stop watching',
-]
-const local = [
-  'review',
-  'previous',
-  'next',
-  'variation',
-  'alternative',
-  'why',
-  'play from here',
-  'puzzle',
-  'daily',
-  'lesson',
-  'history',
-  'hint',
-  'opening',
-  'play The Vizier',
-  'two players',
-  'practice',
-  'turning point',
-  'analyse',
-  'repertoire',
-  'clock 3+2',
-  'claim draw',
-  'save line',
-  'retry',
-  'new game',
-  'undo',
-  'library',
-  'replay',
-  'save game',
-  'export pgn',
-]
+const commands = new Map<string, string>()
+for (const [id, names] of Object.entries({
+  ...controls,
+  two: ['two players', 'local', 'over the board', '2p'],
+  cancel: ['cancel', 'cancel search', 'cancel premove'],
+  'stop-watch': ['stop watching'],
+  'stop-mic': ['stop listening'],
+  'save-line': ['save line'],
+  'play-from-here': ['play from here'],
+  save: ['save game'],
+  export: ['export pgn'],
+  prev: ['previous'],
+  home: ['help', 'return'],
+  new: ['new game'],
+})) {
+  for (const name of names) commands.set(clean(name), id)
+}
+for (const id of ['back', 'next', 'variation', 'alternative', 'study', 'history', 'undo']) commands.set(id, id)
 
-export function completions(prefix: string, live: boolean) {
-  return (live ? controls : controls.concat(local)).filter((cmd) => cmd.toLowerCase().startsWith(prefix.toLowerCase()))
+export function exactCommand(value: string) {
+  const control = /^(?:switch to |show |use )?(2 ?d|3 ?d|flat|perspective)(?: board)?$/.exec(value)
+  return control ? (/2|flat/.test(control[1]) ? 'flat' : 'court') : commands.get(value)
+}
+
+export const liveControls = {
+  player: 'player',
+  two: 'two',
+  voice: 'audio-settings',
+  preferences: 'prefs',
+  offers: 'offers',
+  lobby: 'g',
+  watch: 'watch',
+  invite: 'invite',
+  account: 'account',
+  both: 'both',
+  flat: '2',
+  court: '3',
+  flip: 'f',
+  record: 'h',
+  cancel: 'escape',
+  'stop-watch': 'stop-watch',
+  'stop-mic': 'stop-mic',
+}
+const common = ['seek 2+1', 'seek 3+0', 'seek 3+2', 'seek 5+0', 'sound off', 'sound on', 'voice off', 'voice on']
+export function completions(prefix: string, locked: boolean) {
+  const items = locked ? [...common] : [...common, 'clock 3+2', 'claim draw', 'why']
+  for (const [name, id] of commands) {
+    if (!locked || Object.hasOwn(liveControls, id)) items.push(name === 'play computer' ? controls.player[0] : name)
+  }
+  return items.filter((cmd) => cmd.toLowerCase().startsWith(prefix.toLowerCase()))
 }
 
 export function isLive(g: Game) {

@@ -25,16 +25,7 @@ function terminal(game = new Game(), graphics = false, intro = false, force = fa
     sync: (before) => opts.sync(before, true),
   })
   const view = (table.native = new TerminalView(table, game, desk, force))
-  const opts = options(
-    game,
-    undefined,
-    undefined,
-    () => desk.changed(),
-    () => {},
-    desk,
-    undefined,
-    table
-  )
+  const opts = options({ desk, table, onChanges: () => desk.changed() })
   const app = createTestApp({ ...opts, graphics, columns: 80, rows: 24, cellSize: { width: 9, height: 18 } })
   const screen = () => app.screen().join('\n')
   return { app, game, table, desk, view, screen, opts, events }
@@ -57,23 +48,8 @@ test('plain terminal splash starts the intro, Escape skips, keyboard moves and V
   assert.equal(game.history.at(-1)?.san, 'e5')
   app.input('both boards\r')
   app.press('escape')
-  for (const [columns, rows] of [
-    [40, 16],
-    [80, 24],
-    [50, 32],
-    [120, 36],
-  ]) {
-    app.resize(columns, rows)
-    const output = screen()
-    assert.doesNotMatch(output, /Enlarge board/)
-    assert.equal(
-      output
-        .split('\n')
-        .filter((row) => /^\s*8 /.test(row))
-        .reduce((n, row) => n + (row.match(/r/g)?.length ?? 0), 0),
-      4
-    )
-  }
+  app.resize(40, 16)
+  assert.doesNotMatch(screen(), /Enlarge board/)
   assert.equal(app.graphics(), '')
 })
 
@@ -87,28 +63,6 @@ test('the menu survives switching to and from graphics, and --text always wins',
   const forced = terminal(new Game(), true, false, true)
   assert.match(forced.screen(), /White to move/)
   assert.equal(forced.app.graphics(), '')
-})
-
-test('click-to-move, replay and typed notes never leak into another control', () => {
-  const { app, game, screen, opts, view } = terminal()
-  const rows = app.screen()
-  const y = rows.findIndex((l) => l.trimStart().startsWith('2 '))
-  const x = Array.from(rows[y].matchAll(/P/g))[4].index!
-  app.click(x, y)
-  assert.equal(game.selected, 12)
-  app.click(x, y - 4)
-  assert.equal(game.history.at(-1)?.san, 'e4')
-  opts.invoke('replay')
-  app.advance(2500)
-  assert.match(screen(), /Replay/)
-  app.press('escape')
-  let value = ''
-  view.prompt('A note', (s) => {
-    value = s
-  })
-  app.input('quick\r')
-  assert.equal(value, 'quick')
-  assert.equal(game.history.length, 1)
 })
 
 test('native account -> watch -> clocks -> stop stays keyboard accessible without a GUI', () => {

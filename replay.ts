@@ -187,7 +187,7 @@ export class Replay {
 
     // Keep the controls independent of the board. In particular a tall
     // folded phone can devote two full touch rows to scrubbing and stepping.
-    const pitch = Math.min(w / view.width, h / view.height)
+    const pitch = Math.max(w / view.width, h / view.height)
     const sw = Math.max(288, Math.min(514, Math.floor(w / pitch)))
     const sh = this.table.touch ? 90 : 58
     const scale = Math.min(w / sw, h / (sh * 3), pitch)

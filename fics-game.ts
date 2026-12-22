@@ -1,6 +1,6 @@
 import { attacks, pawnAttacks } from 'chessops/attacks'
-import { Chess, equalsIgnoreMoves, normalizeMove } from 'chessops/chess'
-import { makeFen, parseFen } from 'chessops/fen'
+import { castlingSide, Chess, equalsIgnoreMoves } from 'chessops/chess'
+import { parseFen } from 'chessops/fen'
 import { parseSan } from 'chessops/san'
 import type { Color, NormalMove, Square } from 'chessops/types'
 import { makeUci, parseUci, squareRank } from 'chessops/util'
@@ -13,7 +13,7 @@ import {
   type PastGame,
   type StoredGame,
 } from './fics-history.ts'
-import { Game, promotes, promotions } from './game.ts'
+import { formatClock, Game, promotes, promotions } from './game.ts'
 import {
   category,
   handle,
@@ -38,7 +38,18 @@ export type Offer = {
   rating?: string
   rated?: boolean
 }
-type Invite = { id: number; name: string; control: BlitzControl; rated: boolean }
+type Invite = { id: number; name: string; control: BlitzControl; rated: boolean; color?: string }
+
+// A reply can span packets and overlap other requests. Ignore rows until
+// the matching player's header and stop at the table boundary.
+function table(player: string, header: RegExp, limit: number, read: (line: string) => boolean) {
+  let left = 0
+  return (line: string) => {
+    const match = header.exec(line)
+    if (match) left = match[1].toLowerCase() === player.toLowerCase() ? limit : 0
+    else if (left) return read(line) || --left === 0
+  }
+}
 
 export function parseStyle12(line: string) {
   const f = line.trim().split(/\s+/)
@@ -104,8 +115,7 @@ export class FicsGame extends Game {
   authError?: string
   rated = false
   myRatings: Rating[] = []
-  private profileRequested = false
-  private profileRows = 0
+  private profileReply?: ReturnType<typeof table>
   private nextMatch?: MatchInfo
   private match?: MatchInfo
   get myRating() {
@@ -149,26 +159,31 @@ export class FicsGame extends Game {
   // results for the selected player, ignoring private games and chat.
   player?: string
   past: PastGame[] = []
-  private historyRows = 0
-  private historyPending = false
+  stored: StoredGame[] = []
+  private historyReply?: ReturnType<typeof table>
+  private storedReply?: ReturnType<typeof table>
+
   showPlayer(name: string) {
     if (!handle.test(name)) return
     this.player = name
     this.past = []
-    this.historyRows = 0
-    this.historyPending = this.phase !== 'offline' && this.phase !== 'connecting'
-    if (this.historyPending) this.send('history ' + name)
+    if (this.phase === 'offline' || this.phase === 'connecting') return
+    this.historyReply = table(name, /^History (?:for|of) (\w+)(?:\([A-Z*]+\))*:?$/i, 24, (line) => {
+      const row = parseHistory(line)
+      if (row) this.past.push(row)
+      return this.past.length >= 10 || (!line && this.past.length > 0)
+    })
+    this.send('history ' + name)
   }
 
-  stored: StoredGame[] = []
-  private storedRows = 0
-  private storedPending = false
   loadStored() {
-    if (!this.registered || this.watchingPending || !['idle', 'ended'].includes(this.phase)) return false
+    if (!this.guest || !this.registered || !this.available) return false
     this.stored = []
-    this.storedPending = true
-    this.storedRows = 0
-    // refresh requests the current board without issuing any challenge.
+    this.storedReply = table(this.guest, /^Stored games of (\w+):$/i, 100, (line) => {
+      const row = parseStored(line)
+      if (row && !this.stored.some((r) => r.opponent === row.opponent)) this.stored.push(row)
+      return !line && this.stored.length > 0
+    })
     this.send('refresh')
     this.send('stored')
     return true
@@ -176,38 +191,14 @@ export class FicsGame extends Game {
 
   resumeStored(game: StoredGame) {
     if (!this.registered || !this.stored.includes(game) || !game.online || !handle.test(game.opponent)) return false
-    // Bare "resume" can challenge every online opponent. Always target
-    // the single handle the server confirmed and the player selected.
-    const sent = this.find(
+    // Bare "resume" would challenge every online opponent.
+    return this.find(
       isBlitzControl(game.control) ? game.control : this.control,
       'invite',
       'Resuming with ' + game.opponent + '…',
-      'resume ' + game.opponent
+      'resume ' + game.opponent,
+      game.rated
     )
-    if (sent) this.rated = game.rated
-    return sent
-  }
-
-  private readLists(line: string) {
-    if (this.storedPending) {
-      const m = /^Stored games of (\w+):$/i.exec(line)
-      if (m) this.storedRows = m[1].toLowerCase() === this.guest?.toLowerCase() ? 100 : 0
-      else if (this.storedRows > 0) {
-        this.storedRows--
-        const item = parseStored(line)
-        if (item && !this.stored.some((r) => r.opponent === item.opponent)) this.stored.push(item)
-        if (!this.storedRows || (!item && this.stored.length && !line)) this.storedPending = false
-      }
-    }
-    if (!this.historyPending) return
-    const m = /^History (?:for|of) (\w+)(?:\([A-Z*]+\))*:?$/i.exec(line)
-    if (m) this.historyRows = m[1].toLowerCase() === this.player?.toLowerCase() ? 24 : 0
-    else if (this.historyRows > 0) {
-      this.historyRows--
-      const row = parseHistory(line)
-      if (row) this.past.push(row)
-      if (!this.historyRows || this.past.length >= 10 || (!line && this.past.length)) this.historyPending = false
-    }
   }
 
   private scoreRequest?: ScoreRequest
@@ -388,13 +379,12 @@ export class FicsGame extends Game {
   }
 
   private clearAccount() {
-    this.storedPending = this.historyPending = false
+    this.profileReply = this.historyReply = this.storedReply = undefined
     this.stored = []
     this.past = []
     this.player = undefined
-    this.registered = this.rated = this.profileRequested = false
+    this.registered = this.rated = false
     this.myRatings = []
-    this.profileRows = 0
     this.nextMatch = this.match = undefined
   }
 
@@ -432,25 +422,19 @@ export class FicsGame extends Game {
 
   private refreshProfile() {
     if (!this.registered || !this.guest || !isFicsHandle(this.guest)) return
-    this.profileRequested = true
-    this.profileRows = 0
     this.myRatings = []
+    // Never retain notes, addresses, login information or raw profile text.
+    this.profileReply = table(
+      this.guest,
+      /^(?:Finger of|Statistics for) (\w+)(?:\([A-Za-z*]+\))*:?(?:\s|$)/,
+      12,
+      (line) => {
+        const row = parseRating(line)
+        if (row && !this.myRatings.some((r) => r.category === row.category)) this.myRatings.push(row)
+        return this.myRatings.length === 3 || /^Timeseal\b/.test(line)
+      }
+    )
     this.send('finger ' + this.guest + ' /bls r')
-  }
-
-  // Read only our own statistics table. Ignore notes, addresses, login
-  // information and chat, and never keep raw profile text.
-  private readProfile(line: string) {
-    const header = /^(?:Finger of|Statistics for) (\w+)(?:\([A-Za-z*]+\))*:?(?:\s|$)/.exec(line)
-    if (header) {
-      if (header[1].toLowerCase() === this.guest?.toLowerCase()) this.profileRows = 12
-      else this.profileRows = 0
-    } else if (this.profileRows > 0) {
-      this.profileRows--
-      const row = parseRating(line)
-      if (row && !this.myRatings.some((r) => r.category === row.category)) this.myRatings.push(row)
-      if (!this.profileRows || this.myRatings.length === 3 || /^Timeseal\b/.test(line)) this.profileRequested = false
-    }
   }
 
   enableSeekFeed() {
@@ -528,7 +512,7 @@ export class FicsGame extends Game {
     this.observing = this.watchList = undefined
     this.nextMatch = undefined
     this.scoreRequest = this.pausedAt = undefined
-    this.storedPending = false
+    this.storedReply = undefined
     this.stored = []
   }
 
@@ -547,14 +531,20 @@ export class FicsGame extends Game {
     this.message = 'FICS disconnected'
   }
 
+  private get available() {
+    return !this.observing && (this.phase === 'idle' || this.phase === 'ended')
+  }
+
   private find(
     control: BlitzControl,
     kind: NonNullable<FicsGame['search']>,
     message: string,
     command: string,
+    rated = this.registered && this.rated,
     reply?: Offer
   ) {
-    if (this.watchingPending || (this.phase !== 'idle' && this.phase !== 'ended')) return false
+    if (!this.available) return false
+    this.rated = rated
     this.control = control
     if (this.interrupted) this.reset()
     this.interrupted = false
@@ -594,7 +584,7 @@ export class FicsGame extends Game {
     // Object identity also protects against an expired number being reused.
     if (this.ads.get(offer.id) !== offer || offer.rated !== (this.registered && this.rated)) return false
     const message = offer.manual ? 'Waiting for ' + offer.name + '…' : 'Joining ' + offer.name + '…'
-    return this.find(offer.control, 'reply', message, 'play ' + offer.id, offer)
+    return this.find(offer.control, 'reply', message, 'play ' + offer.id, offer.rated, offer)
   }
 
   challenge(name: string, control: BlitzControl) {
@@ -604,24 +594,20 @@ export class FicsGame extends Game {
       this.message = 'This is your own invitation.'
       return false
     }
-    const sent = this.find(
+    return this.find(
       control,
       'invite',
       'Waiting for ' + name + '…',
-      'match ' + name + ' ' + control.replace('+', ' ') + ' unrated'
+      'match ' + name + ' ' + control.replace('+', ' ') + ' unrated',
+      false
     )
-    if (sent) this.rated = false
-    return sent
   }
 
   answerChallenge(accept: boolean) {
     const offer = this.invite
     if (!offer) return false
-    if (accept) {
-      const sent = this.find(offer.control, 'accept', 'Joining ' + offer.name + '…', 'accept ' + offer.id)
-      if (sent) this.rated = offer.rated
-      return sent
-    }
+    if (accept)
+      return this.find(offer.control, 'accept', 'Joining ' + offer.name + '…', 'accept ' + offer.id, offer.rated)
     this.invite = undefined
     this.send('decline ' + offer.id)
     return true
@@ -632,16 +618,21 @@ export class FicsGame extends Game {
     if (!opponent || !this.side || this.phase !== 'ended' || this.interrupted) return false
     if (!isBlitzControl(this.matchControl) || !handle.test(opponent)) return false
     const rated = this.registered && this.matchRated === true
-    if (this.invite?.name === opponent && this.invite.control === this.matchControl && this.invite.rated === rated)
+    const offer = this.invite
+    if (
+      offer?.name === opponent &&
+      offer.control === this.matchControl &&
+      offer.rated === rated &&
+      (!offer.color || offer.color === this.side)
+    )
       return this.answerChallenge(true)
-    this.rated = rated
-    // Guests need not have a server history. Target the confirmed opponent.
     const color = this.side === 'white' ? 'black' : 'white'
     return this.find(
       this.matchControl,
       'invite',
       'Rematch with ' + opponent + '…',
-      'match ' + opponent + ' ' + this.matchControl.replace('+', ' ') + (rated ? ' rated ' : ' unrated ') + color
+      'match ' + opponent + ' ' + this.matchControl.replace('+', ' ') + (rated ? ' rated ' : ' unrated ') + color,
+      rated
     )
   }
 
@@ -692,13 +683,7 @@ export class FicsGame extends Game {
   }
 
   watch(game: WatchGame) {
-    if (
-      (!this.watchList?.includes(game) && this.rivals.lastWatch !== game) ||
-      this.seeking ||
-      this.observing ||
-      (this.phase !== 'idle' && this.phase !== 'ended')
-    )
-      return false
+    if (!this.available || (!this.watchList?.includes(game) && this.rivals.lastWatch !== game)) return false
     this.invite = undefined
     this.nextMatch = undefined
     this.observing = game
@@ -761,16 +746,18 @@ export class FicsGame extends Game {
       if (type === 'match' && this.phase === 'seeking' && this.search !== 'post') this.requestId = +id
     } else if (type === 'draw') {
       if (this.phase === 'playing' && name === (this.side === 'white' ? this.black : this.white)) this.drawId = +id
-    } else if (!this.invite && !this.observing && (this.phase === 'idle' || this.phase === 'ended')) {
+    } else if (!this.invite && this.available) {
       const request =
-        /^(\w+)\s+\([0-9+EP -]+\)\s+(?:\[(?:white|black)\]\s+)?(\w+)\s+\([0-9+EP -]+\)\s+(rated|unrated) (?:blitz|lightning) (\d+) (\d+)$/.exec(
+        /^(\w+)\s+\([0-9+EP -]+\)\s+(?:\[(white|black)\]\s+)?(\w+)\s+\([0-9+EP -]+\)\s+(rated|unrated) (?:blitz|lightning) (\d+) (\d+)$/.exec(
           params
         )
-      if (!request || request[1] !== name || !isFicsHandle(name) || request[2] !== this.guest) return
-      const rated = request[3] === 'rated'
+      if (!request) return
+      const [, challenger, color, recipient, kind, minutes, increment] = request
+      if (challenger !== name || !isFicsHandle(name) || recipient !== this.guest) return
+      const rated = kind === 'rated'
       if (rated && !this.registered) return
-      const clock = request[4] + '+' + request[5]
-      if (isBlitzControl(clock)) this.invite = { id: +id, name, control: clock, rated }
+      const clock = minutes + '+' + increment
+      if (isBlitzControl(clock)) this.invite = { id: +id, name, control: clock, rated, color }
     }
   }
 
@@ -780,27 +767,20 @@ export class FicsGame extends Game {
 
   override play(input: NormalMove) {
     if (!this.canSelect() || this.pos.turn !== this.side || !this.pos.isLegal(input)) return false
-    const move = normalizeMove(this.pos, input) as NormalMove
-    const castles = this.pos.board.king.has(move.from) && this.pos.board[this.pos.turn].has(move.to)
-    const wire = castles ? (move.to < move.from ? 'O-O-O' : 'O-O') : makeUci(move)
+    const castle = castlingSide(this.pos, input)
+    const wire = castle ? (castle === 'a' ? 'O-O-O' : 'O-O') : makeUci(input)
     this.pending = true
     this.selected = this.promotion = undefined
-    this.send(wire.length === 5 ? wire.slice(0, 4) + '=' + wire[4].toUpperCase() : wire)
+    this.send(input.promotion ? wire.slice(0, 4) + '=' + wire[4].toUpperCase() : wire)
     return true
   }
 
   override clocks(now = performance.now()) {
     if (!this.snapshot || (this.phase !== 'playing' && this.phase !== 'watching')) return
     const s = this.snapshot
-    const elapsed = s.ticking ? Math.max(0, now - this.received) / 1000 : 0
-    const time = (n: number) => {
-      const tenths = Math.max(0, Math.ceil(n * 10))
-      if (tenths < 100) return '0:0' + (tenths / 10).toFixed(1)
-      n = Math.max(0, Math.ceil(n))
-      return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0')
-    }
-    const white = time(s.whiteTime - (s.pos.turn === 'white' ? elapsed : 0))
-    const black = time(s.blackTime - (s.pos.turn === 'black' ? elapsed : 0))
+    const elapsed = s.ticking ? Math.max(0, now - this.received) : 0
+    const white = formatClock(s.whiteTime * 1000 - (s.pos.turn === 'white' ? elapsed : 0))
+    const black = formatClock(s.blackTime * 1000 - (s.pos.turn === 'black' ? elapsed : 0))
     return { white, black, ticking: s.ticking, turn: s.pos.turn }
   }
 
@@ -820,8 +800,7 @@ export class FicsGame extends Game {
   private confirmedReply(snapshot: Snapshot) {
     // FICS can supply SAN or a coordinate move. Its counters needn't match
     // chessops exactly, but the ply and full playable position have to match.
-    const ply = (pos: Chess) => 2 * pos.fullmoves + Number(pos.turn === 'black')
-    if (ply(snapshot.pos) !== ply(this.pos) + 1) return
+    if (halfMoves(snapshot.pos) !== halfMoves(this.pos) + 1) return
     const notation = /^(?:[PNBRQK]\/)?([a-h][1-8])-([a-h][1-8])(?:=([QRBN]))?$/i.exec(snapshot.verbose)
     const coordinates = notation && parseUci(notation[1] + notation[2] + (notation[3]?.toLowerCase() ?? ''))
     for (const move of [parseSan(this.pos, snapshot.san), coordinates]) {
@@ -860,7 +839,9 @@ export class FicsGame extends Game {
   private parse(line: string) {
     if (line.startsWith('<s')) return this.seekUpdate(line)
     if (line.startsWith('<p')) return this.pendingOffer(line)
-    if (this.storedPending || this.historyPending) this.readLists(line)
+    if (this.storedReply?.(line)) this.storedReply = undefined
+    if (this.historyReply?.(line)) this.historyReply = undefined
+    if (this.profileReply?.(line)) this.profileReply = undefined
     if (this.scoreRequest) {
       const score = this.scoreRequest.read(line)
       if (score !== undefined) {
@@ -869,7 +850,6 @@ export class FicsGame extends Game {
           this.history = [...score, ...this.history]
       }
     }
-    if (this.profileRequested) this.readProfile(line)
     const info = parseMatchInfo(line)
     if (info) {
       if (this.snapshot && (this.phase === 'playing' || this.phase === 'watching')) {
@@ -899,7 +879,7 @@ export class FicsGame extends Game {
         return
       const phase = watching ? 'watching' : 'playing'
       const initial = this.id !== s.id || this.phase !== phase
-      const changed = makeFen(this.pos.toSetup()) !== makeFen(s.pos.toSetup())
+      const changed = this.pos.fullmoves !== s.pos.fullmoves || !equalsIgnoreMoves(this.pos, s.pos)
       if (initial) {
         this.setMatch(s, header ?? (watching ? this.observing : undefined))
         if (watching && this.observing) this.rivals.remember(this.observing)
@@ -937,14 +917,15 @@ export class FicsGame extends Game {
       if (watching) this.message = 'Watching ' + s.white + ' · ' + s.black
       return
     }
-    const result = /^\{Game (\d+) \([^)]+\)\s*([^}]*)\}\s+(1-0|0-1|1\/2-1\/2|\*)$/.exec(line)
+    const result = /^\{Game (\d+) \((\w+) vs\. (\w+)\)\s*([^}]*)\}\s+(1-0|0-1|1\/2-1\/2|\*)$/.exec(line)
     if (result && +result[1] === this.id && (this.phase === 'playing' || this.phase === 'watching')) {
+      const [, , white, black, detail, resultCode] = result
+      if (white !== this.white || black !== this.black) return
       if (this.phase === 'watching') this.rivals.remember()
       this.clearRequests()
       this.phase = 'ended'
       this.pending = false
       this.clearInput()
-      const resultCode = result[3]
       const won = (resultCode === '1-0' && this.side === 'white') || (resultCode === '0-1' && this.side === 'black')
       const title =
         resultCode === '*'
@@ -960,7 +941,7 @@ export class FicsGame extends Game {
                 : 'You lost'
       this.ending = {
         title,
-        detail: result[2]
+        detail: detail
           .replace(/[^ -~]/g, '')
           .trim()
           .slice(0, 43),

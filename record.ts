@@ -129,7 +129,15 @@ export class RecordPanel extends Surface {
       this.rect(w - this.margin - 1, 22, 1, h - 23)
     }
     if (play) {
-      const lines = narrow ? 4 : 3
+      const choices: [string, string][] = [
+        ['The Vizier…', 'player'],
+        ['Two Players', 'two'],
+        ['Live Blitz…', 'g'],
+        ['Daily Puzzle', 'daily'],
+      ]
+      if (!narrow) choices.push([g.flat ? '3D Court' : '2D Board', 'v'], ['Game Library', 'library'])
+      const columns = narrow ? 1 : 2
+      const lines = choices.length / columns
       const step = Math.min(Math.max(35, this.touch), Math.floor((h - 51) / lines))
       const tall = h >= 149 + lines * step
       const start = 22 + Math.max(3, (h - 48 - lines * step - (tall ? 98 : 0)) >> 1)
@@ -146,38 +154,13 @@ export class RecordPanel extends Surface {
       if (narrow) line(title, y)
       else center(cx, y, title + '   ·   ' + side)
       y += 26
-      if (narrow) {
-        for (const [text, key] of [
-          ['The Vizier…', 'player'],
-          ['Two Players', 'two'],
-          ['Live Blitz…', 'g'],
-          ['Daily Puzzle', 'daily'],
-        ]) {
-          if (y + 26 <= h) row(y, [[text, key]])
-          y += step
+      for (let i = 0; i < choices.length && y + 25 <= h; i += columns) {
+        if (!narrow) {
+          const inset = Math.max(1, (w - 302) >> 1)
+          this.rect(inset, y - 4, w - 2 * inset, 28, P)
         }
-      } else {
-        for (const items of [
-          [
-            ['The Vizier…', 'player'],
-            ['Two Players', 'two'],
-          ],
-          [
-            ['Live Blitz…', 'g'],
-            ['Daily Puzzle', 'daily'],
-          ],
-          [
-            [g.flat ? '3D Court' : '2D Board', 'v'],
-            ['Game Library', 'library'],
-          ],
-        ] as [string, string][][]) {
-          if (y + 25 <= h) {
-            const inset = Math.max(1, (w - 302) >> 1)
-            this.rect(inset, y - 4, w - 2 * inset, 28, P)
-            row(y, items)
-          }
-          y += step
-        }
+        row(y, choices.slice(i, i + columns))
+        y += step
       }
       return
     }
@@ -292,12 +275,12 @@ export class RecordPanel extends Surface {
     const moves = source.history
     const offset = moves[0]?.pos.turn === 'black' ? 1 : 0
     const count = Math.ceil((moves.length + offset) / 2)
-    const height = Math.max(h > 300 ? 25 : 18, Math.min(this.touch, end - top))
+    const preferred = Math.max(h > 300 ? 25 : 18, this.touch)
     if (this.selected !== g.history.length) {
       this.selected = g.history.length
       this.page = Math.max(0, count - Math.ceil((this.selected + offset) / 2) - 2)
     }
-    if (count > Math.floor((end - top) / height) && end - top >= 64) {
+    if (count * preferred > end - top && count > 1 && end - top >= 64) {
       end -= 32
       this.rect(1, end, w - 2, 30, P)
       row(end + 4, [
@@ -305,7 +288,8 @@ export class RecordPanel extends Surface {
         ['Later', 'next'],
       ])
     }
-    const capacity = (this.perPage = Math.max(1, Math.floor((end - top) / height)))
+    const height = Math.min(preferred, end - top)
+    const capacity = (this.perPage = Math.floor((end - top) / height))
     this.page = Math.min(Math.max(0, count - capacity), this.page)
     const start = Math.max(0, count - capacity - this.page)
     for (let i = 0; i < capacity && start + i < count; i++) {

@@ -21,6 +21,15 @@ export function fitImage(view: Extent, frame: Extent): Region {
 // Kitty places images in whole rows. Fit both dimensions to the same
 // scale so Ghostty never has to resample the one-bit backing store.
 export const rowHeight = 16
+function fitFrame(aspect: number, minWidth: number, minHeight: number) {
+  const rows = Math.ceil(Math.max(minHeight, minWidth / aspect) / rowHeight)
+  const height = Math.min(maxExtent, rows * rowHeight)
+  let width = Math.min(maxExtent, Math.max(minWidth, even(height * aspect)))
+  // WTerm rounds up fractional destination widths when placing the image.
+  while (width < maxExtent && (width / height) * height > width) width += 2
+  return { width, height }
+}
+
 export function arrange(view: Extent, flat: boolean, open: boolean): Layout {
   const aspect = view.width / Math.max(1, view.height)
   // Compact Macs have 342 physical scanlines. Keep the pixel pitch native
@@ -33,11 +42,7 @@ export function arrange(view: Extent, flat: boolean, open: boolean): Layout {
   const side = open && aspect >= (flat ? 1.08 : 1.3)
   const minWidth = minimum + (side ? 300 : 0)
   const minHeight = H + (open && !side ? minDeskHeight : 0)
-  const height = Math.min(maxExtent, Math.max(minHeight, Math.ceil(minWidth / aspect / rowHeight) * rowHeight))
-  let width = Math.min(maxExtent, Math.max(minWidth, even(height * aspect)))
-  // WTerm rounds up fractional destination widths. Avoid an extra pixel
-  // when it multiplies the source aspect back by the placement height.
-  while (width < maxExtent && (width / height) * height > width) width += 2
+  const { width, height } = fitFrame(aspect, minWidth, minHeight)
   // Magnify the menus independently of the perspective board. Keep enough
   // room for the tallest sheet and the command field after a fold.
   const scale = !flat && view.width < 600 && !side && height >= (open ? 560 + 2 * minDeskHeight : 612) ? 2 : 1
@@ -98,10 +103,7 @@ export function paired(view: Extent, open: boolean): Layout {
   // diagram beneath a much wider court. Allow the diagram to fill its
   // 76-pixel cells before adding another strip of empty castle scenery.
   const balanced = !across && view.width >= 600 ? H + 656 + below : 0
-  const height = Math.min(maxExtent, Math.ceil(Math.max(minHeight, balanced, minimum / aspect) / rowHeight) * rowHeight)
-  let width = Math.min(maxExtent, Math.max(minimum, even(height * aspect)))
-  while (width < maxExtent && (width / height) * height > width) width += 2
-
+  const { width, height } = fitFrame(aspect, minimum, Math.max(minHeight, balanced))
   const available = height - below
   let courtHeight: number
   let second: Region
@@ -112,7 +114,12 @@ export function paired(view: Extent, open: boolean): Layout {
   } else {
     // Give most spare rows to the flat board until it fills the width.
     // The court also gains height so its back ranks stay easy to tap.
-    const diagram = Math.min(width + trim, 656, available - minCourt, balanced ? 656 : even(H + 0.72 * (available - 2 * H)))
+    const diagram = Math.min(
+      width + trim,
+      656,
+      available - minCourt,
+      balanced ? 656 : even(H + 0.72 * (available - 2 * H))
+    )
     courtHeight = Math.min(644, available - diagram)
     second = { x: 0, y: courtHeight, width, height: diagram }
   }

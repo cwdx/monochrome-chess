@@ -1,6 +1,6 @@
 import { box, button, checkbox, hitControl, titleBar } from './mac.ts'
 import { label, mono, width, prose, textWidth } from './font.ts'
-import { Surface, K, P, MID } from './ink.ts'
+import { Surface, K, P } from './ink.ts'
 import { W } from './projection.ts'
 import { promotions, type Game } from './game.ts'
 import { FicsGame, blitzControls } from './fics-game.ts'
@@ -48,12 +48,19 @@ const fullHeadings = headingWidth(17, 'File', 'Edit', 'Game', 'Move', 'Board', '
 const compactHeadings = headingWidth(13, 'Game', 'Move', 'Board', 'Network', 'Window')
 const tightHeadings = headingWidth(11, 'Game', 'Move', 'Board', 'Net')
 const crest = [0x0180, 0x43c2, 0x67e6, 0x7ffe, 0x3ffc, 0, 0x1ff8, 0x0ff0, 0x0e70, 0x0c30, 0x1c38, 0x3ffc, 0x3ffc]
-const level = ['Page', 'Squire', 'Knight']
+export const levels = ['Page', 'Squire', 'Knight']
 type DeskState = { canAsk?: boolean; open: boolean; study: boolean; sounds?: boolean; speech?: boolean }
 const fit = (t: string, n: number, measure = width) => {
   if (measure(t) <= n) return t
   while (t.length && measure(t + '…') > n) t = t.slice(0, -1)
   return t + '…'
+}
+
+export function profileRows(f: FicsGame) {
+  return ['Lightning', 'Blitz', 'Standard'].map((name) => {
+    const r = f.myRatings.find((item) => item.category === name)
+    return [name, ...[r?.rating, r?.wins, r?.losses, r?.draws].map((v) => String(v ?? '-'))]
+  })
 }
 
 export function menus(g: Game, w: number, table: Table, study: boolean, source: Game = g) {
@@ -75,7 +82,6 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['Note on Move…', 'note', false, locked || !source.history.length],
     ['Preferences…', 'prefs'],
   ]
-  const account: Item = ['FICS Account…', 'a']
   const network: Item[] = [
     ['Live Blitz…', 'g'],
     ['Open Games…', 'offers', false, playing || watching],
@@ -86,7 +92,7 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['Over the Board', 'local', false, !f],
     ['Players…', 'players', false, !f || f.seeking || f.watchingPending],
     ['Stored Games…', 'stored', false, !f?.registered || !canChangeAccount(f)],
-    account,
+    ['FICS Account…', 'a'],
   ]
   if (watching) network.splice(-1, 0, ['Jump to Live', 'jump-live', false, !f.paused])
   const win: Item[] = [
@@ -99,14 +105,13 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     [f ? 'Over the Board' : 'New Game…', f ? 'local' : 'n'],
     ['Two Players', 'two', g.mode === '2P', !!f],
     ['Play The Vizier…', 'player', g.mode === 'CPU', !!f],
-    ['Live Blitz…', 'g'],
-    ['Open Games…', 'offers', false, playing || watching],
+    ...network.slice(0, 2),
     ['Daily Puzzle', 'daily', false, locked],
     ['Practice…', 'practice', false, locked],
     ['Clock ' + (g.timeControl ?? 'Off') + '…', 'clock', false, !!f || study || !!g.history.length],
   ]
   const move: Item[] = [
-    ['Undo Move', 'u', false, !!f || study || !source.history.length],
+    edit[0],
     ['Move Record', 'h'],
     ['Review Game', 'review', study, locked],
     ['Play from Here', 'play-here', false, locked || !study],
@@ -144,10 +149,10 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
   if (smallNet) {
     // The compact Game menu keeps every available live action, including
     // Stop Watching. Omit disabled commands so the last row stays on screen.
-    const items = [...play, ...move.slice(1), ...network.slice(2, 6), account]
+    const extra = network.slice(2).filter(([, key]) => key !== 'local')
     add(
       'Game',
-      items.filter((item) => !item[3])
+      [...play, ...move.slice(1), ...extra].filter((item) => !item[3])
     )
   } else {
     add('Game', play)
@@ -188,6 +193,28 @@ export class MenuBar {
   private dialog?: { sheet: Sheet; x: number; y: number; w: number; h: number; width: number; height: number }
   private drag?: { dx: number; dy: number }
   private pressedOver = false
+  preferences(g: Game, audio?: Pick<DeskState, 'sounds' | 'speech'>): [string, string, boolean][] {
+    const p = this.table.prefs
+    return [
+      ['Opening title', 'intro-pref', p.intro],
+      ['Music', 'music', p.music],
+      ['Sound effects', 'sound', audio?.sounds ?? true],
+      ['Clock ticks', 'ticks', p.ticks],
+      ['Motion', 'motion', p.motion],
+      ['3D battles', 'b', g.battle],
+      ['Commentary', 'commentary', p.commentary],
+      ['Spoken replies', 'speech', audio?.speech ?? false],
+      ['Last move', 'markers', p.markers],
+      ['Game info', 'info-pref', p.info],
+    ]
+  }
+
+  resultLine(g: Game) {
+    if (!(g instanceof FicsGame)) return this.table.prefs.commentary ? verdict(g) : ''
+    if (g.interrupted) return g.needsLogin ? 'Sign in to check Stored Games.' : 'Last position saved for review.'
+    return this.table.score || 'FICS   ·   ' + g.matchControl
+  }
+
   get deskLeft() {
     return this.width - (this.headings?.compact || this.width < 560 ? 48 : 84)
   }
@@ -352,7 +379,7 @@ export class MenuBar {
         ':' +
         String(now.getMinutes()).padStart(2, '0') +
         (now.getHours() < 12 ? ' AM' : ' PM')
-      const mode = g.mode === 'CPU' ? level[g.depth - 1] : 'Two Players'
+      const mode = g.mode === 'CPU' ? levels[g.depth - 1] : 'Two Players'
       if (!san && !desk?.study) this.clockStart = end
       const t = (san ?? mode) + '   ' + status
       caption(
@@ -533,16 +560,7 @@ export class MenuBar {
         }
         row(61, ['Class', 'Rating', 'Won', 'Lost', 'Drew'])
         s.rect(x + 16, y + 78, bw - 32, 1)
-        ;['Lightning', 'Blitz', 'Standard'].forEach((name, i) => {
-          const r = f.myRatings.find((item) => item.category === name)
-          row(85 + i * 20, [
-            name,
-            r?.rating ?? '—',
-            String(r?.wins ?? '—'),
-            String(r?.losses ?? '—'),
-            String(r?.draws ?? '—'),
-          ])
-        })
+        profileRows(f).forEach((values, i) => row(85 + i * 20, values))
         centered(change ? 'Leaving Live Blitz signs you out.' : 'Finish or stop before signing out.', 152)
         if (change)
           buttons(bottom - 34, [
@@ -709,7 +727,7 @@ export class MenuBar {
       centered('Playing strength', 99)
       buttons(
         121,
-        level.map((l, i) => [l, 'psk'[i]]),
+        levels.map((l, i) => [l, 'psk'[i]]),
         'psk'[this.strength - 1]
       )
       buttons(
@@ -732,48 +750,22 @@ export class MenuBar {
     } else if (which === 'prefs') {
       const gap = Math.min(Math.max(36, stride), Math.floor((bh - 38) / 7))
       const step = Math.min(Math.max(33, stride), Math.floor((bh - 38 - 2 * gap) / 5))
-      const check = (i: number, text: string, key: string, on: boolean) => {
+      this.preferences(g, desk).forEach(([text, key, on], i) => {
         const left = x + 18 + (i % 2) * Math.floor((bw - 18) / 2),
           top = y + 40 + Math.max(0, (step - 33) >> 1) + Math.floor(i / 2) * step
         const down = control(left - 5, top - 8, Math.floor((bw - 26) / 2), Math.min(step, 30), key)
         checkbox(s, left, top, text, down ? !on : on)
-      }
-      check(0, 'Opening title', 'intro-pref', p.intro)
-      check(1, 'Music', 'music', p.music)
-      check(2, 'Sound effects', 'sound', desk?.sounds ?? true)
-      check(3, 'Clock ticks', 'ticks', p.ticks)
-      check(4, 'Motion', 'motion', p.motion)
-      check(5, '3D battles', 'b', g.battle)
-      check(6, 'Commentary', 'commentary', p.commentary)
-      check(7, 'Spoken replies', 'speech', desk?.speech ?? false)
-      check(8, 'Last move', 'markers', p.markers)
-      check(9, 'Game info', 'info-pref', p.info)
+      })
       buttons(bottom - gap, [
         ['Voice settings…', 'audio-settings'],
         ['Quiet mode', 'quiet'],
       ])
-      buttons(
-        bottom,
-        [
-          ['Replay intro', 'intro'],
-          ['Done', 'dismiss'],
-        ],
-        'dismiss'
-      )
+      const actions = [['Done', 'dismiss']]
+      if (!isLive(g)) actions.unshift(['Replay intro', 'intro'])
+      buttons(bottom, actions, 'dismiss')
     } else if (which === 'result') {
       centered(g.result()?.detail ?? '', 39)
-      centered(
-        f
-          ? f.interrupted
-            ? f.needsLogin
-              ? 'Sign in to check Stored Games.'
-              : 'Last position saved for review.'
-            : t.score || 'FICS   ·   ' + f.matchControl
-          : p.commentary
-            ? verdict(g)
-            : '',
-        62
-      )
+      centered(this.resultLine(g), 62)
       if (f?.interrupted) {
         buttons(93, [
           ['Review locally', 'review'],
@@ -790,19 +782,10 @@ export class MenuBar {
         )
         return
       }
-      buttons(
-        93,
-        t.native && !desk?.canAsk
-          ? [
-              ['Review', 'review'],
-              ['Replay Finish', 'replay'],
-            ]
-          : [
-              ['Review', 'review'],
-              ['Ask Vizier', 'debrief'],
-              ['Replay', 'replay'],
-            ]
-      )
+      const actions = [['Review', 'review']]
+      if (desk?.canAsk) actions.push(['Ask Vizier', 'debrief'])
+      if (g.history.length) actions.push(['Replay', 'replay'])
+      buttons(93, actions)
       const next = f?.rematchLabel
       buttons(128, [
         [g.pos.isCheckmate() ? 'Share Finish' : 'Export PGN', g.pos.isCheckmate() ? 'share' : 'export'],
@@ -880,41 +863,31 @@ export class MenuBar {
         ['Open PGN…', 'import'],
         ['Close', 'dismiss'],
       ])
-    } else if (which === 'info' && f?.matchType) {
-      matchDetails(f)
-      centered(
-        f.phase === 'watching'
-          ? f.watchStatus
-          : g.result()?.title || (g.pos.turn === 'white' ? 'White to move' : 'Black to move'),
-        120
-      )
-      centered(
-        g.history
-          .slice(-5)
-          .map((e) => e.san)
-          .join('   '),
-        145
-      )
-      buttons(
-        bottom,
-        [
-          ['Players…', 'players'],
-          f.phase === 'watching' ? ['Moves…', 'h'] : ['Account…', 'account'],
-          ['Close', 'dismiss'],
-        ],
-        'dismiss'
-      )
     } else if (which === 'info') {
-      centered(f?.message ?? (g.mode === 'CPU' ? 'The Vizier    ·    ' + level[g.depth - 1] : 'Two Players'), 38)
-      centered(t.notice || g.result()?.title || (g.pos.turn === 'white' ? 'White to move' : 'Black to move'), 65)
-      centered(
-        g.history
-          .slice(-5)
-          .map((e) => e.san)
-          .join('   '),
-        88
-      )
-      ok()
+      const moves = g.history
+        .slice(-5)
+        .map((e) => e.san)
+        .join('   ')
+      const status = g.result()?.title || (g.pos.turn === 'white' ? 'White to move' : 'Black to move')
+      if (f?.matchType) {
+        matchDetails(f)
+        centered(f.phase === 'watching' ? f.watchStatus : status, 120)
+        centered(moves, 145)
+        buttons(
+          bottom,
+          [
+            ['Players…', 'players'],
+            f.phase === 'watching' ? ['Moves…', 'h'] : ['Account…', 'account'],
+            ['Close', 'dismiss'],
+          ],
+          'dismiss'
+        )
+      } else {
+        centered(f?.message ?? (g.mode === 'CPU' ? 'The Vizier    ·    ' + levels[g.depth - 1] : 'Two Players'), 38)
+        centered(t.notice || status, 65)
+        centered(moves, 88)
+        ok()
+      }
     } else if (which === 'honours') {
       centered('From the Game Library', 38)
       courtTitles(t.entries, t.groom).forEach((name, i) => centered(name, 65 + i * 21))

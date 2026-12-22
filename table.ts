@@ -1,6 +1,6 @@
 import type { TerminalView } from './terminal-view.ts'
-import type { Game } from './game.ts'
-import { notesFor, saveVariation, addEntry, entry, findEntry, type Entry, resultCode } from './library.ts'
+import { Game } from './game.ts'
+import { notesFor, saveVariation, addEntry, entry, loadGame, findEntry, type Entry, resultCode } from './library.ts'
 import { defaults, type Preferences } from './preferences.ts'
 import { Rivals } from './fics-history.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
@@ -28,6 +28,7 @@ export type HostAction =
   | { type: 'modal'; active: boolean }
 
 export class Table {
+  readonly local = new Game()
   prefs: Preferences = { ...defaults }
   entries: Entry[] = []
   selected = 0
@@ -41,10 +42,53 @@ export class Table {
   notice = ''
   private previous?: Game['history'][number]
   private lastGame?: Game
+  private lastMatch?: number
+  private ended = false
   private saved?: Game['history'][number]
   rivals = new Rivals()
   private duel?: { opponent: string; games: number; you: number; them: number }
   groom = false
+
+  configure(prefs: Preferences) {
+    this.prefs = prefs
+    const { localMode, cpuSide, depth, flip, flat, battle } = prefs
+    Object.assign(this.local, { mode: localMode, cpuSide, depth, flip, flat, battle })
+  }
+
+  preferences(online: FicsGame | undefined, desk: boolean) {
+    const { local, prefs } = this
+    const { cpuSide, depth, flip } = local
+    const { flat, battle } = online ?? local
+    local.battle = battle
+    if (online) prefs.control = online.control
+    Object.assign(prefs, {
+      mode: online ? 'fics' : 'otb',
+      desk,
+      flat,
+      battle,
+      cpuSide,
+      depth,
+      flip,
+      localMode: local.mode,
+    })
+    return prefs
+  }
+
+  playFrom(board: Game) {
+    const { local } = this
+    if (local.history.length) this.save(local)
+    local.setClock()
+    local.reset()
+    const { pos, history, flip, cursor } = board
+    Object.assign(local, { mode: '2P', pos, history, flip, cursor })
+  }
+
+  import(item?: Entry) {
+    if (!item) return
+    const board = loadGame(item)
+    if (board) this.store(item)
+    return board
+  }
 
   itemFor(game: Game): Entry {
     const item = entry(game)
@@ -101,20 +145,30 @@ export class Table {
   follow(game: Game) {
     const tail = game.history.at(-1)
     const result = game.result()
-    if (game !== this.lastGame || tail !== this.previous) {
+    const same = game === this.lastGame
+    const match = game instanceof FicsGame && game.phase === 'playing' ? game.id : undefined
+    const sound = (name: string) => this.post({ type: 'sound', name })
+    if (match !== undefined && match !== this.lastMatch) sound('match')
+    this.lastMatch = match
+    if (!same || tail !== this.previous) {
       this.notice = ''
-      if (
-        game === this.lastGame &&
-        tail &&
-        this.prefs.commentary &&
-        (!this.previous || game.history.includes(this.previous))
-      ) {
-        this.notice = remark(game) ?? ''
-        if (this.notice) this.post({ type: 'say', text: this.notice })
+      if (same && tail && (!this.previous || game.history.includes(this.previous))) {
+        const { san } = tail
+        if (san.endsWith('#')) sound('mate')
+        else if (san.includes('=')) sound('promotion')
+        else if (san.startsWith('O-O')) sound('castle')
+        else sound(san.includes('x') ? 'capture' : 'move')
+        if (san.endsWith('+')) sound('check')
+        if (this.prefs.commentary) {
+          this.notice = remark(game) ?? ''
+          if (this.notice) this.post({ type: 'say', text: this.notice })
+        }
       }
       this.lastGame = game
       this.previous = tail
     }
+    if (same && result && !this.ended && !tail?.san.endsWith('#')) sound('result')
+    this.ended = !!result
     if (!tail || !result || this.saved === tail) return
     this.saved = tail
     this.save(game)

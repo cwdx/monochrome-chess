@@ -1,7 +1,7 @@
 import { Chess, equalsIgnoreMoves, normalizeMove } from 'chessops/chess'
 import { makeSanAndPlay } from 'chessops/san'
 import type { NormalMove, Role, Square } from 'chessops/types'
-import { kingCastlesTo, squareFile, squareRank } from 'chessops/util'
+import { kingCastlesTo, makeUci, parseUci, squareFile, squareRank } from 'chessops/util'
 
 export const promotions = ['queen', 'rook', 'bishop', 'knight'] as const
 
@@ -83,6 +83,13 @@ export type ClockSnapshot = {
   running?: number
 }
 
+export function formatClock(ms: number) {
+  const tenths = Math.max(0, Math.ceil(ms / 100))
+  if (tenths < 100) return '0:0' + (tenths / 10).toFixed(1)
+  const seconds = Math.ceil(tenths / 10)
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+}
+
 export class Game {
   pos = Chess.default()
   history: { pos: Chess; move: NormalMove; san: string }[] = []
@@ -97,7 +104,7 @@ export class Game {
   flat = false
   battle = true
 
-  private claimed?: string
+  private claimed?: { reason: string; intended?: string }
   private timer?: {
     control: string
     increment: number
@@ -138,17 +145,11 @@ export class Game {
 
   clocks(now = performance.now()) {
     if (!this.timer) return
-    const format = (ms: number) => {
-      const seconds = Math.ceil(ms / 1000)
-      return ms < 9901
-        ? '0:0' + (Math.ceil(ms / 100) / 10).toFixed(1)
-        : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
-    }
     return {
-      white: format(this.remaining('white', now)),
-      black: format(this.remaining('black', now)),
+      white: formatClock(this.remaining('white', now)),
+      black: formatClock(this.remaining('black', now)),
       turn: this.pos.turn,
-      ticking: this.timer.since !== undefined && !this.status(),
+      ticking: this.timer.since !== undefined && this.remaining(this.pos.turn, now) > 0,
     }
   }
 
@@ -189,18 +190,26 @@ export class Game {
       after = after.clone()
       after.play(intended)
     }
-    if (this.history.filter((e) => equalsIgnoreMoves(e.pos, after)).length >= 2) return 'Threefold repetition'
+    if (this.repetition(after) >= 3) return 'Threefold repetition'
     if (after.halfmoves >= 100) return 'Fifty-move rule'
   }
 
   get claim() {
-    return this.claimed
+    return this.claimed?.intended ?? this.claimed?.reason
+  }
+
+  restoreClaim(value?: string) {
+    if (typeof value !== 'string') return
+    // The announced move is evidence for the claim. It is never played.
+    const move = parseUci(value)
+    if (move && 'from' in move) this.claimDraw(move)
+    else if (value === this.claimReason()) this.claimDraw()
   }
 
   claimDraw(intended?: NormalMove) {
     const reason = this.claimReason(intended)
     if (!reason) return false
-    this.claimed = reason
+    this.claimed = { reason, intended: intended && makeUci(intended) }
     if (this.timer) {
       this.timer[this.pos.turn] = this.remaining(this.pos.turn)
       this.timer.since = undefined
@@ -209,17 +218,18 @@ export class Game {
     return true
   }
 
-  repetition() {
-    return 1 + this.history.filter((entry) => equalsIgnoreMoves(this.pos, entry.pos)).length
+  repetition(position = this.pos) {
+    let count = 1
+    // An irreversible move rules out every earlier position.
+    const first = Math.max(0, this.history.length - position.halfmoves)
+    for (let i = this.history.length - 1; i >= first; i--) {
+      if (equalsIgnoreMoves(position, this.history[i].pos)) count++
+    }
+    return count
   }
 
   status() {
-    const outcome = this.pos.outcome()
-    if (outcome) return outcome.winner ? outcome.winner.toUpperCase() + ' WINS' : 'DRAW'
-    if (this.claimed) return 'DRAW · ' + this.claimed
-    if (this.repetition() >= 5) return 'DRAW · FIVEFOLD'
-    if (this.pos.halfmoves >= 150) return 'DRAW · 75 MOVES'
-    if (this.timer && !this.remaining(this.pos.turn)) return 'TIME'
+    return this.result()?.title.toUpperCase()
   }
 
   destinations(from: Square) {
@@ -256,7 +266,7 @@ export class Game {
     const outcome = this.pos.outcome()
     if (outcome?.winner) return { title: outcome.winner === 'white' ? 'White wins' : 'Black wins', detail: 'Checkmate' }
     if (outcome) return { title: 'Draw', detail: this.pos.isStalemate() ? 'Stalemate' : 'Insufficient material' }
-    if (this.claimed) return { title: 'Draw', detail: this.claimed }
+    if (this.claimed) return { title: 'Draw', detail: this.claimed.reason }
     if (this.repetition() >= 5) return { title: 'Draw', detail: 'Fivefold repetition' }
     if (this.pos.halfmoves >= 150) return { title: 'Draw', detail: 'Seventy-five-move rule' }
     if (this.timer && !this.remaining(this.pos.turn)) {

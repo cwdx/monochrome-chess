@@ -1,5 +1,5 @@
 import { box, zoomBox } from './mac.ts'
-import { K, P, MID, Surface } from './ink.ts'
+import { K, MID, Surface } from './ink.ts'
 import { contains, minDeskHeight, type Layout, type Region } from './layout.ts'
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))

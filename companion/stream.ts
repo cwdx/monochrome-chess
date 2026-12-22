@@ -9,6 +9,7 @@ export type Answer = {
   line?: string[]
   candidates?: string[]
   index?: number
+  lesson?: string
 }
 
 export async function receive(response: Response, progress: (event: Activity) => void): Promise<Answer> {

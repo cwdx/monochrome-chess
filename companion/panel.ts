@@ -1,5 +1,4 @@
 import { glyphs, editorLine } from './editor.ts'
-import { evaluateStaticSpec, type Spec } from '@json-render/core'
 import { Surface, P, K, MID } from '../ink.ts'
 import { label, width, mono, monoWidth } from '../font.ts'
 import { W } from '../projection.ts'
@@ -52,26 +51,6 @@ export type PanelState = AudioSettings & {
   active?: boolean
   preparing?: boolean
   progress?: number
-}
-
-// Resolve a bounded catalog into the same one-bit Kitty surface as the board.
-// Buttons carry local action IDs only. Model text never becomes a command.
-export function specification(line: Line): Spec {
-  const children: string[] = []
-  const elements: Spec['elements'] = { root: { type: 'Stack', props: {}, children } }
-  const add = (key: string, type: string, props: Record<string, unknown>) => {
-    children.push(key)
-    elements[key] = { type, props }
-  }
-  if (line.question) add('prompt', 'Question', { text: line.question })
-  add('text', 'Transcript', { title: line.title, body: line.body, intro: line.intro })
-  if (line.activity || line.tool)
-    add('tool', 'ToolCall', { ...line.activity, tool: line.tool, checking: line.checking })
-  if (line.footer) add('footer', 'Footer', { text: line.footer })
-  if (line.graph) add('graph', 'Evaluation', { scores: line.graph, index: line.index })
-  if (line.variation?.length) add('line', 'Variation', { moves: line.variation, index: line.index })
-  line.actions.forEach(([caption, command], i) => add('action' + i, 'Button', { caption, command }))
-  return { root: 'root', elements }
 }
 
 function fit(value: string, space: number, measure = width) {
@@ -152,7 +131,7 @@ export class Panel extends Surface {
       this.rect(caret - 2, y - 3, 2, 17, P)
   }
 
-  paint(spec: Spec, state: PanelState, now = Date.now(), history: Line[] = []) {
+  paint(reply: Line, state: PanelState, now = Date.now(), history: Line[] = []) {
     this.hits.length = 0
     const { width: w, height: h } = this
     const room = w - 26
@@ -165,28 +144,18 @@ export class Panel extends Surface {
       const bw = span - 2 * inset
       button(this, x + inset, y + 6, bw, fit(caption, bw - 8), primary, active || state.pressed === id)
     }
-    const tree = evaluateStaticSpec(spec, {
-      hasComponent: (name) =>
-        ['Stack', 'Question', 'Transcript', 'Button', 'ToolCall', 'Footer', 'Evaluation', 'Variation'].includes(name),
-    })
-    if (tree.status !== 'ok' || tree.root?.status !== 'render') return
-    const nodes = (tree.root.children ?? []).filter((c) => c.status === 'render')
-    const actions = nodes.filter((c) => c.type === 'Button')
-    const line = nodes.find((c) => c.type === 'Variation')
-    const call = nodes.find((c) => c.type === 'ToolCall')
-    const footer = nodes.find((c) => c.type === 'Footer')
-    const graph = nodes.find((c) => c.type === 'Evaluation')
-    const prompt = nodes.find((c) => c.type === 'Question')
-    const reply = nodes.find((c) => c.type === 'Transcript')!.props
+    // Buttons are local actions. A reply's prose is always inert.
+    const { actions, title, footer, graph, question: prompt, activity, tool } = reply
+    const line = reply.variation?.length ? reply.variation : undefined
+    const call = activity || tool
     const busy = state.busy || state.preparing
-    const rows = wrap(String(reply.body), room)
+    const rows = wrap(reply.body, room)
     const field = editorBounds(this)
     const tall = h >= 215
     const shelf = field.y - 32
     const leading = tall ? 17 : 15
     const detail = busy ? 21 : line || graph ? 32 : footer || call ? 21 : 0
     const bottom = shelf - detail
-    const title = String(reply.title)
     const heading = state.mic && !state.preparing ? state.mic : reply.intro || (title !== 'The Vizier' ? title : '')
     const head = !!heading && !busy && (tall || !prompt)
     const capacity = Math.max(1, Math.floor((bottom - 27) / leading) - Number(head) - Number(!!prompt))
@@ -197,7 +166,15 @@ export class Panel extends Surface {
     const bar = w - audio - (more ? 61 : 0)
     this.titleWidth = bar
     const context = 'The Vizier' + (state.context ? '  ·  ' + state.context : '')
-    titleBar(this, 0, 0, bar, width(context) < bar - 54 ? context : bar < 118 ? 'Vizier' : 'The Vizier', true, state.front !== false)
+    titleBar(
+      this,
+      0,
+      0,
+      bar,
+      width(context) < bar - 54 ? context : bar < 118 ? 'Vizier' : 'The Vizier',
+      true,
+      state.front !== false
+    )
     if (state.front !== false) hit(0, 0, 30, 22, 'close')
     if (state.pressed === 'close') this.rect(11, 7, 8, 8)
     const accessory = (x: number, span: number, name: string, id: string) => {
@@ -259,7 +236,7 @@ export class Panel extends Surface {
       }
     }
     if (prompt) {
-      text(13, y, fit('> ' + glyphs(String(prompt.props.text)), room, monoWidth))
+      text(13, y, fit('> ' + glyphs(prompt), room, monoWidth))
       y += leading
     }
     if (head) {
@@ -283,25 +260,25 @@ export class Panel extends Surface {
 
     if (busy) {
       const progress = state.progress
-      const stage = String(call?.props.stage)
+      const stage = activity?.stage ?? 'thinking'
       const message = state.preparing
         ? state.mic + (progress === undefined ? '' : '   ' + progress + '%')
-        : stage === 'study' && call?.props.checking
-          ? 'Checking ' + call.props.checking + '…'
+        : stage === 'study' && reply.checking
+          ? 'Checking ' + reply.checking + '…'
           : (stages[stage] ?? 'Plotting…')
       const hand = (Math.floor(now / 125) * Math.PI) / 4
       this.oval(18, bottom + 8, 7, 7, P)
       this.line(K, 18, bottom + 3, 18, bottom + 8, 18 + 5 * Math.sin(hand), bottom + 8 - 5 * Math.cos(hand))
       text(33, bottom + 3, fit(message, room - 20, monoWidth))
-    } else if (line && Array.isArray(line.props.moves)) {
-      const moves = line.props.moves
+    } else if (line) {
+      const moves = line
       const start = w >= 400 || moves.length <= 3 ? 42 : 0
       if (start) label(this, 10, bottom + 11, 'Line', P)
       moves.forEach((san, i) => {
         const x = start + Math.floor(((w - start) * i) / moves.length)
         const end = start + Math.floor(((w - start) * (i + 1)) / moves.length)
         const id = 'ply:' + (i + 1)
-        const on = Number(line.props.index) === i + 1 || state.pressed === id
+        const on = reply.index === i + 1 || state.pressed === id
         if (on) this.rect(x + 1, bottom + 4, end - x - 2, 23, P)
         const caption = fit(String(san), end - x - 5)
         const left = x + Math.floor((end - x - width(caption)) / 2)
@@ -315,8 +292,8 @@ export class Panel extends Surface {
           y + 4,
           fit(state.context === 'Preview' ? 'Release to return.' : 'Hold to preview. Tap to keep.', room, monoWidth)
         )
-    } else if (graph && Array.isArray(graph.props.scores)) {
-      const scores = graph.props.scores
+    } else if (graph?.length) {
+      const scores = graph
       const dx = room / scores.length
       this.rect(13, bottom + 15, room, 1, P)
       scores.forEach((score, i) => {
@@ -329,13 +306,13 @@ export class Panel extends Surface {
           MID
         )
       })
-      this.rect(13 + Math.floor((Number(graph.props.index) + 0.5) * dx), bottom + 1, 2, 28, P)
+      this.rect(13 + Math.floor(((reply.index ?? 0) + 0.5) * dx), bottom + 1, 2, 28, P)
       hit(13, bottom, room, 32, 'graph')
     } else if (footer && room >= 267) {
-      text(13, bottom + 3, fit(glyphs(String(footer.props.text)), room, monoWidth))
+      text(13, bottom + 3, fit(glyphs(footer), room, monoWidth))
     }
     if (call && !busy && (!line || bottom - y >= 45)) {
-      const { stage, legal, tool } = call.props
+      const { stage, legal } = activity ?? {}
       const caption = state.details
         ? tool || 'study_position  ' + stage + (typeof legal === 'number' ? '  ·  ' + legal + ' legal moves' : '')
         : stage === 'failed'
@@ -348,20 +325,28 @@ export class Panel extends Surface {
 
     this.rect(1, shelf, w - 2, 32, P)
     if (!actions.length && state.busy) label(this, 11, shelf + 10, 'Esc to stop')
-    const sizes = actions.map((node) => width(String(node.props.caption)) + 17)
+    const sizes = actions.map(([caption]) => width(caption) + 17)
     const total = sizes.reduce((sum, size) => sum + size, 0)
     let offset = 0
-    actions.forEach((node, i) => {
+    actions.forEach(([caption, command], i) => {
       const x = Math.floor(offset)
       offset += total <= w ? sizes[i] + (w - total) / actions.length : w / actions.length
       const end = i === actions.length - 1 ? w : Math.floor(offset)
-      push(x, shelf, end - x, String(node.props.caption), String(node.props.command), i === state.focus)
+      push(x, shelf, end - x, caption, command, i === state.focus)
     })
     const end = field.width
     hit(0, field.y, end, field.height, 'focus')
     this.rect(1, field.y, w - 2, field.height - 1, P)
     this.rect(5, field.y + 3, end - 6, 26, K)
     this.editor(state, end, now)
-    push(end, field.y, w - end - (state.windowTools ? 15 : 0), state.busy && !state.draft ? 'Stop' : 'Send', 'send', false, state.focus < 0)
+    push(
+      end,
+      field.y,
+      w - end - (state.windowTools ? 15 : 0),
+      state.busy && !state.draft ? 'Stop' : 'Send',
+      'send',
+      false,
+      state.focus < 0
+    )
   }
 }
