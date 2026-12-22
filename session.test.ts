@@ -110,11 +110,24 @@ test('a finish link contains only a legal mating sequence and replays independen
     assert.equal(parseLink(invalid), undefined)
 })
 
-test('invitations require one guest and one supported clock, literal or encoded', () => {
+test('PGN keeps player ratings with the record, omitting missing and non-numeric fields', () => {
+  const item = importPGN('[WhiteElo "1764P"]\n[BlackElo "Guest"]\n' + recorded)!
+  assert.equal(item.whiteElo, '1764')
+  assert.equal(item.blackElo, undefined)
+  const saved = readEntries(JSON.parse(JSON.stringify([item])))[0]
+  const pgn = exportPGN(entry(loadGame(saved)!))
+  assert.match(pgn, /\[WhiteElo "1764"\]/)
+  assert.doesNotMatch(pgn, /BlackElo/)
+  assert.equal(importPGN(pgn)?.whiteElo, '1764')
+})
+
+test('invitations require one FICS handle and one supported clock, literal or encoded', () => {
   for (const clock of ['3+2', '3%2B2'])
     assert.deepEqual(parseLink('#challenge=GuestA12B,' + clock), { kind: 'invite', name: 'GuestA12B', control: '3+2' })
+  assert.deepEqual(parseLink('#challenge=Rival,3+2'), { kind: 'invite', name: 'Rival', control: '3+2' })
   for (const hash of [
-    '#challenge=Rival,3+2',
+    '#challenge=Guest,3+2',
+    '#challenge=Rival%0Aquit,3+2',
     '#challenge=GuestA12B,1+3',
     '#challenge=GuestA12B,3+2,x',
     '!challenge=GuestA12B,3+2',

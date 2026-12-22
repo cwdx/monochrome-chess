@@ -5,6 +5,7 @@ import { Game } from './game.ts'
 
 type Board = { fen: string; moves: string[] }
 export type Recovery = {
+  member?: boolean
   local: Board
   live?: { board: Board; flip: boolean }
 }

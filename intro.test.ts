@@ -4,12 +4,39 @@ import { Chess } from 'chessops/chess'
 import { parseFen } from 'chessops/fen'
 import { isNormal } from 'chessops/types'
 import { parseUci } from 'chessops/util'
+import { createTestApp } from 'tui'
 import { sequence } from './animation.ts'
+import { options } from './app.ts'
 import { Game } from './game.ts'
 import { K, P, Surface, TWILL } from './ink.ts'
-import { introDuration, paintIntro, paintIntroRGBA, skipIntroAt } from './intro.ts'
+import { introDuration, paintIntro, paintIntroRGBA, skipIntroAt, splashDuration } from './intro.ts'
 import { introRate, introSamples, playIntroAudio, prepareIntroAudio } from './intro-audio.ts'
 import { Scene } from './scene.ts'
+import { Table } from './table.ts'
+
+test('the title starts once on its own and replay goes straight to the first beat', () => {
+  const game = new Game()
+  const table = new Table()
+  const events: string[] = []
+  table.opening = 'wait'
+  table.post = (action) => {
+    if (action.type === 'intro') events.push(action.event)
+  }
+  const opts = options(game, undefined, undefined, undefined, undefined, undefined, undefined, table)
+  const app = createTestApp({ ...opts, columns: 80, rows: 27, graphics: true })
+  app.advance(splashDuration - 1)
+  assert.deepEqual(events, ['ready'])
+  app.advance(1)
+  assert.deepEqual(events, ['ready', 'play'])
+  app.advance(introDuration)
+  assert.deepEqual(events, ['ready', 'play', 'done'])
+  opts.invoke('intro')
+  app.settle()
+  app.press('space')
+  app.advance(introDuration)
+  assert.deepEqual(events, ['ready', 'play', 'done', 'play', 'skip'])
+  assert.equal(game.history.length, 0)
+})
 
 test('the splash and show are seekable monochrome images in portrait and landscape', () => {
   for (const [width, height] of [
@@ -40,18 +67,24 @@ test('the splash and show are seekable monochrome images in portrait and landsca
   }
 })
 
-test('the title has separate Play and Skip buttons only while waiting', () => {
+test('the title counts down and Skip stays in place throughout the show', () => {
   const still = new Surface(512, 342)
   const running = new Surface(512, 342)
-  paintIntro(still, -1)
+  const next = new Surface(512, 342)
+  paintIntro(still, -splashDuration)
+  paintIntro(next, -1000)
   paintIntro(running, 2500)
+  assert.notDeepEqual(still.bits, next.bits)
   assert.deepEqual(still.bits.slice(0, 295 * 512), running.bits.slice(0, 295 * 512))
   assert.deepEqual(still.bits.slice(327 * 512), running.bits.slice(327 * 512))
   const row = (s: Surface) => s.bits.subarray(301 * 512, 302 * 512)
-  for (const [start, end] of [[169, 259], [287, 347]]) {
-    assert.ok(row(still).slice(start, end).every(pixel => pixel === K))
-    assert.notDeepEqual(row(still).slice(start, end), row(running).slice(start, end))
-  }
+  assert.ok(
+    row(still)
+      .slice(287, 347)
+      .every((pixel) => pixel === K)
+  )
+  assert.deepEqual(row(still).slice(287, 347), row(running).slice(287, 347))
+  assert.notDeepEqual(row(still).slice(169, 259), row(running).slice(169, 259))
   // A finger can land just above or below the visible Skip outline.
   assert.ok(skipIntroAt(272, 289, 512, 342))
   assert.ok(skipIntroAt(361, 332, 512, 342))
@@ -103,10 +136,11 @@ test('the score and foley have independent switches and share one 8-bit track', 
   assert.ok(!effects.slice(4.3 * introRate).some(Boolean))
 })
 
-test('audio joins on the current beat and a skip stops it exactly once', () => {
+test('audio joins on the current beat, skips once and never starts after the board appears', (t) => {
   const offsets: number[] = []
   let stops = 0
-  const context = {
+  const fake = Object.assign(new EventTarget(), {
+    state: 'running',
     createBuffer: () => ({ copyToChannel() {} }),
     createBufferSource: () => ({
       start(_when: number, offset: number) {
@@ -117,7 +151,8 @@ test('audio joins on the current beat and a skip stops it exactly once', () => {
       },
       connect() {},
     }),
-  } as unknown as AudioContext
+  })
+  const context = fake as unknown as AudioContext
   playIntroAudio(context, 0, { sounds: false, music: false })()
   playIntroAudio(context, 5000)()
   const skip = playIntroAudio(context, 1250)
@@ -125,6 +160,18 @@ test('audio joins on the current beat and a skip stops it exactly once', () => {
   skip()
   assert.deepEqual(offsets, [1.25])
   assert.equal(stops, 1)
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  fake.state = 'suspended'
+  const finished = playIntroAudio(context)
+  finished(true)
+  const resumed = playIntroAudio(context)
+  now = 350
+  fake.state = 'running'
+  fake.dispatchEvent(new Event('statechange'))
+  assert.deepEqual(offsets, [1.25, 0.35])
+  resumed(true)
+  assert.equal(stops, 1, 'let the last chord ring on natural completion')
 })
 
 test('the diagonal court screen repeats on an eight pixel grid', () => {

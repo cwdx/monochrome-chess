@@ -1,6 +1,6 @@
 import { Desk } from './companion/desk.ts'
 import { isLive } from './companion/commands.ts'
-import { Table } from './table.ts'
+import { Table, canChangeAccount } from './table.ts'
 import { describe } from './vizier.ts'
 import { addEntry, importPGN, loadGame, parseLink, readEntries } from './library.ts'
 import { rowHeight } from './layout.ts'
@@ -8,7 +8,7 @@ import { classic, type Extent } from './projection.ts'
 import type { AudioSettings } from './companion/panel.ts'
 import { Game } from './game.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
-import { connectBrowserFics } from './fics-browser.ts'
+import { connectBrowserFics, validLogin, type FicsLogin } from './fics-browser.ts'
 import { defaults, type Preferences } from './preferences.ts'
 import { captureBoard, restoreBoard, type Recovery } from './recovery.ts'
 
@@ -50,8 +50,11 @@ const stdin = {
 }
 
 type Message =
+  | { type: 'login'; login: FicsLogin }
+  | { type: 'logout' }
   | {
       type: 'start'
+      touch: boolean
       columns: number
       rows: number
       flat: boolean
@@ -96,7 +99,8 @@ const table = new Table()
 table.post = (action) => self.postMessage(action)
 let lastPreferences = ''
 let lastCheckpoint:
-  { local: Game['pos']; tail?: Game['history'][number]; live?: Game['pos']; flip?: boolean } | undefined
+  | { local: Game['pos']; member: boolean; tail?: Game['history'][number]; live?: Game['pos']; flip?: boolean }
+  | undefined
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let attempts = 0
 let connectedAt = 0
@@ -146,17 +150,21 @@ setInterval(() => {
 }, 250)
 
 function checkpoint() {
+  // Remember the choice to require sign-in on reload, never credentials.
+  const member = !!(online?.registered || online?.needsLogin)
   const live = online && (online.phase === 'playing' || online.interrupted) ? online : undefined
   if (
     lastCheckpoint &&
+    lastCheckpoint.member === member &&
     lastCheckpoint.local === local.pos &&
     lastCheckpoint.tail === local.history.at(-1) &&
     lastCheckpoint.live === live?.pos &&
     lastCheckpoint.flip === live?.flip
   )
     return
-  lastCheckpoint = { local: local.pos, tail: local.history.at(-1), live: live?.pos, flip: live?.flip }
+  lastCheckpoint = { member, local: local.pos, tail: local.history.at(-1), live: live?.pos, flip: live?.flip }
   const value: Recovery = {
+    member,
     local: captureBoard(local),
     live: live && { board: captureBoard(live), flip: live.flip },
   }
@@ -194,25 +202,38 @@ function publish() {
   }
 }
 
-function connect() {
+function connect(login?: FicsLogin) {
   const game = online
-  if (!game || !canConnect || game.phase !== 'offline') return
+  if (!game || game.phase !== 'offline' || (game.needsLogin && !login)) return
+  if (!canConnect) {
+    if (login) {
+      game.authError = game.message = 'Offline. Reconnect and sign in again.'
+      app?.sync(undefined)
+      publish()
+    }
+    return
+  }
   clearTimeout(retryTimer)
   retryTimer = undefined
   closeFics?.()
-  closeFics = connectBrowserFics(game, (previous) => {
-    if (online !== game) return
-    if (game.phase === 'idle' && !connectedAt) connectedAt = Date.now()
-    if (game.phase === 'offline') {
-      if (connectedAt && Date.now() - connectedAt > 15000) attempts = 0
-      connectedAt = 0
-      if (canConnect && attempts < 3) {
-        retryTimer = setTimeout(() => connect(), 1000 * 2 ** attempts++)
+  closeFics = connectBrowserFics(
+    game,
+    (previous) => {
+      if (online !== game) return
+      if (game.phase === 'idle' && !connectedAt) connectedAt = Date.now()
+      if (game.phase === 'offline') {
+        if (connectedAt && Date.now() - connectedAt > 15000) attempts = 0
+        connectedAt = 0
+        if (canConnect && !game.needsLogin && attempts < 3) {
+          retryTimer = setTimeout(() => connect(), 1000 * 2 ** attempts++)
+        }
       }
-    }
-    app?.sync(previous)
-    publish()
-  })
+      app?.sync(previous)
+      publish()
+    },
+    login
+  )
+  login = undefined
 }
 
 function makeOnline(saved?: Recovery['live']) {
@@ -223,6 +244,7 @@ function makeOnline(saved?: Recovery['live']) {
   game.phase = 'offline'
   game.message = 'Connecting to FICS…'
   game.reconnect = () => {
+    if (game.needsLogin) return app?.invoke('account')
     attempts = 0
     connect()
   }
@@ -255,10 +277,10 @@ function showBoard() {
   publish()
 }
 
-async function changeMode(next: typeof mode, seek?: BlitzControl) {
+async function changeMode(next: typeof mode, seek?: BlitzControl, identity?: 'guest' | FicsLogin) {
   if (!app || switching) return
   if (seek) control = seek
-  if (next === mode) {
+  if (next === mode && identity === undefined) {
     if (seek && online) {
       online.seek(seek)
       app.invoke('g')
@@ -279,11 +301,16 @@ async function changeMode(next: typeof mode, seek?: BlitzControl) {
   await app.done()
   mode = next
   online = next === 'fics' ? makeOnline() : undefined
+  if (identity && online) {
+    table.onConnect = identity === 'guest' ? undefined : 'account'
+    online.needsLogin = identity !== 'guest'
+    if (online.needsLogin) online.message = 'Signing in to FICS…'
+  }
   const watch = table.onConnect === 'watch'
   desk.changed()
   showBoard()
   if (online) {
-    connect()
+    connect(identity === 'guest' ? undefined : identity)
     if (seek) online.seek(seek)
     if (watch) online.listGames()
   }
@@ -291,7 +318,11 @@ async function changeMode(next: typeof mode, seek?: BlitzControl) {
 }
 
 self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
-  if (data.type === 'notice') {
+  if (data.type === 'login' || data.type === 'logout') {
+    if (!online || switching || !canChangeAccount(online) || table.invitation) return
+    if (data.type === 'login' && !validLogin(data.login)) return
+    void changeMode('fics', undefined, data.type === 'login' ? data.login : 'guest').catch(reportError)
+  } else if (data.type === 'notice') {
     table.notice = data.text
     app?.invalidate()
   } else if (data.type === 'note' || data.type === 'import') {
@@ -361,6 +392,7 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
     app?.setViewport(viewport)
   } else if (data.type === 'start') {
     viewport = data.viewport
+    table.touch = data.touch
     run(data).catch(reportError)
   }
 })
@@ -412,9 +444,14 @@ async function run({
     mode = 'fics'
   } else if (link?.kind === 'finish') mode = 'otb'
   if (mode === 'fics') online = makeOnline(link ? undefined : recovery?.live)
+  if (online && !link && recovery?.member === true) {
+    online.needsLogin = true
+    online.authError = online.message = 'Sign in again or continue as a guest.'
+    if (!online.interrupted) table.onConnect = 'account'
+  }
   if (link) (online ?? local).flat = true
   if (opening && saved.intro && saved.motion && !online && !link) {
-    table.opening = saved.music || audio.sounds ? 'wait' : 'play'
+    table.opening = 'wait'
   }
   desk = new Desk(
     {

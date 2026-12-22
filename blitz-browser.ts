@@ -27,6 +27,9 @@ try {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   const wire: string[] = []
+  const member = 'Baron'
+  let rejectLogin = true
+  const password = 'fixture-only!'
   const startPosition = () => Chess.fromSetup(parseFen('1r5k/P7/8/5p2/8/8/4P3/7K w - - 0 1').unwrap()).unwrap()
   let position = startPosition()
   let push = (_: string) => {}
@@ -75,7 +78,20 @@ try {
         ;[data[i + a], data[i + b]] = [data[i + b], data[i + a]]
       }
       const command = String.fromCharCode(...data).split('\x18')[0]
-      wire.push(command)
+      wire.push(command === password ? '[password]' : command)
+      if (command === member) push('\n"Baron" is a registered name.\npassword: ')
+      if (command === password) push(rejectLogin ? '\nInvalid password.\nlogin: ' : '\n**** Starting FICS session as Baron ****\nfics% ')
+      if (command === 'finger Baron /bls r') push(
+        '\nStatistics for Baron             On for: 00:01\n' +
+        'Blitz      1731  35.0  20  10  5  35\n' +
+        'Lightning  1603  46.0  30  28  2  60\n' +
+        'Standard   1802P 92.0   7   4  2  13\nfics% ')
+      if (command === 'games /bls') push(
+        '\n42 1832 Harper 1734 Archer [ br 3 2] 2:05 - 2:45 (39-39) W: 1\n' +
+        '45 ++++ GuestTHEM 1578 Page [ lu 1 0] 0:59 - 0:58 (39-39) B: 2\n2 games displayed\nfics% ')
+      if (command === 'observe 42') push(
+        '\n<12> rnbqkbnr pppppppp -------- -------- -------- -------- PPPPPPPP RNBQKBNR ' +
+        'W -1 1 1 1 1 0 42 Harper Archer 0 180 2 39 39 125 165 1 none (0:00) none 0 1\nfics% ')
       if (command === 'guest') push('Press return to enter the server as "GuestABCD":')
       if (command === '') push('\nStarting FICS session\nfics% ')
       if (command === 'set seek 1') push('\n<sc>\n<s> 7 w=Rival ti=00 rt=0 t=2 i=1 r=u tp=lightning\nfics% ')
@@ -141,7 +157,7 @@ try {
   await page.locator('canvas.term-image').waitFor()
   assert.equal(await page.locator('nav').count(), 0)
   await tap(50, 10) // Game
-  await tap(84, 90) // Live Blitz…
+  await tap(84, 146) // Live Blitz…
   await wait(() => announces('Connected as a guest'), 'Touch opens in-TUI guest lobby')
   assert.equal(await cookieHas('control', '3+2'), true)
   await tap(88, 173) // 2+1
@@ -215,7 +231,7 @@ try {
   assert.equal(wire.filter((command) => command === 'a7b8=N').length, 1, 'Unconfirmed premove was not replayed')
   assert.ok((await saved()).live.board.moves.includes('e2e4'))
   await tap(294, 302)
-  await tap(126, 326) // Over the Board
+  await tap(294, 291) // Over the Board
   await wait(async () => !!await cookieHas('mode', 'otb'), 'Return to OTB')
   await page.keyboard.press('/')
   await wait(async () => !!await cookieHas('desk', true), 'Leaving the lobby releases the command key')
@@ -229,6 +245,77 @@ try {
   await square('e7')
   await square('e5')
   await wait(async () => (await saved())?.local?.moves.join(',') === 'e2e4,e7e5', 'Local play and legal history resume after refresh')
+  // A member can observe without accepting a game or altering the local board.
+  await page.keyboard.press('a')
+  await wait(() => announces('Connected as a guest'), 'Account sheet opens from local play')
+  const dialog = page.locator('#fics-account')
+  const guestSessions = () => wire.filter(cmd => cmd === 'guest').length
+  const logins = () => wire.filter(cmd => cmd === '[password]').length
+  const signIn = async () => {
+    await tap(294, 291)
+    await dialog.waitFor({ timeout: 5000 })
+    await dialog.locator('#fics-handle').fill(member)
+    await dialog.locator('#fics-password').pressSequentially(password)
+    await dialog.locator('button[type=submit]').click()
+  }
+  await tap(126, 291) // Register opens the official registration and activation links
+  await dialog.waitFor({ timeout: 5000 })
+  const destinations = await dialog.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href')))
+  assert.deepEqual(destinations, ['https://www.freechess.org/Register/index.html',
+    'https://www.freechess.org/cgi-bin/Register/FICS_activate.cgi?Language=English'])
+  await visual('blitz-register')
+  await dialog.locator('#fics-password').fill(password)
+  await dialog.getByRole('button', {name:'Close'}).click()
+  assert.equal(await dialog.locator('#fics-password').inputValue(), '')
+  assert.equal(logins(), 0)
+  const beforeLogin = guestSessions()
+  await signIn()
+  await wait(() => announces('sign-in failed'), 'Invalid credentials offer a retry')
+  assert.equal(guestSessions(), beforeLogin)
+  rejectLogin = false
+  await signIn()
+  await wait(() => wire.includes('finger Baron /bls r'), 'Member requested own rating table')
+  await wait(() => announces('Signed in as Baron'), 'Member login acknowledged')
+  await wait(() => announces('1603'), 'Current lightning rating announced')
+  assert.equal(logins(), 2)
+  assert.equal(await dialog.locator('#fics-password').inputValue(), '')
+  const persisted = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, document.cookie]))
+  assert.ok(!persisted.includes(password), 'No password in browser storage')
+  await visual('blitz-account')
+  await page.keyboard.press('Enter')
+  await tap(294, 256) // Watch
+  await wait(() => wire.includes('games /bls'), 'Public game list requested')
+  await tap(38, 68) // Watch window close box
+  await page.keyboard.press('g')
+  await tap(294, 256)
+  await wait(() => wire.filter(cmd => cmd === 'games /bls').length === 2, 'Close box releases lobby shortcuts')
+  await tap(171, 147) // Black player in the first paired row
+  await visual('blitz-watch-list')
+  await page.keyboard.press('Enter')
+  await wait(() => wire.includes('observe 42'), 'Either player selects the public game')
+  await wait(() => announces('Watching'), 'Observer received the selected board')
+  assert.ok(await announces('1832') && await announces('1734'), 'Both player ratings announced')
+  assert.equal(seekCount(), 3, 'Watching does not seek a game')
+  await visual('blitz-watching')
+  await tap(100, flat.board.height + 42) // Open details by tapping the white clock
+  await visual('blitz-watch-info')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('g')
+  await tap(211, 270) // Stop watching
+  await wait(() => wire.includes('unobserve 42'), 'Leaving observation unsubscribes')
+  await page.reload()
+  await wait(() => announces('Sign in again'), 'Reload requests sign-in and never replays credentials')
+  assert.equal(guestSessions(), beforeLogin)
+  assert.equal(logins(), 2)
+  await signIn()
+  await wait(() => announces('Signed in as Baron'), 'Member can sign in after reload')
+  await tap(126, 326) // Sign out
+  await wait(() => announces('Connected as a guest'), 'Sign out returns to guest lobby')
+  assert.ok(!await announces('1603'), 'Member rating cleared')
+  await tap(294, 291)
+  await wait(async () => !!await cookieHas('mode', 'otb'), 'Return to local game after watching')
+  assert.equal((await saved()).local.moves.join(','), 'e2e4,e7e5')
+
   await page.keyboard.press('3')
   await wait(async () => !!await cookieHas('flat', false), 'Switch to perspective')
   const rect = await page.locator('main').boundingBox()
@@ -252,6 +339,7 @@ try {
   await page.keyboard.press('Escape')
   await wait(() => wire.includes('withdraw t match'), 'Pending challenge is cancellable')
   assert.deepEqual(errors, [])
+  console.log('FICS registration, rejected sign-in, profile, Watch, reload and sign-out passed')
   console.log('Phone touch: drag-to-move, drag-to-capture promotion, automatic reconnect, and OTB refresh')
 } finally {
   await browser.close()
@@ -291,8 +379,15 @@ async function checkLocalPlay(baseURL: string) {
   try {
     await page.goto('/')
     await page.locator('canvas.term-image').waitFor()
-    await status('Press any key to start or Escape to skip')
+    await status('Intro starts automatically')
     const title = await page.screenshot({path:'shots/first-launch.png'})
+    // No gesture, no audio permission and no input are required to reach the board.
+    await status('Tap or press any key to skip')
+    await status('White to move')
+    assert.ok(!(await page.screenshot()).equals(title), 'The title gives way to the board')
+
+    await resetSession()
+    await status('Intro starts automatically')
     await page.keyboard.press('Escape')
     await status('White to move')
     assert.equal((await preferences()).intro,true, 'Escape skips just this visit')
@@ -301,10 +396,15 @@ async function checkLocalPlay(baseURL: string) {
     assert.ok(!board.equals(title), 'The first Escape opens the board')
 
     await resetSession()
-    await status('Press any key to start or Escape to skip')
+    await status('Intro starts automatically')
+    await click(381,356) // Skip on the splash
+    await status('White to move')
+
+    await resetSession()
+    await status('Intro starts automatically')
     await page.keyboard.press('Space')
-    await status('Press any key to skip the introduction')
-    await page.keyboard.press('Escape')
+    await status('Tap or press any key to skip')
+    await click(320,216)
     await status('White to move')
 
     await click(16,9)   // Crown

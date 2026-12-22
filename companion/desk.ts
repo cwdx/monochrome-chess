@@ -34,6 +34,10 @@ const homeActions: Action[] = [
   ['History', 'history'],
 ]
 const fen = (g: Game) => makeFen(g.pos.toSetup())
+// Route attempted login commands away from the conversation and recall log.
+const privateInput = (text: string) =>
+  /^(?:\/?(?:fics +)?(?:log ?in|sign ?in|password|pass)\b|(?:my |fics )?password\s*[:=])/i.test(text.trim())
+
 const revision = (g: Game) =>
   [g.mode, g instanceof FicsGame ? [g.phase, g.id, isLive(g)] : g.cpuSide, g.history.length, fen(g)].join(':')
 const line = (title: string, body: string, actions: Action[] = []): Line => ({ title, body, actions })
@@ -802,6 +806,13 @@ export class Desk {
     this.stop()
     this.cancelPress()
     this.completion = undefined
+    if (privateInput(input)) {
+      this.unsent = this.state.draft = ''
+      this.state.start = this.state.end = 0
+      this.port.post({ type: 'clear-input' })
+      this.port.post({ type: 'stop-mic' })
+      return this.port.command('account')
+    }
     if (input !== this.typed.at(-1)) this.typed.push(input)
     if (this.typed.length > 40) this.typed.shift()
     this.recall = this.typed.length
@@ -828,6 +839,7 @@ export class Desk {
       return
     }
     if (/^(?:live blitz|online|lobby)$/.test(value)) return this.port.command('g')
+    if (/^(?:fics )?(?:account|ratings?|register)$/.test(value)) return this.port.command('account')
     if (value === 'open games') return this.port.command('offers')
     if (value === 'watch' || value === 'watch a game') return this.port.command('watch')
     if (value === 'stop watching') return this.port.command('stop-watch')
@@ -1058,6 +1070,7 @@ export class Desk {
   async askFromTool(question: unknown) {
     if (isLive(this.port.game()) || typeof question !== 'string' || !question.trim() || question.length > 400)
       return { error: 'Ask a short question about the local game.' }
+    if (privateInput(question)) return { error: 'Use FICS Account to sign in.' }
     this.toggle(true)
     this.log.push(line('You', question))
     const answer = await this.ask(question)

@@ -1,6 +1,6 @@
-import { Table } from './table.ts'
+import { Table, canChangeAccount } from './table.ts'
 import { exportPGN, finishLink, loadGame } from './library.ts'
-import { skipIntroAt, introDuration, introTick, paintIntroRGBA } from './intro.ts'
+import { skipIntroAt, introDuration, introTick, paintIntroRGBA, splashDuration } from './intro.ts'
 import { Replay } from './replay.ts'
 import { markings, notice } from './overlays.ts'
 import { drawFlat } from './flat.ts'
@@ -54,7 +54,7 @@ export function options(
   const menu = new MenuBar(table)
   let replay: Replay | undefined
   let introStart: number | undefined
-  let introFrame = -2
+  let introFrame: number | undefined
   let second: Surface | undefined
   let modal: boolean | undefined
   let quipEnd = 0
@@ -62,7 +62,7 @@ export function options(
   let transition = false
   let transient = 0
   let secondPress = false
-  let playingBlitz = false
+  let livePhase: FicsGame['phase'] | undefined
   if (fics && onMode && !fics.interrupted) {
     menu.sheet = table.invitation ? 'incoming' : (table.onConnect ?? 'lobby')
     table.onConnect = undefined
@@ -90,6 +90,7 @@ export function options(
   }
   const cancelDrag = () => {
     press = drag = undefined
+    secondPress = false
   }
   function redrawInput() {
     dirty = true
@@ -276,6 +277,23 @@ export function options(
       if (k === 'enter') menu.close()
       return
     }
+    if (k === 'a' || k === 'account') {
+      if (study) desk?.action('home')
+      menu.close()
+      if (fics) menu.sheet = 'account'
+      else {
+        table.onConnect = 'account'
+        onMode?.('fics')
+      }
+      return
+    }
+    if (fics && (menu.sheet === 'account' || (menu.sheet === 'lobby' && k === 'login'))) {
+      const change = canChangeAccount(fics)
+      if (k === 'enter') k = !fics.registered && change ? 'login' : 'g'
+      if (k === 'g' && !fics.needsLogin) menu.sheet = 'lobby'
+      if (change && (k === 'register' || k === 'login' || k === 'logout')) table.post({ type: 'account', action: k })
+      return
+    }
     if (k === 'local' && fics) {
       menu.close()
       if (fics.phase === 'playing') menu.sheet = 'leave'
@@ -313,6 +331,7 @@ export function options(
       menu.close()
       if (fics) {
         menu.sheet = k === 'g' || fics.phase === 'playing' || fics.phase === 'watching' ? 'lobby' : k
+        if (fics.needsLogin) menu.sheet = 'account'
         if (menu.sheet === 'watch') fics.listGames()
       } else {
         table.onConnect = k === 'g' ? undefined : k
@@ -321,9 +340,14 @@ export function options(
       return
     }
     if (fics && (menu.sheet === 'lobby' || k === 'o')) {
+      if (fics.needsLogin) {
+        menu.sheet = 'account'
+        return
+      }
+      if (k === 'rated' && fics.registered && canChangeAccount(fics)) fics.rated = !fics.rated
       if (k === 'left' || k === 'right')
         k = blitzControls[(blitzControls.indexOf(fics.control) + (k === 'left' ? 3 : 1)) % 4]
-      if (isBlitzControl(k) && !fics.seeking && fics.phase !== 'playing') fics.control = k
+      if (isBlitzControl(k) && !fics.seeking && fics.phase !== 'playing' && fics.phase !== 'watching') fics.control = k
       if (k === 'o' || k === 'enter') {
         if (fics.seeking) fics.cancelSeek()
         else if (fics.phase === 'playing' || fics.phase === 'watching') menu.close()
@@ -335,7 +359,8 @@ export function options(
       menu.close()
       if (fics) {
         menu.sheet = 'lobby'
-        if (fics.side && !fics.interrupted) fics.seek()
+        if (fics.needsLogin) menu.sheet = 'account'
+        else if (fics.side && !fics.interrupted) fics.seek()
       } else {
         g.reset()
         motion = cpuAt = undefined
@@ -633,23 +658,34 @@ export function options(
     }
     if (frame.second && (secondPress || contains(frame.second, x, y))) {
       const r = frame.second
-      const sq = contains(r, x, y) ? flatHit(x - r.x, y - r.y, r.width) : undefined
+      const sq = contains(r, x, y) ? flatHit(x - r.x, y - r.y, r.width, r.height) : undefined
       const square = sq === undefined ? undefined : orient(sq, g.flip)
-      if (action === 'release') {
-        if (secondPress && square !== undefined && g.selected !== undefined && square !== g.selected)
-          select(square, true)
-        secondPress = false
-      } else if (action === 'press' && square !== undefined) {
+      if (action === 'press' && square !== undefined) {
         if (desk?.study) desk.puzzleSquare(square)
         else if (!cpuTurn() && g.canSelect()) {
-          select(square)
-          secondPress = g.selected === square
+          const tapAgain = g.selected === square
+          if (!tapAgain) select(square)
+          if (g.selected === square && g.canPick(square)) {
+            press = { from: square, x, y, tapAgain }
+            secondPress = true
+          }
         }
-      }
-      if (action !== 'move') {
-        onChanges?.()
+      } else if (action === 'move') {
+        if (!secondPress || !press) return
+        const dx = x - press.x,
+          dy = y - press.y
+        if (!drag && Math.hypot(dx, dy) < 8) return
+        drag = { from: press.from, dx, dy, target: square }
         redrawInput()
+        return
+      } else if (action === 'release' && secondPress && press) {
+        const { from, tapAgain } = press
+        const target = square !== from || (tapAgain && !drag) ? square : undefined
+        cancelDrag()
+        if (target !== undefined && g.selected === from) select(target, true)
       }
+      onChanges?.()
+      redrawInput()
       return
     }
     if (x < 0 || x >= scene.width || y < 0 || y >= scene.height) {
@@ -693,7 +729,9 @@ export function options(
     }
     const prev = menu.open,
       hover = menu.hover
-    const result = menu.pointer(g, px, py, action)
+    // Never let the extra touch area below the menu steal a back-rank piece.
+    const overPiece = py >= 20 && (!g.flat || !!second) && scene.ids[y * scene.width + x] >= 0
+    const result = overPiece ? undefined : menu.pointer(g, px, py, action)
     if (result !== undefined) {
       if (!result && prev === menu.open && hover === menu.hover && action === 'move') return
       command(result)
@@ -732,7 +770,10 @@ export function options(
       if (scene.width !== frame.board.width || scene.height !== frame.board.height)
         scene = new Scene(frame.board.width, frame.board.height)
       const scale = frame.scale
-      overlay = scale === 2 ? new Surface(scene.width / scale, scene.height / scale) : undefined
+      // On short stacked courts a menu can extend over the diagram.
+      // Only painted controls cover the board beneath the transparent layer.
+      overlay =
+        scale === 2 ? new Surface(scene.width / scale, Math.max(scene.height / scale, second ? 310 : 0)) : undefined
       record = frame.record && new RecordPanel(frame.record.width / scale, frame.record.height / scale)
       rgba = new Uint8Array(frame.width * frame.height * 4)
       onLayout?.(frame)
@@ -753,6 +794,15 @@ export function options(
       transient = 0
       dirty = true
     }
+    if (table.opening === 'wait') {
+      if (introStart === undefined) {
+        introStart = f.time + splashDuration
+        table.post({ type: 'intro', event: 'ready' })
+      } else if (f.time >= introStart) {
+        table.opening = 'play'
+        introStart = undefined
+      }
+    }
     if (table.opening === 'play' && introStart === undefined) {
       introStart = f.time
       table.post({ type: 'intro', event: 'play' })
@@ -762,10 +812,9 @@ export function options(
       table.post({ type: 'intro', event: 'done' })
       dirty = true
     }
-    if (table.opening === 'wait' && introFrame === -2) table.post({ type: 'intro', event: 'ready' })
     const opening = table.opening !== 'off'
-    const since = table.opening === 'wait' ? -1 : f.time - (introStart ?? f.time)
-    const splashTick = opening ? Math.floor(since / introTick) : -2
+    const since = f.time - (introStart ?? f.time)
+    const splashTick = opening ? Math.floor(since / introTick) : undefined
     if (introFrame !== splashTick) {
       dirty = true
       introFrame = splashTick
@@ -829,14 +878,16 @@ export function options(
       if (second && frame.second) {
         const court = Object.create(board) as Game
         court.flat = false
-        scene.paint(court, !desk?.study && cursor, undefined, 0, drag)
+        scene.paint(court, !desk?.study && cursor, undefined, 0, secondPress ? undefined : drag)
         second.bits.fill(1)
-        drawFlat(second, board, cursor)
+        drawFlat(second, board, cursor, undefined, 0, secondPress ? drag : undefined)
         titleBar(second, 0, 0, second.width, desk?.study ? 'Analysis Board' : 'Flat Board', false, false)
         const flatBoard = Object.create(board) as Game
         flatBoard.flat = true
         markings(second, flatBoard, table.prefs.markers, desk?.arrows)
-        compose(second, frame.second.x, frame.second.y)
+        // The diagram has its own pixel grid. Only the controls use the
+        // larger text scale on narrow screens.
+        second.rgba(rgba, frame.width, frame.second.x, frame.second.y)
         markings(scene, court, table.prefs.markers, desk?.arrows)
       } else if (dropped && !desk?.study) {
         dropped.flat = g.flat
@@ -908,15 +959,7 @@ export function options(
       dirty = false
     }
     drawImage(f, desk && !table.native ? { x: 0, y: 0, columns: W / 8, rows: H / 16 } : viewport(f), image)
-    if (
-      motion ||
-      transient ||
-      !!table.notice ||
-      table.opening === 'play' ||
-      (replay && !replay.done) ||
-      cpuAt !== undefined
-    )
-      f.animate()
+    if (motion || transient || !!table.notice || opening || (replay && !replay.done) || cpuAt !== undefined) f.animate()
   }
 
   const opts: AppOptions = {
@@ -991,14 +1034,16 @@ export function options(
         menu.close()
       }
       if (fics?.phase === 'playing' || fics?.phase === 'watching') {
-        if (['lobby', 'watch', 'offers', 'incoming', 'invite', 'result'].includes(menu.sheet ?? '')) menu.close()
-        if (fics.phase === 'playing' && !playingBlitz) {
-          g.flat = true
-          playingBlitz = true
+        if (livePhase !== fics.phase) {
+          if (['lobby', 'account', 'watch', 'offers', 'incoming', 'invite', 'result'].includes(menu.sheet ?? ''))
+            menu.close()
+          if (fics.phase === 'playing') g.flat = true
+          livePhase = fics.phase
         }
         replay = undefined
       } else {
-        playingBlitz = false
+        livePhase = undefined
+        if (fics?.needsLogin && !fics.interrupted && fics.phase === 'offline') menu.sheet = 'account'
         if (fics?.challenger && menu.sheet !== 'incoming') menu.sheet = 'incoming'
         if (menu.sheet === 'incoming' && !fics?.challenger && !table.invitation) menu.sheet = 'lobby'
       }

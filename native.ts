@@ -26,6 +26,7 @@ export const usage = `ChessDuel 64    A bit medieval.
 npm start -- [options]
   --2d, --3d            Choose a board
   --local, --fics       Play locally or open the guest lobby
+  --login               Sign in to FICS at a private terminal prompt
   --control 3+2         Pick 2+1, 3+0, 3+2 or 5+0
   --desk                Open The Vizier
   --quiet               Mute music, effects, clock ticks and voice
@@ -48,6 +49,7 @@ The Open PGN and Note menu commands use the system clipboard.`
 export function options(args: string[], cookie = '', audio: AudioSettings = { sounds: true, speech: false }) {
   const prefs = readPreferences(cookie)
   const settings = { ...audio }
+  let login = false
   let source: string | undefined, destination: string | undefined
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
@@ -55,7 +57,12 @@ export function options(args: string[], cookie = '', audio: AudioSettings = { so
       if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Missing value for ' + arg)
       return args[++i]
     }
-    if (arg === '--import') source = value()
+    if (arg === '--login') {
+      if (args[i + 1] && !args[i + 1].startsWith('--')) throw new Error('Run --login without arguments.')
+      login = true
+    } else if (/^--(?:login=|password|handle)/.test(arg)) {
+      throw new Error('Enter credentials only at the --login prompt.')
+    } else if (arg === '--import') source = value()
     else if (arg === '--export') destination = value()
     else if (arg === '--control') {
       const time = value()
@@ -82,8 +89,10 @@ export function options(args: string[], cookie = '', audio: AudioSettings = { so
       else throw new Error('Unknown option. Use --help for options.')
     }
   }
+  if (login && (source || args.includes('--local'))) throw new Error('Use --login without --local or --import.')
+  if (login) prefs.mode = 'fics'
   if (source) prefs.mode = 'otb'
-  return { prefs, settings, source, destination }
+  return { prefs, settings, source, destination, login }
 }
 
 export class NativeStorage {

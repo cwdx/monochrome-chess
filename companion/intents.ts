@@ -5,6 +5,7 @@ export const controls = {
   preferences: ['Preferences', 'prefs'],
   voice: ['Voice settings', 'audio-settings'],
   offers: ['Open Games', 'offers'],
+  account: ['FICS Account', 'account'],
   lobby: ['Live Blitz', 'g'],
   watch: ['Watch', 'watch'],
   invite: ['Invite a friend', 'invite'],

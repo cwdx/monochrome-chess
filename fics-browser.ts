@@ -1,13 +1,13 @@
 import { bindSender, type FicsGame } from './fics-game.ts'
 
 // FICS's own public WebSocket port uses Timeseal binary packets.
-// Protocol reference: https://github.com/freechessclub/freechessclub-app/blob/master/src/js/session.ts
+// Protocol reference: https://github.com/freechessclub/freechessclub-app/tree/master/src/js
 export const ficsWebSocket = 'wss://www.freechess.org:5001'
 const key = 'Timestamp (FICS) v1.0 - programmed by Henrik Gram.'
 const encoder = new TextEncoder()
 
 export function timeseal(command: string, now = Date.now()) {
-  const payload = encoder.encode(command + '\x18' + now % 10_000_000 + '\x19')
+  const payload = encoder.encode(command + '\x18' + (now % 10_000_000) + '\x19')
   const padded = Math.ceil(payload.length / 12) * 12
   const packet = new Uint8Array(padded + 2)
   packet.fill(49, 0, padded)
@@ -18,70 +18,188 @@ export function timeseal(command: string, now = Date.now()) {
       ;[packet[i + a], packet[i + b]] = [packet[i + b], packet[i + a]]
     }
   }
-  for (let i = 0; i < padded; i++)
-    packet[i] = ((packet[i] | 128) ^ key.charCodeAt(i % key.length)) - 32
+  for (let i = 0; i < padded; i++) packet[i] = ((packet[i] | 128) ^ key.charCodeAt(i % key.length)) - 32
   packet.set([128, 10], padded)
   return packet
 }
 
-export function connectBrowserFics(game: FicsGame, update: (previous: FicsGame['history'][number] | undefined) => void) {
-  const ws = new WebSocket(ficsWebSocket)
+export type FicsLogin = { handle: string; password: string }
+
+export function validLogin(login: FicsLogin) {
+  // FICS handles are letters only. Timeseal carries seven-bit text and
+  // treats line endings and control bytes as protocol delimiters.
+  return (
+    !!login &&
+    typeof login.handle === 'string' &&
+    /^[A-Za-z]{3,17}$/.test(login.handle) &&
+    !/^guest$/i.test(login.handle) &&
+    typeof login.password === 'string' &&
+    /^[ -~]{1,128}$/.test(login.password) &&
+    login.password.trim().length > 0
+  )
+}
+
+const loginPrompt = /(?:^|\n)\s*login:\s*$/i
+const passwordPrompt = /(?:^|\n)\s*password:\s*$/i
+const guestPrompt = /Press return to enter (?:the )?(?:server|FICS) as/i
+const sessionBanner = /(?:^|\n)\s*\*{4} Starting FICS session as ([a-z]+)((?:\([^()\n]*\))*) \*{4}/i
+const failed = 'FICS sign-in failed. Check your handle and password.'
+const closed = 'FICS disconnected. Sign in again or play as a guest.'
+
+export function connectBrowserFics(
+  game: FicsGame,
+  update: (previous: FicsGame['history'][number] | undefined) => void,
+  login?: FicsLogin,
+  onAuthError?: (message: string) => void
+) {
+  const member = login !== undefined
+  const handle = login?.handle
+  game.connecting()
+  game.needsLogin = member
+  function disconnected(message: string) {
+    game.disconnect()
+    if (member) {
+      game.needsLogin = true
+      game.authError = message
+      game.message = message
+      onAuthError?.(message)
+    }
+    update(game.history.at(-1))
+  }
+  if (login !== undefined && !validLogin(login)) {
+    disconnected('Check your FICS handle and password.')
+    return () => {}
+  }
+  let ws: WebSocket
+  try {
+    ws = new WebSocket(ficsWebSocket)
+  } catch {
+    disconnected('Could not connect to FICS. Try signing in again.')
+    return () => {}
+  }
+  // Keep only the validated values while waiting for the challenge. The UI
+  // is free to clear its own form immediately.
+  let password = login?.password
+  login = undefined
   ws.binaryType = 'arraybuffer'
   let stopped = false
-  let step: 'login' | 'guest' | 'prompt' | 'ready' = 'login'
+  let step: 'login' | 'guest' | 'prompt' | 'password' | 'session' | 'ready' = 'login'
   let buffer = ''
-  const timer = setTimeout(() => ws.close(), 12000)
-  const send = (cmd: string) => { if (ws.readyState === WebSocket.OPEN) ws.send(timeseal(cmd)) }
-  game.connecting()
-  const dispose = bindSender(game, send, () => update(game.history.at(-1)))
-  ws.onopen = () => { if (!stopped) send('TIMESEAL2|ChessDuel64|web|') }
+  const timer = setTimeout(() => end('FICS connection timed out. Try again.'), 12000)
+  const send = (cmd: string) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(timeseal(cmd))
+  }
+  const dispose = bindSender(
+    game,
+    (line) => {
+      if (!stopped && step === 'ready') send(line)
+    },
+    () => update(game.history.at(-1))
+  )
+  function end(error?: string) {
+    if (stopped) return
+    stopped = true
+    password = undefined
+    buffer = ''
+    clearTimeout(timer)
+    dispose()
+    if (ws.readyState !== WebSocket.CLOSED) ws.close()
+    // A deliberate close (changing accounts or leaving the lobby) is silent.
+    if (error) disconnected(error)
+  }
+  function ready() {
+    clearTimeout(timer)
+    step = 'ready'
+    send('iset ms 0')
+    game.needsLogin = false
+    game.ready()
+  }
+  ws.onopen = () => {
+    if (!stopped) send('TIMESEAL2|ChessDuel64|web|')
+  }
   ws.onmessage = ({ data }) => {
     if (stopped) return
     const text = typeof data === 'string' ? data : new TextDecoder().decode(data)
-    if (buffer.length + text.length > 65536) { ws.close(); return }
+    if (buffer.length + text.length > 65536) return end('FICS sent an unexpected response.')
     const previous = game.history.at(-1)
     buffer += text.replace(/[\r\x01\x07\uFFFD]/g, '')
-    buffer = buffer.replace(/\[G\]\0/g, () => { send('\x029'); return '' })
-    if (step === 'login' && /login:\s*$/i.test(buffer)) {
-      step = 'guest'
-      buffer = ''
-      send('guest')
-    }
-    if (step === 'guest' && /Press return to enter the server as/i.test(buffer)) {
-      const guest = /Press return to enter the server as ["']?(Guest[A-Za-z0-9]+)["']?\s*:/i.exec(buffer)
+    buffer = buffer.replace(/\[G\]\0/g, () => {
+      send('\x029')
+      return ''
+    })
+    if (step !== 'ready') buffer = buffer.replaceAll('\0', '')
+    if (step === 'login') {
+      if (member && (passwordPrompt.test(buffer) || sessionBanner.test(buffer) || guestPrompt.test(buffer)))
+        return end(failed)
+      if (loginPrompt.test(buffer)) {
+        step = member ? 'password' : 'guest'
+        buffer = ''
+        send(handle ?? 'guest')
+      }
+    } else if (step === 'guest') {
+      const guest = /Press return to enter (?:the )?(?:server|FICS) as ["']?(Guest[A-Za-z0-9]+)["']?\s*:/i.exec(buffer)
       if (guest) {
         game.guest = guest[1]
         step = 'prompt'
         buffer = ''
         send('')
       }
-    }
-    if (step === 'prompt' && /fics%/i.test(buffer)) {
-      clearTimeout(timer)
-      step = 'ready'
+    } else if (step === 'prompt' && /fics%/i.test(buffer)) {
       buffer = buffer.slice(buffer.toLowerCase().indexOf('fics%') + 5)
-      // Use seconds consistently with the CLI transport.
-      send('iset ms 0')
-      game.ready()
+      ready()
+    } else if (step === 'password' || step === 'session') {
+      if (guestPrompt.test(buffer) || /not a registered name|unregistered name/i.test(buffer))
+        return end('FICS does not recognise that handle. Check it or register.')
+      if (/already (?:logged in|connected)/i.test(buffer))
+        return end('That handle is already signed in. Sign out there first.')
+      if (loginPrompt.test(buffer) || /invalid password|incorrect password|try again\./i.test(buffer))
+        return end(failed)
+      if (step === 'password') {
+        const prompt = passwordPrompt.exec(buffer)
+        if (sessionBanner.test(buffer) || /fics%/i.test(buffer) || (/password:/i.test(buffer) && !prompt))
+          return end(failed)
+        if (password && prompt) {
+          // Accept a bare prompt or FICS's registered-name notice for this
+          // handle. A password request embedded in other text is not a prompt.
+          const notice = buffer.slice(0, prompt.index).trim()
+          const name = /^["']?([a-z]+)["']? is a registered name\b/i.exec(notice)?.[1]
+          if (notice && name?.toLowerCase() !== handle?.toLowerCase()) return end(failed)
+          step = 'session'
+          buffer = ''
+          // The password never goes through the game command queue, and is
+          // dropped before the server can send another login prompt.
+          const secret = password
+          password = undefined
+          send(secret)
+        }
+      } else {
+        const banner = sessionBanner.exec(buffer)
+        if (passwordPrompt.test(buffer) || (!banner && /fics%/i.test(buffer))) return end(failed)
+        if (banner) {
+          if (banner[1].toLowerCase() !== handle?.toLowerCase() || /\(U\)/i.test(banner[2])) return end(failed)
+          game.guest = banner[1]
+          game.registered = true
+          buffer = buffer.slice(banner.index + banner[0].length)
+          ready()
+        }
+      }
     }
     if (step === 'ready') {
       const lines = buffer.split('\n')
       buffer = lines.pop()!
-      game.receiveBatch(lines.map((line) => line.replaceAll('\0', '').replace(/^(?:\s*fics%\s*)+/i, '').trim()))
+      game.receiveBatch(
+        lines.map((line) =>
+          line
+            .replaceAll('\0', '')
+            .replace(/^(?:\s*(?:\d\d?:\d\d_)?fics%\s*)+/i, '')
+            .trim()
+        )
+      )
     }
     update(previous)
   }
-  const cleanup = () => { clearTimeout(timer); dispose() }
-  ws.onclose = () => {
-    cleanup()
-    if (stopped) return
-    game.disconnect()
-    update(game.history.at(-1))
-  }
+  ws.onerror = () => end(closed)
+  ws.onclose = () => end(closed)
   update(game.history.at(-1))
-  return () => {
-    stopped = true
-    cleanup()
-    ws.close()
-  }
+  return () => end()
 }

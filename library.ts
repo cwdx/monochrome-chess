@@ -2,7 +2,7 @@ import { defaultGame, extend, makePgn, parsePgn, setStartingPosition, type PgnNo
 import { parseSan } from 'chessops/san'
 import { INITIAL_FEN } from 'chessops/fen'
 import { captureBoard, restoreBoard } from './recovery.ts'
-import { FicsGame, isBlitzControl } from './fics-game.ts'
+import { FicsGame, isBlitzControl, isFicsHandle } from './fics-game.ts'
 import { Game } from './game.ts'
 
 export type Entry = {
@@ -10,6 +10,8 @@ export type Entry = {
   date: string
   white: string
   black: string
+  whiteElo?: string
+  blackElo?: string
   score: string
   star: boolean
   note?: string
@@ -44,6 +46,12 @@ export function shareMetadata(source: Game, copy: Game) {
   if (source.history.length === copy.history.length) originals.set(copy, entry(source))
 }
 
+// PGN ratings are numeric. FICS can mark guests, unrated players,
+// provisional and estimated ratings in the same column.
+function elo(value?: string) {
+  return typeof value === 'string' ? /^([1-9]\d{0,3})[EP]?$/.exec(value)?.[1] : undefined
+}
+
 export function entry(g: Game): Entry {
   const board = captureBoard(g)
   const original = originals.get(g)
@@ -53,6 +61,10 @@ export function entry(g: Game): Entry {
     board,
     white: player(g, 'white'),
     black: player(g, 'black'),
+    ...(g instanceof FicsGame && {
+      whiteElo: elo(g.whiteRating),
+      blackElo: elo(g.blackRating),
+    }),
     score: resultCode(g),
     star: false,
   }
@@ -90,6 +102,8 @@ export function exportPGN(item: Entry) {
   h.set('Black', clean(item.black))
   h.set('Date', item.date.replaceAll('-', '.'))
   h.set('Result', item.score)
+  if (item.whiteElo && elo(item.whiteElo)) h.set('WhiteElo', item.whiteElo)
+  if (item.blackElo && elo(item.blackElo)) h.set('BlackElo', item.blackElo)
   setStartingPosition(h, g.history[0]?.pos ?? g.pos)
   if (item.note && item.ply === 0) record.comments = [clean(item.note)]
   extend(
@@ -125,6 +139,10 @@ export function importPGN(text: string): Entry | undefined {
   const tag = (key: string) => clean(parsed.headers.get(key) ?? '').slice(0, 22)
   item.white = tag('White') || item.white
   item.black = tag('Black') || item.black
+  const whiteElo = elo(tag('WhiteElo')),
+    blackElo = elo(tag('BlackElo'))
+  if (whiteElo) item.whiteElo = whiteElo
+  if (blackElo) item.blackElo = blackElo
   const date = tag('Date').replaceAll('.', '-')
   if (validDate(date)) item.date = date
   if (note) Object.assign(item, { note, ply })
@@ -146,7 +164,7 @@ export function parseLink(hash: string) {
   const params = new URLSearchParams(hash.slice(1).replaceAll('+', '%2B'))
   if (params.size !== 1) return
   const target = params.get('challenge')?.split(',')
-  if (target?.length === 2 && /^Guest[a-zA-Z0-9]{4}$/.test(target[0]) && isBlitzControl(target[1]))
+  if (target?.length === 2 && isFicsHandle(target[0]) && isBlitzControl(target[1]))
     return { kind: 'invite' as const, name: target[0], control: target[1] }
   const payload = params.get('finish')
   if (!payload) return
@@ -169,6 +187,8 @@ export function readEntries(data: unknown): Entry[] {
         typeof e.star === 'boolean' &&
         typeof e.white === 'string' &&
         typeof e.black === 'string' &&
+        e.whiteElo === elo(e.whiteElo) &&
+        e.blackElo === elo(e.blackElo) &&
         ['1-0', '0-1', '1/2-1/2', '*'].includes(e.score) &&
         (e.note === undefined || (typeof e.note === 'string' && e.note.length <= 100)) &&
         restoreBoard(new Game(), e.board) &&

@@ -77,6 +77,8 @@ const controls = [
   'both boards',
   'preferences',
   'open games',
+  'account',
+  'ratings',
   'watch',
   'stop watching',
 ]

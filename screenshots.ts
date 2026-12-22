@@ -120,7 +120,7 @@ try {
   await touch(125, 10)
   await page.waitForTimeout(180)
   await shot('touch')
-  await touch(140, 30)
+  await touch(140, 38)
   g.flat = true
   await verify('flat-midgame')
 
@@ -130,7 +130,7 @@ try {
   assert.equal(g.selected, sq('g8'))
   await verify('flat-selected')
   await touch(125, 10)
-  await touch(140, 50)
+  await touch(140, 74)
   g.flat = false
   await verify('perspective-selected')
   await page.keyboard.press('2')

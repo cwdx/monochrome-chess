@@ -43,5 +43,7 @@ export function titleBar(s: Surface, x: number, y: number, w: number, title: str
   if (close && active) {
     s.rect(x+6, y+3, 18, 16, P)
     box(s, x+9, y+5, 12, 12, false)
+    s.line(K, x+12, y+8, x+17, y+13)
+    s.line(K, x+17, y+8, x+12, y+13)
   }
 }

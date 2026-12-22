@@ -1,6 +1,6 @@
 import type { FicsGame, Offer, WatchGame } from './fics-game.ts'
 import { label, mono, width } from './font.ts'
-import { K, P, type Surface } from './ink.ts'
+import { K, MID, P, type Surface } from './ink.ts'
 import { box, button, titleBar } from './mac.ts'
 
 type Row = Offer | WatchGame
@@ -100,7 +100,7 @@ export class OpenGames {
 
   draw(s: Surface, g: FicsGame, watch: boolean) {
     const w = Math.min(376, s.width - 10),
-      rowHeight = 26
+      rowHeight = watch ? 32 : 26
     this.count = Math.min(6, Math.max(2, Math.floor((s.height - 164) / rowHeight)))
     const h = 138 + rowHeight * this.count
     const x = (s.width - w) >> 1,
@@ -114,32 +114,56 @@ export class OpenGames {
     this.hits = []
     box(s, x, y, w, h)
     titleBar(s, x, y, w, watch ? 'Watch a Game' : 'Open Games', true)
-    this.hits.push({ x, y, w: 28, h: 22, key: 'dismiss' })
-    label(s, left, y + 30, 'FICS   ·   ' + (g.guest ?? 'Guest'))
-    const kind = watch ? 'Playing now' : 'Unrated games'
+    this.hits.push({ x, y, w: 30, h: 28, key: 'escape' })
+    if (this.down?.key === 'escape' && this.inside) s.rect(x + 11, y + 7, 8, 8)
+    const kind = watch ? 'Playing now' : g.rated ? 'Rated games' : 'Unrated games'
+    const account = g.guest ? 'FICS   ·   ' + g.guest : 'FICS'
+    label(s, left, y + 30, width(account) + width(kind) + 10 <= right - left ? account : (g.guest ?? 'FICS'))
     label(s, right - width(kind), y + 30, kind)
     box(s, left, top, right - left, bottom - top, false)
-    const player = left + 45
-    const clock = right - (watch ? 55 : 111)
-    const other = watch ? (player + clock) >> 1 : right - 60
-    label(s, left + 7, top + 6, 'No.')
-    label(s, player, top + 6, watch ? 'White' : 'Player')
+    const player = left + (watch ? 65 : 46)
+    const clock = right - (watch ? 55 : 99)
+    const rating = clock - 44
+    const startMode = right - 58
+    label(s, left + 7, top + 6, watch ? 'Game' : 'No.')
+    label(s, player, top + 6, watch ? 'Players' : 'Player')
+    label(s, rating, top + 6, 'Rating')
     label(s, clock, top + 6, 'Clock')
-    label(s, other, top + 6, watch ? 'Black' : 'Start')
+    if (!watch) label(s, startMode, top + 6, 'Start')
     s.rect(left, top + 20, right - left, 1)
     const start = this.page * this.count
     rows?.slice(start, start + this.count).forEach((r, i) => {
-      const line = top + 21 + i * rowHeight,
-        ty = line + 8
+      const line = top + 21 + i * rowHeight
       const selected = this.selected === r
       const ink = selected ? P : K
       if (selected) s.rect(left + 1, line, right - left - 2, rowHeight)
+      else if (i) s.rect(left + 1, line, right - left - 2, 1, MID)
       if (!busy) this.hits.push({ x: left, y: line, w: right - left, h: rowHeight, row: r, key: 'select' })
-      mono(s, left + 7, ty, clip(String(r.id), 5), ink)
+      const ty = line + ('name' in r ? 8 : 3)
+      const handle = (x: number, y: number, name: string) => {
+        const space = rating - x - 4
+        if (width(name) <= space) label(s, x, y, name, ink)
+        else mono(s, x, y, clip(name, Math.floor(space / 7)), ink)
+      }
+      mono(s, left + 7, ty, clip(String(r.id), watch ? 7 : 5), ink)
       mono(s, clock, ty, clip(r.control, 7), ink)
-      const limit = Math.floor(((watch ? other : clock) - player - 5) / 7)
-      mono(s, player, ty, clip('name' in r ? r.name : r.white, limit), ink)
-      mono(s, other, ty, 'name' in r ? (r.manual ? 'Ask' : 'Instant') : clip(r.black, limit), ink)
+      if ('name' in r) {
+        handle(player, ty, r.name)
+        mono(s, rating, ty, r.rating ?? '—', ink)
+        mono(s, startMode, ty, r.manual ? 'Ask' : 'Instant', ink)
+      } else {
+        // Keep both handles and their ratings aligned. The two lines form a
+        // single selectable game even when the list is just 320 pixels wide.
+        label(s, left + 7, ty + 14, r.category ?? '', ink)
+        if (r.rated !== undefined) label(s, clock, ty + 14, r.rated ? 'Rated' : 'Unrated', ink)
+        for (const side of ['white', 'black'] as const) {
+          const y = ty + (side === 'white' ? 0 : 14)
+          s.rect(player, y + 1, 9, 9, ink)
+          s.rect(player + 1, y + 2, 7, 7, side === 'white' ? P : K)
+          handle(player + 14, y, r[side])
+          mono(s, rating, y, (side === 'white' ? r.whiteRating : r.blackRating) ?? '—', ink)
+        }
+      }
     })
     if (!rows?.length) {
       const msg =
@@ -176,7 +200,7 @@ export class OpenGames {
           : 'That game was taken.'
         : this.selected && 'name' in this.selected && this.selected.manual
           ? 'The player must confirm.'
-          : !this.selected && g.message !== 'Connected as a guest'
+          : !this.selected && g.message !== g.connectedMessage
             ? g.message
             : pages > 1
               ? 'Page ' + (this.page + 1) + ' of ' + pages
@@ -196,7 +220,7 @@ export class OpenGames {
     }
     const refresh = watch || g.phase === 'offline'
     add(left, footer, 93, refresh ? 'Refresh' : 'Post Offer…', refresh ? 'refresh' : 'lobby')
-    add(right - 155, footer, 63, 'Cancel', 'dismiss')
+    add(right - 155, footer, 63, refresh ? 'Back' : 'Cancel', refresh ? 'lobby' : 'dismiss')
     const action = watch
       ? 'Watch'
       : this.selected && 'name' in this.selected && this.selected.manual
