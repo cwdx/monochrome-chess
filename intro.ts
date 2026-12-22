@@ -8,6 +8,7 @@ import { drawTitle, titleWidth } from './title.ts'
 // A complete, seekable 12 fps performance. The game keeps ownership of input
 // and time, so skipping is a redraw, never a callback queued behind the show.
 export const introDuration = 4000
+export const splashDuration = 2000
 export const introTick = 1000 / 12
 
 const W = 512,
@@ -311,23 +312,30 @@ function pawn(s: Surface, t: number) {
 
 const buttonY = 301, skipX = 282, skipWidth = 70
 
-function splashButtons(s: Surface) {
+function introControls(s: Surface, countdown: number) {
+  // Keep Skip in one place as the title gives way to the performance.
+  const waiting = countdown > 0
   // Keep a paper margin around the fine rules against the screened tiles.
   const margin = [6, 4, 3, 2, 1, 1]
-  for (const [x, w, pad] of [[164, 100, 6], [skipX, skipWidth, 2]]) {
+  for (const [x, w, pad] of [waiting ? [164, 100, 6] : [154, 118, 2], [skipX, skipWidth, 2]]) {
     const h = 20 + pad * 2
     for (let row = 0; row < h; row++) {
       const out = pad - (margin[min(row, h - row - 1)] ?? 0)
       s.rect(x - out, buttonY - pad + row, w + 2 * out, 1, P)
     }
   }
-  button(s, 164, buttonY, 100, '', true)
-  s.poly(K, 180, buttonY + 5, 180, buttonY + 14, 187, buttonY + 10)
-  label(s, 193, buttonY + 5, 'Play intro')
+  if (waiting) {
+    button(s, 164, buttonY, 100, '', true)
+    const a = 2 * pi * (1 - countdown / splashDuration)
+    const y = buttonY + 10
+    s.oval(178, y, 6, 6, P, K)
+    s.line(K, 178, y - 4, 178, y, 178 + 5 * Math.sin(a), y - 5 * Math.cos(a))
+    label(s, 189, buttonY + 5, 'Starts in ' + Math.ceil(countdown / 1000) + 's')
+  } else label(s, 159, buttonY + 5, 'Tap or press a key')
   button(s, skipX, buttonY, skipWidth, 'Skip')
 }
 
-function compose(t: number, inset: number, splash: boolean) {
+function compose(t: number, inset: number, countdown: number) {
   const s = new Surface(W, H)
   s.bits.set(background().bits)
   pennant(s, false, t)
@@ -362,15 +370,7 @@ function compose(t: number, inset: number, splash: boolean) {
     spark(s, 290, 120, round(10 * z), K)
     spark(s, 290, 120, round(7 * z), P)
   }
-  if (splash) splashButtons(s)
-  else {
-    const caption = 'Tap or press a key to skip'
-    const w = width(caption)
-    const left = round((W - w) / 2)
-    s.rect(left - 9, 301, w + 20, 22, K)
-    s.rect(left - 8, 302, w + 16, 18, P)
-    label(s, left, 306, caption)
-  }
+  introControls(s, countdown)
   trim(s, inset)
   return s
 }
@@ -383,8 +383,8 @@ function placement(width: number, height: number) {
   return { scale, left: round((width - W * scale) / 2), top: round((height - H * scale) / 2) }
 }
 
-// Only the waiting title has a Skip button. Its target spans the full
-// height of the last row of tiles, with a gap before the default ring.
+// On the splash, tapping anywhere else starts the show early. During the
+// show every tap skips, including the same generous button target.
 export function skipIntroAt(x: number, y: number, width: number, height: number) {
   if (x < 0 || x >= width || y < 0 || y >= height) return false
   const { scale, left, top } = placement(width, height)
@@ -397,11 +397,11 @@ export function skipIntroAt(x: number, y: number, width: number, height: number)
 function overlay(pixels: Uint8Array, width: number, height: number, elapsedMs: number, rgba: boolean) {
   if (elapsedMs >= introDuration) return
   const splash = elapsedMs < 0
-  // A negative time holds the title card until the first input.
+  // Negative time counts down to the first beat of the performance.
   const t = splash ? 2.5 : elapsedMs / 1000
   const { scale, left, top } = placement(width, height)
   const inset = max(0, Math.ceil((W - width / scale) / 2))
-  const scene = compose(t, inset, splash)
+  const scene = compose(t, inset, splash ? -elapsedMs : 0)
   const columns = new Int32Array(width)
   for (let x = 0; x < width; x++) columns[x] = Math.floor((x - left) / scale)
   const words =

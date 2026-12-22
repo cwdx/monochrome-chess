@@ -26,8 +26,9 @@ async function play() {
   const voice = new Voice(worker, audio)
   const files = gameFiles(worker)
   const account = accountDialog(worker, () => term.focus())
-  let stopIntro: (() => void) | undefined
+  let stopIntro: ReturnType<typeof playIntroAudio> | undefined
   let opening = false
+  let playingIntro = false
   let modal = false
   let focusWhenOpen = false
   let previewing = false
@@ -108,14 +109,17 @@ async function play() {
     'keydown',
     (e) => {
       if (account.dialog.open || files.dialog.open || e.isComposing) return
-      if (!e.repeat) audio.unlock()
       if (opening) {
         e.preventDefault()
         e.stopPropagation()
-        if (!e.repeat && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key))
+        if (!e.repeat && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
+          if (playingIntro) stopIntro?.()
+          audio.unlock()
           worker.postMessage({ type: 'data', data: e.key === 'Escape' ? '\x1b' : ' ' })
+        }
         return
       }
+      if (!e.repeat) audio.unlock()
       if (modal) return
       if (e.code === 'Space' && e.altKey && !access.hidden) {
         e.preventDefault()
@@ -168,6 +172,7 @@ async function play() {
     saved.motion = false
   }
   const status = document.querySelector<HTMLOutputElement>('#live-status')!
+  let boardStatus = ''
   const storageKey = 'rook-crown-board-v1'
   let recovery: Recovery | undefined
   try {
@@ -189,21 +194,23 @@ async function play() {
       if (modal && !account.dialog.open) term.focus()
     } else if (data.type === 'intro') {
       const mix = { music: saved.music, sounds: audio.settings.sounds }
-      opening = data.event === 'ready' || data.event === 'play'
+      playingIntro = data.event === 'play'
+      opening = data.event === 'ready' || playingIntro
       if (data.event === 'ready') {
-        status.textContent = 'ChessDuel 64. Press any key to start or Escape to skip.'
+        status.textContent = 'ChessDuel 64. Intro starts automatically. Tap to start now or press Escape to skip.'
         setTimeout(() => {
-          if (opening) prepareIntroAudio(mix)
+          if (opening && (mix.music || mix.sounds)) prepareIntroAudio(mix)
         }, 0)
       } else if (data.event === 'play') {
         stopIntro?.()
         term.focus()
-        status.textContent = 'Press any key to skip the introduction.'
+        status.textContent = 'Tap or press any key to skip the introduction.'
         const ctx = !document.hidden && (mix.music || mix.sounds) && audio.unlock()
         if (ctx) stopIntro = playIntroAudio(ctx, 0, mix)
       } else {
-        if (data.event === 'skip') stopIntro?.()
-        status.textContent = 'ChessDuel 64. Use the arrow keys and Enter to move. Press / for The Vizier.'
+        stopIntro?.(data.event === 'done')
+        status.textContent =
+          boardStatus || 'ChessDuel 64. Use the arrow keys and Enter to move. Press / for The Vizier.'
       }
     } else if (data.type === 'share') files.share(data.hash)
     else if (data.type === 'pgn') files.export(data.text)
@@ -267,6 +274,7 @@ async function play() {
       if (data.value) window.addEventListener('beforeunload', warnBeforeLeaving)
       else window.removeEventListener('beforeunload', warnBeforeLeaving)
     } else if (data.type === 'status') {
+      boardStatus = data.value
       if (!opening && status.textContent !== data.value) status.textContent = data.value
     } else if (typeof data === 'string' || data instanceof Uint8Array) term.write(data)
   }
@@ -355,10 +363,13 @@ async function play() {
     if (action === 'press') {
       event.preventDefault()
       screen.setPointerCapture(event.pointerId)
+      if (playingIntro) stopIntro?.()
       audio.unlock()
       audio.interrupt()
       if (access.hidden) term.focus()
     }
+    // A touch gesture grants audio playback on release in some browsers.
+    if (opening && action === 'release' && event.pointerType === 'touch') audio.unlock()
     // Measure the same rectangle the player sees. A small wobble on lift
     // should still hit the original control, even on a downscaled court.
     const rect = grid.getBoundingClientRect()

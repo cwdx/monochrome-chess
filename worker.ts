@@ -451,7 +451,7 @@ async function run({
   }
   if (link) (online ?? local).flat = true
   if (opening && saved.intro && saved.motion && !online && !link) {
-    table.opening = saved.music || audio.sounds ? 'wait' : 'play'
+    table.opening = 'wait'
   }
   desk = new Desk(
     {

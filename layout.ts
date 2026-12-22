@@ -10,11 +10,12 @@ const even = (n: number) => 2 * Math.round(n / 2)
 // Preserve the whole image at those extremes. At ordinary sizes a spare
 // pixel or two comes from rounding the terminal layout to whole rows.
 export function fitImage(view: Extent, frame: Extent): Region {
-  if (Math.abs(view.width * frame.height / view.height - frame.width) <= 3)
+  if (Math.abs((view.width * frame.height) / view.height - frame.width) <= 3)
     return { x: 0, y: 0, width: view.width, height: view.height }
-  const scale = Math.min(view.width/frame.width, view.height/frame.height)
-  const width = frame.width * scale, height = frame.height * scale
-  return {width, height, x: (view.width-width)/2, y: (view.height-height)/2}
+  const scale = Math.min(view.width / frame.width, view.height / frame.height)
+  const width = frame.width * scale,
+    height = frame.height * scale
+  return { width, height, x: (view.width - width) / 2, y: (view.height - height) / 2 }
 }
 
 // Kitty places images in whole rows. Fit both dimensions to the same
@@ -33,7 +34,7 @@ export function arrange(view: Extent, flat: boolean, open: boolean): Layout {
   while (width < maxExtent && (width / height) * height > width) width += 2
   // Magnify the menus independently of the perspective board. Keep enough
   // room for the tallest sheet and the command field after a fold.
-  const scale = !flat && view.width < 600 && !side && height >= (open ? 560 + 2*minDeskHeight : 612) ? 2 : 1
+  const scale = !flat && view.width < 600 && !side && height >= (open ? 560 + 2 * minDeskHeight : 612) ? 2 : 1
   const board = { width, height: Math.min(flat ? H : 644, height - minHeight + H) }
   const frame: Layout = { width, height, board, scale }
   if (side) {
@@ -67,23 +68,50 @@ export function logical(area: Extent, scale: number) {
   return { width: area.width / scale, height: area.height / scale }
 }
 
-// The court and flat diagram share the same move. Stack them on portrait
-// screens and keep all image rows integral, including in a terminal.
+// Share available space between the court and the diagram before giving
+// the remainder to the move record. A flat board needs 14px more height
+// than width for its title and coordinates.
 export function paired(view: Extent, open: boolean): Layout {
   const aspect = view.width / Math.max(1, view.height)
-  const across = aspect >= 1.32
-  const sideDesk = open && aspect >= 2.1
-  const minimum = across ? W + framedWidth + (sideDesk ? 300 : 0) : W
-  const minHeight = (across ? H : H * 2) + (open && !sideDesk ? 214 : 0)
+  const across = aspect >= 1.05
+  const sidebar = open && aspect >= 2.1 ? 300 : 0
+  const largeControls = across ? view.width < 1024 && aspect <= (open ? 1.4 : 2.05) : view.width < 600
+  const scale = largeControls ? 2 : 1
+  const below = open && !sidebar ? (scale === 2 ? 2 * minDeskHeight : 214) : 0
+  const trim = H - framedWidth
+  // When side by side, solve for the common height at which a square
+  // diagram fits next to the fixed-width court and any open sidebar.
+  const shared = across ? (W + sidebar - trim - aspect * below) / (aspect - 1) : 0
+  // The doubled menu takes 40px. At 496px high the entire back rank
+  // clears it. A side-by-side court must also fit an open dialog.
+  const minCourt = largeControls ? (across ? 620 : 496) : H
+  const commonHeight = Math.max(minCourt, Math.min(644, even(shared)))
+  const minimum = across ? W + commonHeight - trim + sidebar : W
+  const minHeight = (across ? commonHeight : minCourt + (largeControls ? 544 : H)) + below
   const height = Math.min(maxExtent, Math.ceil(Math.max(minHeight, minimum / aspect) / rowHeight) * rowHeight)
   let width = Math.min(maxExtent, Math.max(minimum, even(height * aspect)))
   while (width < maxExtent && (width / height) * height > width) width += 2
-  const frame: Layout = { width, height, scale: 1, board: { width: across ? W : width, height: H } }
-  const bothWidth = sideDesk ? W + framedWidth : width
-  frame.second = { x: across ? W : 0, y: across ? 0 : H, width: across ? bothWidth - W : width, height: H }
-  const bottom = across ? H : 2 * H
-  if (sideDesk) frame.desk = { x: bothWidth, y: 0, width: width - bothWidth, height }
-  if (open && !sideDesk) frame.desk = { x: 0, y: bottom, width, height: height - bottom }
+
+  const available = height - below
+  let courtHeight: number
+  let second: Region
+  if (across) {
+    courtHeight = Math.min(644, available, width - W - sidebar + trim)
+    const right = sidebar ? Math.min(courtHeight - trim, width - W - sidebar) : width - W
+    second = { x: W, y: 0, width: right, height: courtHeight }
+  } else {
+    // Give most spare rows to the flat board until it fills the width.
+    // The court also gains height so its back ranks stay easy to tap.
+    const diagram = Math.min(width + trim, 656, available - minCourt, even(H + 0.72 * (available - 2 * H)))
+    courtHeight = Math.min(644, available - diagram)
+    second = { x: 0, y: courtHeight, width, height: diagram }
+  }
+  const board = { width: across ? W : width, height: courtHeight }
+  const frame: Layout = { width, height, scale, board, second }
+  const bothWidth = second.x + second.width
+  const bottom = second.y + second.height
+  if (sidebar) frame.desk = { x: bothWidth, y: 0, width: width - bothWidth, height }
+  if (open && !sidebar) frame.desk = { x: 0, y: bottom, width, height: height - bottom }
   else if (height > bottom) frame.record = { x: 0, y: bottom, width: bothWidth, height: height - bottom }
   return frame
 }

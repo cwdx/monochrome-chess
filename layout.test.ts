@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { arrange, editorBounds, logical, rowHeight } from './layout.ts'
-import { center, flatCenter, flatHit, hit, H, W, framedWidth } from './projection.ts'
+import { arrange, editorBounds, fitImage, logical, paired, rowHeight } from './layout.ts'
+import { center, flatCell, flatCenter, flatHit, hit, H, W, framedWidth } from './projection.ts'
 import { MenuBar } from './menu.ts'
 import { FicsGame } from './fics-game.ts'
 import { Surface } from './ink.ts'
@@ -129,6 +129,45 @@ test('short portrait courts magnify controls and keep sheets and the editor usab
         if (menu.pointer(game,x,y,'release') === 'escape') { found = true; break }
       }
       assert.ok(found,sheet)
+    }
+  }
+})
+
+test('Both Boards keeps every square inside the frame and in reach after folding or rotating', () => {
+  for (const width of [280,344,390,512,599,600,720,844,942,1024,1600,4096]) {
+    for (const height of [270,390,480,604,740,844,892,1024,2110]) {
+      for (const open of [true,false]) {
+        const frame = paired({width,height},open)
+        const {board, desk, second, record, scale} = frame
+        assert.ok(second)
+        assert.equal(Boolean(desk),open)
+        assert.equal(frame.height % rowHeight,0)
+        if (desk) assert.ok(desk.height / scale >= 160 && desk.width / scale >= 280)
+        const regions = [{ ...board,x:0,y:0 },second,...(desk ? [desk] : []),...(record ? [record] : [])]
+        assert.equal(regions.reduce((n,r) => n+r.width*r.height,0),frame.width*frame.height)
+        for (const [i,r] of regions.entries()) {
+          assert.ok(r.x >= 0 && r.y >= 0 && r.x+r.width <= frame.width && r.y+r.height <= frame.height)
+          for (const n of Object.values(r)) assert.equal(n % scale, 0)
+          for (const b of regions.slice(i+1)) {
+            assert.ok(r.x+r.width <= b.x || r.y+r.height <= b.y || b.x+b.width <= r.x || b.y+b.height <= r.y)
+          }
+        }
+        const image = fitImage({width,height}, frame)
+        assert.ok(image.x >= -1e-6 && image.y >= -1e-6 && image.width <= width+1e-6 && image.height <= height+1e-6)
+        assert.ok(board.height >= (scale === 2 ? 496 : H) && board.width >= W)
+        const step = flatCell(second.width,second.height)
+        assert.ok(step >= 48)
+        for (let sq=0; sq<64; sq++) {
+          const p = center(sq,board)
+          assert.equal(hit(p.x,p.y,board),sq)
+          const {x,y} = flatCenter(sq,second.width,second.height)
+          for (const dx of [-1,1]) for (const dy of [-1,1]) {
+            const px=x+dx*(step/2-1), py=y+dy*(step/2-1)
+            assert.ok(px>=0 && px<second.width && py>=22 && py<second.height)
+            assert.equal(flatHit(px,py,second.width,second.height),sq)
+          }
+        }
+      }
     }
   }
 })

@@ -2,8 +2,8 @@ import type { Piece, Role } from 'chessops/types'
 import { Surface, CLEAR, K, P } from './ink.ts'
 import { cell } from './projection.ts'
 
-// Carve each chessman at its final size. The broad side is always lit from
-// the left. Narrow cuts stay white in ebony, dark in ivory.
+// Carve each chessman on the classic 48-pixel grid, lit from the left.
+// Narrow cuts stay white in ebony, dark in ivory.
 function carve(role: Role, c: number) {
   const s = new Surface(cell, cell)
   const t = 1 - c
@@ -295,18 +295,25 @@ function outline(source: Surface, color: number) {
 }
 
 const pieces = new Map<string, Surface>()
-export function stamp(screen: Surface, piece: Piece, x: number, y: number) {
-  const key = piece.color + piece.role
+export function stamp(screen: Surface, piece: Piece, x: number, y: number, size = cell) {
+  const key = piece.color + piece.role + size
   let art = pieces.get(key)
   if (!art) {
     art = outline(outline(carve(piece.role, piece.color === 'white' ? P : K), K), P)
+    if (size !== cell) {
+      const scaled = new Surface(size, size)
+      const source = (pixel: number) => Math.floor((pixel + 0.5) * cell / size)
+      for (let j = 0; j < size; j++)
+        for (let i = 0; i < size; i++) scaled.bits[j * size + i] = art.bits[source(j) * cell + source(i)]
+      art = scaled
+    }
     pieces.set(key, art)
   }
-  const left = Math.round(x) - cell / 2,
-    top = Math.round(y) - cell / 2
-  for (let j = 0; j < cell; j++)
-    for (let i = 0; i < cell; i++) {
-      const c = art.bits[j * cell + i]
+  const left = Math.round(x) - size / 2,
+    top = Math.round(y) - size / 2
+  for (let j = Math.max(0, -top); j < Math.min(size, screen.height - top); j++)
+    for (let i = Math.max(0, -left); i < Math.min(size, screen.width - left); i++) {
+      const c = art.bits[j * size + i]
       if (c !== CLEAR) screen.bits[(top + j) * screen.width + left + i] = c
     }
 }

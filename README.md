@@ -11,11 +11,11 @@ Proper chess on a one-bit Macintosh court, in the browser or your terminal. Play
 
 ## Sit down to play
 
-At the title, choose **Play intro** for the four-second show or **Skip** to go straight to the board. Press **Esc** at any time or tap during the show to skip it. The browser honours your reduced-motion setting on first launch. [Skip the intro](https://monochrome-chess.vercel.app/?intro=0) without changing your preferences.
+The title counts down for two seconds, then the four-second show starts automatically. Tap the title to start early with sound, subject to your browser’s audio settings. Choose **Skip** or press **Esc** to go straight to the board. During the show, any tap or key skips it. The browser honours your reduced-motion setting on first launch. [Skip the intro](https://monochrome-chess.vercel.app/?intro=0) without changing your preferences.
 
 Choose **Two Players**, **Play The Vizier** or **Live Blitz** under **Game**. Against The Vizier, pick White, Black or Random and choose Page, Squire or Knight. The computer plays locally.
 
-Tap a piece and its destination, drag it, or use the arrow keys and Return. Promote with **Q**, **R**, **B** or **N**. Switch views at any time. **Board → Both Boards** shows the same position from both perspectives.
+Tap a piece and its destination, drag it, or use the arrow keys and Return. Promote with **Q**, **R**, **B** or **N**. Switch views at any time. **Board → Both Boards** shows the same position from both perspectives. Tap or drag on either board. They stack on narrow screens and sit side by side in landscape.
 
 | Board keys | Action |
 | --- | --- |

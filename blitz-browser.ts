@@ -379,8 +379,15 @@ async function checkLocalPlay(baseURL: string) {
   try {
     await page.goto('/')
     await page.locator('canvas.term-image').waitFor()
-    await status('Press any key to start or Escape to skip')
+    await status('Intro starts automatically')
     const title = await page.screenshot({path:'shots/first-launch.png'})
+    // No gesture, no audio permission and no input are required to reach the board.
+    await status('Tap or press any key to skip')
+    await status('White to move')
+    assert.ok(!(await page.screenshot()).equals(title), 'The title gives way to the board')
+
+    await resetSession()
+    await status('Intro starts automatically')
     await page.keyboard.press('Escape')
     await status('White to move')
     assert.equal((await preferences()).intro,true, 'Escape skips just this visit')
@@ -389,10 +396,15 @@ async function checkLocalPlay(baseURL: string) {
     assert.ok(!board.equals(title), 'The first Escape opens the board')
 
     await resetSession()
-    await status('Press any key to start or Escape to skip')
+    await status('Intro starts automatically')
+    await click(381,356) // Skip on the splash
+    await status('White to move')
+
+    await resetSession()
+    await status('Intro starts automatically')
     await page.keyboard.press('Space')
-    await status('Press any key to skip the introduction')
-    await page.keyboard.press('Escape')
+    await status('Tap or press any key to skip')
+    await click(320,216)
     await status('White to move')
 
     await click(16,9)   // Crown

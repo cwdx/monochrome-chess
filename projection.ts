@@ -36,15 +36,21 @@ export function hit(x: number, y: number, area: Extent = classic): Square | unde
 
 export const cell = 48
 export const framedWidth = cell * 8 + 34
-const left = (width: number) => (width - cell * 8) / 2
-const upper = 35
 
-export function flatCenter(s: Square, width = W) {
-  return { x: left(width) + cell * (file(s) + 0.5), y: upper + cell * (row(s) + 0.5) }
+// Keep the grid on even pixels and reserve the title and coordinates.
+// Painting and input must agree after the paired boards change orientation.
+export function flatCell(width: number, height: number) {
+  return Math.min(76, 2 * Math.floor(Math.min(width - 34, height - 48) / 16))
 }
 
-export function flatHit(x: number, y: number, width = W): Square | undefined {
-  const u = Math.floor((x - left(width)) / cell)
-  const v = Math.floor((y - upper) / cell)
+export function flatCenter(s: Square, width = W, height = H) {
+  const step = flatCell(width, height)
+  return { x: width / 2 + step * (file(s) - 3.5), y: height / 2 + 11 + step * (row(s) - 3.5) }
+}
+
+export function flatHit(x: number, y: number, width = W, height = H): Square | undefined {
+  const step = flatCell(width, height)
+  const u = Math.floor(4 + (x - width / 2) / step)
+  const v = Math.floor(4 + (y - height / 2 - 11) / step)
   if (u >= 0 && u < 8 && v >= 0 && v < 8) return (7 - v) * 8 + u
 }

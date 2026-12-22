@@ -129,32 +129,47 @@ export function introSamples({ sounds = true, music = true }: Mix = {}) {
 
 let prepared: { key: number; samples: Float32Array<ArrayBuffer> } | undefined
 
-// Synthesize during the silent title screen. No audio context or playback
-// is needed until a player elects to start the overture.
+// Synthesize during the title countdown without starting an audio context.
 export function prepareIntroAudio(options: Mix = {}) {
   const key = Number(options.music !== false) * 2 + Number(options.sounds !== false)
   if (prepared?.key !== key) prepared = { key, samples: introSamples(options) }
   return prepared.samples
 }
 
-export function playIntroAudio(ctx: AudioContext, elapsedMs = 0, options: Mix = {}): () => void {
+export function playIntroAudio(ctx: AudioContext, elapsedMs = 0, options: Mix = {}): (letRing?: boolean) => void {
   if ((options.sounds === false && options.music === false) || elapsedMs >= 5000 || ctx.state === 'closed')
     return () => {}
-  const samples = prepareIntroAudio(options)
-  const buffer = ctx.createBuffer(1, samples.length, introRate)
-  buffer.copyToChannel(samples, 0)
-  const source = ctx.createBufferSource()
-  source.buffer = buffer
-  source.connect(ctx.destination)
-  let playing = true
-  source.onended = () => {
-    playing = false
-    source.disconnect()
+  const origin = performance.now() - elapsedMs
+  let source: AudioBufferSourceNode | undefined
+  function start(offset: number) {
+    if (offset >= 5000) return
+    const samples = prepareIntroAudio(options)
+    const buffer = ctx.createBuffer(1, samples.length, introRate)
+    buffer.copyToChannel(samples, 0)
+    const node = ctx.createBufferSource()
+    node.buffer = buffer
+    node.connect(ctx.destination)
+    node.onended = () => {
+      node.disconnect()
+      source = undefined
+    }
+    source = node
+    node.start(0, Math.max(0, offset) / 1000)
   }
-  source.start(0, Math.max(0, elapsedMs) / 1000)
-  return () => {
-    if (!playing) return
-    playing = false
-    source.stop()
+  // Autoplay may be blocked. Never queue a suspended source that could
+  // start at beat one on the player's first move.
+  function resumed() {
+    if (ctx.state !== 'running') return
+    ctx.removeEventListener('statechange', resumed)
+    start(performance.now() - origin)
+  }
+  if (ctx.state === 'running') start(elapsedMs)
+  else ctx.addEventListener('statechange', resumed)
+  return (letRing = false) => {
+    ctx.removeEventListener('statechange', resumed)
+    if (!letRing) {
+      source?.stop()
+      source = undefined
+    }
   }
 }
