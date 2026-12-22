@@ -162,7 +162,7 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     edit[0],
     ['Move Record', 'h'],
     ['Review Game', 'review', study, locked],
-    ['Play from Here', 'play-here', false, locked || !study],
+    ['Play from Here', 'play-from-here', false, locked || !study],
     ['Replay Finish', 'replay', false, locked || !source.history.length],
     ['Return to Game', 'home', false, !study],
     ['Claim Draw', 'claim', false, locked || study || !g.claimReason()],

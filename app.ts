@@ -17,7 +17,7 @@ import { sequence, type Sequence } from './animation.ts'
 import { H, W, classic, type Extent, center, flatHit, hit, orient } from './projection.ts'
 import { Surface, CLEAR } from './ink.ts'
 import { Scene } from './scene.ts'
-import { MenuBar } from './menu.ts'
+import { MenuBar, levels } from './menu.ts'
 import { FicsGame, blitzControls, isBlitzControl } from './fics-game.ts'
 import type { DragPreview } from './board-input.ts'
 
@@ -133,6 +133,133 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     if (menu.sheet === 'watch') fics.listGames()
   }
 
+  // Lists and watched games consume navigation keys before the board does.
+  function browseNetwork(fics: FicsGame, k: string) {
+    const sheet = menu.sheet
+    const listing = sheet === 'offers' || sheet === 'watch'
+    if (listing && k === 'p') k = 'players'
+    if (k === 'players' || k === 'stored') {
+      if (!fics.seeking && !fics.watchingPending && menu.directory.open(fics, k, listing ? menu.offers : undefined)) {
+        menu.directoryBack = sheet
+        menu.sheet = k
+      }
+      return true
+    }
+    if (sheet === 'players' || sheet === 'stored') {
+      if (['enter', 'escape', 'dismiss'].includes(k)) {
+        const back = menu.directoryBack
+        menu.close()
+        menu.sheet = back
+      } else if (menu.directory.command(fics, sheet, k)) menu.sheet = 'lobby'
+      return true
+    }
+    if (fics.phase === 'watching') {
+      const board = !sheet && menu.open < 0
+      let target: number | undefined
+      if (k === 'rewind' || (board && k === 'left')) target = fics.watchIndex - 1
+      if (k === 'forward' || (board && k === 'right')) target = fics.watchIndex + 1
+      if (k === 'jump-live' || (board && (k === 'end' || (k === 'escape' && fics.paused)))) target = fics.history.length
+      if (k.startsWith('ply:')) target = Number(k.slice(4))
+      if (target !== undefined) {
+        fics.jump(target)
+        menu.close()
+        return true
+      }
+    }
+    if (listing) {
+      const next = menu.offers.command(fics, k, sheet === 'watch')
+      if (next === 'lobby') menu.sheet = 'lobby'
+      else if (next === 'dismiss') menu.close()
+      return true
+    }
+    if (sheet === 'incoming') {
+      if (!['accept', 'decline', 'escape', 'enter'].includes(k)) return true
+      const invitation = table.invitation
+      table.invitation = undefined
+      if (invitation) {
+        if (k === 'accept') fics.challenge(invitation.name, invitation.control)
+      } else fics.answerChallenge(k === 'accept')
+      menu.sheet = 'lobby'
+      return true
+    }
+    return false
+  }
+
+  function networkAction(k: string) {
+    const sheet = menu.sheet
+    if (sheet === 'leave' || sheet === 'resign') {
+      if (k === 'enter') menu.close()
+      else if (k === sheet && fics) {
+        fics.resign()
+        menu.close()
+        if (k === 'leave') onMode('otb')
+      }
+    } else if (k === 'a' || k === 'account') openNetwork('account')
+    else if (fics && (sheet === 'account' || (sheet === 'lobby' && k === 'login'))) {
+      const change = canChangeAccount(fics)
+      if (k === 'enter') k = !fics.registered && change ? 'login' : 'g'
+      if (k === 'g' && !fics.needsLogin) menu.sheet = 'lobby'
+      if (change && (k === 'register' || k === 'login' || k === 'logout')) table.post({ type: 'account', action: k })
+    } else if (k === 'g') openNetwork()
+    else if (k === 'offers' || k === 'watch' || k === 'invite') openNetwork(k)
+    else if (!fics) return false
+    else if (k === 'local') {
+      menu.close()
+      if (fics.phase === 'playing') menu.sheet = 'leave'
+      else {
+        fics.cancelSeek()
+        onMode('otb')
+      }
+    } else if (k === 'r' && fics.phase === 'playing') menu.sheet = 'resign'
+    else if (k === 'draw') {
+      fics.offerDraw()
+      menu.close()
+    } else if (k === 'stop-watch') {
+      fics.stopWatching()
+      menu.sheet = 'lobby'
+    } else if (k === 'rematch') {
+      if (fics.rematch()) menu.sheet = 'lobby'
+    } else if (k === 'invite-link' && fics.guest) {
+      table.post({ type: 'share', hash: '#challenge=' + fics.guest + ',' + encodeURIComponent(fics.control) })
+      menu.sheet = 'lobby'
+    } else if (sheet === 'lobby' || k === 'o') {
+      const busy = fics.phase === 'playing' || fics.phase === 'watching'
+      if (fics.needsLogin) menu.sheet = 'account'
+      else if (k === 'rated' && fics.registered && canChangeAccount(fics)) fics.rated = !fics.rated
+      else if (k === 'o' || k === 'enter') {
+        if (fics.seeking) fics.cancelSeek()
+        else if (busy) menu.close()
+        else fics.seek()
+      } else if (!busy && !fics.seeking) {
+        if (k === 'left' || k === 'right') {
+          const index = blitzControls.indexOf(fics.control) + (k === 'left' ? -1 : 1)
+          fics.control = blitzControls.at(index % blitzControls.length)!
+        } else if (isBlitzControl(k)) fics.control = k
+      }
+    } else return false
+    return true
+  }
+
+  function libraryAction(k: string) {
+    const item = table.entries[table.selected]
+    if (!item) return
+    if (k === 'older' || k === 'right') table.selected = Math.min(table.entries.length - 1, table.selected + 1)
+    else if (k === 'newer' || k === 'left') table.selected = Math.max(0, table.selected - 1)
+    else if (k === 'star') {
+      item.star = !item.star
+      table.entries.sort((a, b) => +b.star - +a.star)
+      table.selected = table.entries.indexOf(item)
+      table.persist()
+    } else if (k === 'export-saved') table.post({ type: 'pgn', text: exportPGN(item) })
+    else if (k === 'open-record' || k === 'replay-saved' || k === 'enter') {
+      const saved = loadGame(item)
+      menu.close()
+      if (!saved) return
+      if (k === 'replay-saved') replay = new Replay(saved, table, g.battle)
+      else desk.reviewAt(item.ply, saved)
+    }
+  }
+
   function command(k: string) {
     if (!k || openingInput(k)) return
     cancelDrag()
@@ -143,67 +270,15 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       if (g.result() && !desk.study) menu.sheet = 'result'
       return
     }
+    const sheet = menu.sheet
     const p = table.prefs
     const study = desk.study
     const source = study?.record ?? g
     const locked = isLive(g)
-    const listing = menu.sheet === 'offers' || menu.sheet === 'watch'
-    if (listing && k === 'p') k = 'players'
-    if (fics && (k === 'players' || k === 'stored')) {
-      if (!fics.seeking && !fics.watchingPending && menu.directory.open(fics, k, listing ? menu.offers : undefined)) {
-        menu.directoryBack = menu.sheet
-        menu.sheet = k
-      }
-      return
-    }
-    if (fics && (menu.sheet === 'players' || menu.sheet === 'stored')) {
-      if (['enter', 'escape', 'dismiss'].includes(k)) {
-        const back = menu.directoryBack
-        menu.close()
-        menu.sheet = back
-      } else if (menu.directory.command(fics, menu.sheet, k)) menu.sheet = 'lobby'
-      return
-    }
-    if (fics?.phase === 'watching') {
-      if (!menu.sheet && menu.open < 0) {
-        if (k === 'left') k = 'rewind'
-        if (k === 'right') k = 'forward'
-        if (k === 'end' || (k === 'escape' && fics.paused)) k = 'jump-live'
-      }
-      if (k === 'rewind' || k === 'forward' || k === 'jump-live' || k.startsWith('ply:')) {
-        const target =
-          k === 'jump-live'
-            ? fics.history.length
-            : k.startsWith('ply:')
-              ? Number(k.slice(4))
-              : fics.watchIndex + (k === 'rewind' ? -1 : 1)
-        fics.jump(target)
-        menu.close()
-        return
-      }
-    }
-    if (fics && (menu.sheet === 'offers' || menu.sheet === 'watch')) {
-      const next = menu.offers.command(fics, k, menu.sheet === 'watch')
-      if (next === 'lobby') menu.sheet = 'lobby'
-      else if (next === 'dismiss') menu.close()
-      return
-    }
-    if (menu.sheet === 'incoming' && fics) {
-      if (!['accept', 'decline', 'escape', 'enter'].includes(k)) return
-      const invitation = table.invitation
-      table.invitation = undefined
-      if (invitation) {
-        if (k === 'accept') fics.challenge(invitation.name, invitation.control)
-      } else fics.answerChallenge(k === 'accept')
-      menu.sheet = 'lobby'
-      return
-    }
+    if (fics && browseNetwork(fics, k)) return
     if (k === 'escape') {
-      if (menu.open < 0 && !menu.sheet && study) {
-        desk.key('escape')
-        return
-      }
-      if (!menu.sheet || menu.sheet === 'lobby') fics?.cancelSeek()
+      if (menu.open < 0 && !sheet && study) return desk.key('escape')
+      if (!sheet || sheet === 'lobby') fics?.cancelSeek()
       g.clearInput()
       if (!fics?.awaitingMove) dropped = undefined
       menu.close()
@@ -214,7 +289,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     }
     if (g.promotion) {
       if (k === 'left' || k === 'right') {
-        menu.role = (menu.role + (k === 'left' ? 3 : 1)) % promotions.length
+        menu.role = (menu.role + (k === 'left' ? promotions.length - 1 : 1)) % promotions.length
         return
       }
       const promotion = promotions[k === 'enter' ? menu.role : k.length === 1 ? 'qrbn'.indexOf(k) : -1]
@@ -230,11 +305,8 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       }
       return
     }
-    if (k === 'dismiss') {
-      menu.close()
-      return
-    }
-    if (menu.sheet === 'result' && fics?.interrupted) {
+    if (k === 'dismiss' || (sheet === 'prefs' && k === 'enter')) return menu.close()
+    if (sheet === 'result' && fics?.interrupted) {
       // Never relax the live guard to inspect a disconnected position. Transfer
       // a checked copy into the local study and keep the local game intact.
       if (k === 'review') {
@@ -252,11 +324,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
         return
       }
     }
-    if (menu.sheet === 'prefs') {
-      if (k === 'enter') {
-        menu.close()
-        return
-      }
+    if (sheet === 'prefs') {
       if (k === 'quiet') {
         p.intro = p.music = p.motion = p.ticks = p.commentary = g.battle = false
         if (desk.state.sounds) desk.action('sound')
@@ -274,15 +342,12 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       }
       if (k === 'audio-settings') {
         menu.close()
-        desk.toggle(true)
-        desk.action(k)
-        return
+        return desk.action(k)
       }
       if (k === 'b') {
         g.battle = !g.battle
         return
       }
-      if (!['intro', 'music', 'ticks', 'motion', 'markers', 'commentary'].includes(k)) return
     }
     if (k === 'music' || k === 'ticks' || k === 'motion' || k === 'markers' || k === 'commentary') {
       p[k] = !p[k]
@@ -298,11 +363,8 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       introStart = undefined
       return
     }
-    if (k === 'honours' && p.commentary) {
-      menu.sheet = 'honours'
-      return
-    }
-    if (k === 'prefs' || k === '?' || k === 'info' || k === 'opponent') {
+    if (sheet === 'prefs') return
+    if ((k === 'honours' && p.commentary) || k === 'prefs' || k === '?' || k === 'info' || k === 'opponent') {
       menu.sheet = k === '?' ? 'help' : k
       return
     }
@@ -318,93 +380,26 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       desk.toggle()
       return
     }
-    if ((k === 'leave' || k === 'resign') && fics && (menu.sheet === 'leave' || menu.sheet === 'resign')) {
-      fics.resign()
-      menu.close()
-      if (k === 'leave') onMode('otb')
-      return
-    }
-    if (menu.sheet === 'leave' || menu.sheet === 'resign') {
-      if (k === 'enter') menu.close()
-      return
-    }
-    if (k === 'a' || k === 'account') return openNetwork('account')
-    if (fics && (menu.sheet === 'account' || (menu.sheet === 'lobby' && k === 'login'))) {
-      const change = canChangeAccount(fics)
-      if (k === 'enter') k = !fics.registered && change ? 'login' : 'g'
-      if (k === 'g' && !fics.needsLogin) menu.sheet = 'lobby'
-      if (change && (k === 'register' || k === 'login' || k === 'logout')) table.post({ type: 'account', action: k })
-      return
-    }
-    if (k === 'local' && fics) {
-      menu.close()
-      if (fics.phase === 'playing') menu.sheet = 'leave'
-      else {
-        fics.cancelSeek()
-        onMode('otb')
-      }
-      return
-    }
-    if (k === 'r' && fics?.phase === 'playing') {
-      menu.sheet = 'resign'
-      return
-    }
-    if (k === 'draw' && fics) {
-      fics.offerDraw()
-      menu.close()
-      return
-    }
-    if (k === 'stop-watch' && fics) {
-      fics.stopWatching()
-      menu.sheet = 'lobby'
-      return
-    }
-    if (k === 'rematch' && fics) {
-      if (fics.rematch()) menu.sheet = 'lobby'
-      return
-    }
-    if (k === 'invite-link' && fics?.guest) {
-      table.post({ type: 'share', hash: '#challenge=' + fics.guest + ',' + encodeURIComponent(fics.control) })
-      menu.sheet = 'lobby'
-      return
-    }
-    if (k === 'g') return openNetwork()
-    if (k === 'offers' || k === 'watch' || k === 'invite') return openNetwork(k)
-    if (fics && (menu.sheet === 'lobby' || k === 'o')) {
-      if (fics.needsLogin) {
-        menu.sheet = 'account'
-        return
-      }
-      if (k === 'rated' && fics.registered && canChangeAccount(fics)) fics.rated = !fics.rated
-      if (k === 'left' || k === 'right')
-        k = blitzControls[(blitzControls.indexOf(fics.control) + (k === 'left' ? 3 : 1)) % 4]
-      if (isBlitzControl(k) && !fics.seeking && fics.phase !== 'playing' && fics.phase !== 'watching') fics.control = k
-      if (k === 'o' || k === 'enter') {
-        if (fics.seeking) fics.cancelSeek()
-        else if (fics.phase === 'playing' || fics.phase === 'watching') menu.close()
-        else fics.seek()
-      }
-      return
-    }
-    if (menu.sheet === 'result' && (k === 'again' || k === 'enter')) {
+    if (networkAction(k)) return
+    if (sheet === 'result' && (k === 'again' || k === 'enter')) {
       menu.close()
       if (fics) {
-        menu.sheet = 'lobby'
-        if (fics.needsLogin) menu.sheet = 'account'
-        else if (fics.side && !fics.interrupted) fics.seek()
+        menu.sheet = fics.needsLogin ? 'account' : 'lobby'
+        if (!fics.needsLogin && fics.side && !fics.interrupted) fics.seek()
       } else {
         g.reset()
         motion = cpuAt = undefined
       }
       return
     }
-    if (menu.sheet === 'player') {
+    const strength = levels.findIndex(([, key]) => key === k) + 1
+    if (sheet === 'player') {
       if (k === 'white' || k === 'black' || k === 'random') {
         menu.side = k
         return
       }
-      if (['p', 's', 'k'].includes(k)) {
-        menu.strength = 'psk'.indexOf(k) + 1
+      if (strength) {
+        menu.strength = strength
         return
       }
       if (k !== 'enter' && k !== 'start-cpu') return
@@ -432,19 +427,12 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       menu.sheet = 'player'
       return
     }
-    if (k === 'h') {
-      p.record = true
-      menu.sheet = 'record'
+    if (k === 'h' || k === 'hide-record') {
+      p.record = k === 'h'
+      if (p.record) menu.sheet = 'record'
       return
     }
-    if (k === 'hide-record') {
-      p.record = false
-      return
-    }
-    if (k === 'earlier' || k === 'later') {
-      menu.scrollRecord(k === 'earlier')
-      return
-    }
+    if (k === 'earlier' || k === 'later') return menu.scrollRecord(k === 'earlier')
     if (k === 'both') {
       p.both = !p.both
       sizeChanged = true
@@ -458,11 +446,11 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
         g.claimDraw()
         return
       }
-      if (k === 'practice' || k === 'turn' || k === 'clock') {
+      const openDesk = k === 'practice' || k === 'turn' || k === 'clock'
+      if (openDesk || k === 'daily' || k === 'play-from-here' || k === 'home') {
         menu.close()
-        desk.toggle(true)
-        desk.action(k)
-        return
+        if (openDesk) desk.toggle(true)
+        return desk.action(k)
       }
       if (k === 'library') {
         menu.sheet = 'library'
@@ -493,70 +481,22 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
         replay = new Replay(source, table, g.battle, k === 'gallery')
         return
       }
-      if (k === 'daily') {
-        menu.close()
-        desk.daily()
-        return
-      }
-      if (k === 'play-here') {
-        menu.close()
-        desk.action('play-from-here')
-        return
-      }
-      if (k === 'home') {
-        menu.close()
-        desk.action('home')
-        return
-      }
       if (k === 'review' || k.startsWith('ply:')) {
-        const ply =
-          k === 'review' ? Math.max(0, source.history.length - (source.pos.isCheckmate() ? 1 : 0)) : Number(k.slice(4))
         menu.close()
         motion = undefined
-        desk.reviewAt(ply, source)
-        return
+        return desk.reviewAt(k === 'review' ? undefined : Number(k.slice(4)), source)
       }
-      if (menu.sheet === 'library') {
-        const item = table.entries[table.selected]
-        if (!item) return
-        if (k === 'older' || k === 'newer' || k === 'left' || k === 'right')
-          table.selected = Math.max(
-            0,
-            Math.min(table.entries.length - 1, table.selected + (['older', 'right'].includes(k) ? 1 : -1))
-          )
-        if (k === 'star') {
-          item.star = !item.star
-          table.entries.sort((a, b) => +b.star - +a.star)
-          table.selected = table.entries.indexOf(item)
-          table.persist()
-        }
-        if (k === 'export-saved') table.post({ type: 'pgn', text: exportPGN(item) })
-        if (['open-record', 'replay-saved', 'enter'].includes(k)) {
-          const saved = loadGame(item)
-          menu.close()
-          if (saved) {
-            if (k === 'replay-saved') replay = new Replay(saved, table, g.battle)
-            else desk.reviewAt(item.ply, saved)
-          }
-        }
-        return
-      }
+      if (sheet === 'library') return libraryAction(k)
     }
-    if (menu.sheet === 'new' && k === 'enter') k = 'confirm'
-    if (menu.sheet && k !== 'confirm') {
+    if (sheet === 'new' && k === 'enter') k = 'confirm'
+    if (sheet && k !== 'confirm') {
       if (k === 'enter') menu.close()
       return
     }
     menu.close()
-    if (k === 'q' && (terminal || typeof self === 'undefined')) {
-      quit()
-      return
-    }
-    if (fics && ['u', 'n', 'confirm', 'm', 'l', 'p', 's', 'k'].includes(k)) return
-    if (study && (k === 'left' || k === 'right')) {
-      desk.action(k === 'left' ? 'prev' : 'next')
-      return
-    }
+    if (k === 'q' && (terminal || typeof self === 'undefined')) return quit()
+    if (fics && (strength || ['u', 'n', 'confirm', 'm', 'l'].includes(k))) return
+    if (study && (k === 'left' || k === 'right')) return desk.action(k === 'left' ? 'prev' : 'next')
     if (study && !['f', 'v', '2', '3', 'b', 'n', 'confirm'].includes(k)) return
     if (k === 'u' || k === 'n' || k === 'confirm') {
       if (k === 'n' && g.history.length) {
@@ -573,7 +513,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     } else if (k === 'm') {
       g.mode = g.mode === 'CPU' ? '2P' : 'CPU'
       g.selected = undefined
-    } else if (k === 'l') g.depth = (g.depth % 3) + 1
+    } else if (k === 'l') g.depth = (g.depth % levels.length) + 1
     else if (k === '2' || k === '3' || k === 'v') {
       const flat = k === 'v' ? !g.flat : k === '2'
       // The move is already committed. A change of board finishes its playback.
@@ -585,7 +525,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
         g.flat = flat
         motion = undefined
       }
-    } else if (['p', 's', 'k'].includes(k)) g.depth = 'psk'.indexOf(k) + 1
+    } else if (strength) g.depth = strength
     else if (k === 'b') g.battle = !g.battle
     else if (k === 'f') g.flip = !g.flip
     else if ((!motion || g.flat || fics) && !cpuTurn() && g.canSelect()) {

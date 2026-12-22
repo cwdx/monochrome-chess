@@ -231,7 +231,7 @@ export class RecordPanel extends Surface {
           ? [[study ? 'Return' : 'The Vizier', study ? 'home' : 'desk']]
           : study
             ? [
-                ['Play here', 'play-here'],
+                ['Play here', 'play-from-here'],
                 ['Return', 'home'],
               ]
             : [
