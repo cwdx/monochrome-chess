@@ -1,12 +1,14 @@
 import { Chess } from 'chessops/chess'
 import { makeFen, parseFen } from 'chessops/fen'
 import { makeUci, parseUci } from 'chessops/util'
-import { Game } from './game.ts'
+import { Game, type ClockSnapshot } from './game.ts'
 
 type Board = { fen: string; moves: string[] }
 export type Recovery = {
   member?: boolean
   local: Board
+  clock?: ClockSnapshot
+  claim?: string
   live?: { board: Board; flip: boolean }
 }
 

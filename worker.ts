@@ -1,3 +1,5 @@
+import { Engine } from './engine.ts'
+import { webEngine } from './web-engine.ts'
 import { Desk } from './companion/desk.ts'
 import { isLive } from './companion/commands.ts'
 import { Table, canChangeAccount } from './table.ts'
@@ -28,7 +30,14 @@ function write(chunk: string | Uint8Array) {
   }
   let data = typeof chunk === 'string' ? chunk : decoder.decode(chunk)
   if (data.startsWith('\x1b_Ga=p,U=1,')) {
-    data = '\x1b[H' + data.replace('U=1', 'C=1').replace(/,c=\d+,r=\d+/, ',r=' + imageRows)
+    data =
+      '\x1b[H' +
+      data.replace('U=1', 'C=1').replace(
+        /,c=\d+,r=\d+/,
+        // Compact screens can end between cell rows. An implicit placement
+        // lets wterm preserve the exact source dimensions of that bitmap.
+        Number.isInteger(imageRows) ? ',r=' + imageRows : ''
+      )
   } else if (data.includes('\u{10eeee}')) {
     // This full-screen image replaces the placeholder grid and its clear.
     data = '\x1b[?25l\x1b[?2026l'
@@ -65,6 +74,7 @@ type Message =
       audio: AudioSettings
       recovery?: Recovery
       entries?: unknown
+      rivals?: unknown
       hash: string
       opening: boolean
     }
@@ -101,7 +111,15 @@ const table = new Table()
 table.post = (action) => self.postMessage(action)
 let lastPreferences = ''
 let lastCheckpoint:
-  | { local: Game['pos']; member: boolean; tail?: Game['history'][number]; live?: Game['pos']; flip?: boolean }
+  | {
+      local: Game['pos']
+      control?: string
+      result?: string
+      member: boolean
+      tail?: Game['history'][number]
+      live?: Game['pos']
+      flip?: boolean
+    }
   | undefined
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let attempts = 0
@@ -144,8 +162,13 @@ function sounds() {
 }
 
 setInterval(() => {
-  const c = online?.clocks()
-  if (!table.prefs.ticks || !c || !c.ticking || c.turn !== online?.side) return
+  const c = (online ?? local).clocks()
+  if (
+    !table.prefs.ticks ||
+    !c?.ticking ||
+    (online ? c.turn !== online.side : local.mode === 'CPU' && c.turn === local.cpuSide)
+  )
+    return
   const clock = c[c.turn].split('.')[0]
   if (clock !== lastTick && /^0:0[1-9]$/.test(clock)) self.postMessage({ type: 'sound', name: 'tick' })
   lastTick = clock
@@ -159,15 +182,27 @@ function checkpoint() {
     lastCheckpoint &&
     lastCheckpoint.member === member &&
     lastCheckpoint.local === local.pos &&
+    lastCheckpoint.control === local.timeControl &&
+    lastCheckpoint.result === local.status() &&
     lastCheckpoint.tail === local.history.at(-1) &&
     lastCheckpoint.live === live?.pos &&
     lastCheckpoint.flip === live?.flip
   )
     return
-  lastCheckpoint = { member, local: local.pos, tail: local.history.at(-1), live: live?.pos, flip: live?.flip }
+  lastCheckpoint = {
+    member,
+    local: local.pos,
+    control: local.timeControl,
+    result: local.status(),
+    tail: local.history.at(-1),
+    live: live?.pos,
+    flip: live?.flip,
+  }
   const value: Recovery = {
     member,
     local: captureBoard(local),
+    clock: local.saveClock(),
+    claim: local.claim,
     live: live && { board: captureBoard(live), flip: live.flip },
   }
   self.postMessage({ type: 'checkpoint', value })
@@ -184,7 +219,7 @@ function publish() {
   }
   if (online) control = online.control
   const current = online ?? local
-  self.postMessage({ type: 'status', value: describe(desk.board) })
+  self.postMessage({ type: 'status', value: describe(online?.rewound ?? desk.board) })
   const value = table.prefs
   Object.assign(value, {
     mode,
@@ -303,6 +338,8 @@ async function changeMode(next: typeof mode, seek?: BlitzControl, identity?: 'gu
     return
   }
   switching = true
+  desk.stop()
+  desk.port.engine?.close()
   if (online) {
     if (identity === 'guest' || next === 'otb') self.postMessage({ type: 'forget-login' })
     local.flat = online.flat
@@ -431,11 +468,14 @@ async function run({
   recovery,
   identity,
   entries,
+  rivals,
   hash,
   opening,
 }: Extract<Message, { type: 'start' }>) {
   table.prefs = { ...saved }
   table.entries = readEntries(entries)
+  table.rivals.load(rivals)
+  table.rivals.save = (data) => self.postMessage({ type: 'save-rivals', data })
   const link = parseLink(hash)
   Object.assign(globalThis, {
     process: {
@@ -462,7 +502,10 @@ async function run({
   local.cpuSide = saved.cpuSide
   mode = saved.mode
   control = saved.control
-  restoreBoard(local, recovery?.local)
+  if (restoreBoard(local, recovery?.local)) {
+    local.restoreClock(recovery?.clock)
+    if (recovery?.claim && recovery.claim === local.claimReason()) local.claimDraw()
+  }
   if (link?.kind === 'invite') {
     table.invitation = link
     control = link.control
@@ -483,6 +526,8 @@ async function run({
   desk = new Desk(
     {
       game: () => online ?? local,
+      engine: new Engine(webEngine),
+      table,
       both: () => table.prefs.both,
       draw() {
         if (expanded !== desk.open) {
@@ -504,6 +549,7 @@ async function run({
         if (local.history.length) table.save(local)
         local.reset()
         local.mode = '2P'
+        local.setClock()
         local.pos = board.pos
         local.history = board.history
         local.flip = board.flip

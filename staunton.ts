@@ -283,9 +283,59 @@ function carve(role: Role, c: number) {
   return s
 }
 
+// The small set has its own proportions. Wide cuts in the mitre and
+// crenellations, a four-pixel cross and a horse's eye survive at 1:1.
+function miniature(role: Role, ink: number) {
+  const s = new Surface(36, 36)
+  const cut = 1 - ink
+  const foot = role === 'pawn' ? 9 : 11
+  if (role === 'knight') {
+    s.shape(ink, 10, 28, 12, 23, 18, 16, 15, 17, 9, 21, 5, 19, 6, 15, 12, 9,
+      12, 4, 16, 7, 20, 4, 20, 8, 24, 10, 28, 18, 28, 28)
+    s.line(cut, 20, 10, 23, 13, 25, 19, 25, 25)
+    s.line(cut, 9, 18, 12, 16)
+    s.rect(13, 11, 3, 2, cut)
+    s.dot(8, 16, cut)
+  } else if (role === 'rook') {
+    s.shape(ink, 9, 28, 11, 24, 11, 15, 8, 12, 8, 5, 12, 5, 12, 9,
+      16, 9, 16, 5, 20, 5, 20, 9, 24, 9, 24, 5, 28, 5, 28, 12, 25, 15, 25, 24, 27, 28)
+    s.rect(11, 12, 15, 1, cut)
+    s.rect(13, 15, 11, 1, cut)
+    s.rect(17, 18, 3, 5, cut)
+    s.rect(13, 24, 11, 1, cut)
+  } else {
+    s.shape(ink, 18 - foot + 2, 28, 14, 22, 14, 16, 22, 16, 22, 22, 16 + foot, 28)
+    s.line(cut, 16, 21, 16, 23, 14, 26)
+    if (role === 'pawn') {
+      s.oval(18, 13, 6, 6, ink, K)
+      s.line(P, 14, 12, 16, 10, 18, 10)
+    } else if (role === 'bishop') {
+      s.oval(18, 5, 2, 2, ink, K)
+      s.shape(ink, 13, 18, 11, 14, 13, 10, 18, 6, 23, 10, 25, 14, 23, 18)
+      s.line(cut, 16, 9, 20, 14)
+      s.line(cut, 17, 9, 21, 14)
+    } else if (role === 'queen') {
+      s.shape(ink, 11, 18, 6, 8, 13, 13, 12, 6, 16, 12, 18, 4, 20, 12, 24, 6, 23, 13, 30, 8, 25, 18)
+      for (const x of [6, 12, 18, 24, 30]) s.oval(x, 4 + Math.abs(x - 18) / 3, 1, 1, ink, K)
+      s.rect(12, 16, 13, 1, cut)
+    } else {
+      s.rect(18, 3, 1, 9)
+      s.rect(15, 5, 7, 1)
+      s.shape(ink, 12, 18, 8, 13, 9, 10, 12, 9, 18, 12, 24, 9, 27, 10, 28, 13, 24, 18)
+      s.line(cut, 12, 12, 18, 15, 24, 12)
+    }
+    s.rect(11, 18, 15, 3)
+    s.rect(12, 19, 13, 1, P)
+  }
+  s.shape(ink, 18 - foot, 31, 18 - foot, 29, 21 - foot, 26, 15 + foot, 26, 18 + foot, 29, 18 + foot, 31)
+  s.rect(21 - foot, 28, foot * 2 - 5, 1, cut)
+  return s
+}
+
 // One ink contour and one paper keyline keep the profiles distinct on
 // patterned squares, including while sliding over the intervening pieces.
 function outline(source: Surface, color: number) {
+  const cell = source.width
   const out = new Surface(cell, cell)
   for (let i = 0; i < source.bits.length; i++) {
     if (source.bits[i] !== CLEAR) out.bits[i] = source.bits[i]
@@ -299,12 +349,14 @@ export function stamp(screen: Surface, piece: Piece, x: number, y: number, size 
   const key = piece.color + piece.role + size
   let art = pieces.get(key)
   if (!art) {
-    art = outline(outline(carve(piece.role, piece.color === 'white' ? P : K), K), P)
-    if (size !== cell) {
+    const ink = piece.color === 'white' ? P : K
+    const sourceArt = size < 44 ? miniature(piece.role, ink) : carve(piece.role, ink)
+    art = outline(outline(sourceArt, K), P)
+    if (size !== sourceArt.width) {
       const scaled = new Surface(size, size)
-      const source = (pixel: number) => Math.floor((pixel + 0.5) * cell / size)
+      const source = (pixel: number) => Math.floor((pixel + 0.5) * sourceArt.width / size)
       for (let j = 0; j < size; j++)
-        for (let i = 0; i < size; i++) scaled.bits[j * size + i] = art.bits[source(j) * cell + source(i)]
+        for (let i = 0; i < size; i++) scaled.bits[j * size + i] = art.bits[source(j) * sourceArt.width + source(i)]
       art = scaled
     }
     pieces.set(key, art)

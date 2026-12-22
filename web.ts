@@ -221,6 +221,7 @@ async function play() {
     else if (data.type === 'import') files.import()
     else if (data.type === 'note') files.note(data.text)
     else if (data.type === 'save-library') files.save(data.entries)
+    else if (data.type === 'save-rivals') files.save(data.data, 'chessduel64-rivals-v1')
     else if (data.type === 'say') audio.say(data.text)
     else if (data.type === 'link-error')
       worker.postMessage({ type: 'notice', text: 'This link is invalid. Ask for a new one.' })
@@ -348,6 +349,7 @@ async function play() {
     hash,
     opening,
     entries: files.read(),
+    rivals: files.read('chessduel64-rivals-v1'),
   })
   new ResizeObserver(() => {
     fitBoard()

@@ -1,10 +1,26 @@
 import { makeSquare } from 'chessops/util'
+import type { Entry } from './library.ts'
 import { Game } from './game.ts'
 import { FicsGame } from './fics-game.ts'
 
 export function appointment(g: Game) {
   // An optional aside in About. Never interrupt a result with it.
   return g.mode === 'CPU' && g.depth > 1 && g.history.length <= 8 && g.pos.isCheckmate() && g.pos.turn !== g.cpuSide
+}
+
+// The saved games are the collection. Deleting a game removes its title
+// unless another game qualifies. The secret appointment lasts one sitting.
+export function courtTitles(games: Entry[], groom: boolean) {
+  const titles = [
+    games.some(g => g.star) ? 'Royal Archivist' : 'Star a game',
+    games.some(g => g.score === '1/2-1/2') ? 'Keeper of the Peace' : 'Draw a game',
+    games.some(g => g.board.moves.length >= 100) ? 'Minister of Overtime' : 'Reach move 50',
+    games.some(g => g.board.moves.some(m => m.endsWith('n'))) ? 'Master of the Stables' : 'Promote to a knight',
+    games.some(g => (g.white === 'The Vizier' && g.score === '0-1') ||
+      (g.black === 'The Vizier' && g.score === '1-0')) ? 'Inspector of Plots' : 'Defeat The Vizier',
+  ]
+  if (groom) titles.push('Groom of the Stool')
+  return titles
 }
 
 export function remark(g: Game) {

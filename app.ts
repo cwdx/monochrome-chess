@@ -1,13 +1,16 @@
+import { notesFor } from './library.ts'
+import { playerSkill } from './engine.ts'
 import { Table, canChangeAccount } from './table.ts'
 import { exportPGN, finishLink, loadGame } from './library.ts'
 import { skipIntroAt, introDuration, introTick, paintIntroRGBA, splashDuration } from './intro.ts'
 import { Replay } from './replay.ts'
 import { markings, notice } from './overlays.ts'
 import { drawFlat } from './flat.ts'
-import { titleBar } from './mac.ts'
+import { titleBar, zoomBox } from './mac.ts'
 import { isLive } from './companion/commands.ts'
 import type { Desk } from './companion/desk.ts'
 import { arrange, paired, contains, logical, type Layout } from './layout.ts'
+import { DeskWindow } from './desktop.ts'
 import { RecordPanel } from './record.ts'
 import { createImage, drawImage, updateImage, runApp, type AppOptions, type Frame } from 'tui'
 import { Game, computer, promotions } from './game.ts'
@@ -40,11 +43,13 @@ export function options(
   table = new Table()
 ) {
   const fics = g instanceof FicsGame ? g : undefined
+  if (fics) fics.rivals = table.rivals
   let scene = new Scene()
   let screen = initialView
   let frame: Layout = { ...classic, board: classic, scale: 1 }
   let record: RecordPanel | undefined
   let overlay: Surface | undefined
+  let windowFrame: DeskWindow | undefined
   const compose = (s: Surface, x = 0, y = 0) => {
     if (frame.scale === 2) s.doubleInto(rgba, frame.width, x, y)
     else s.rgba(rgba, frame.width, x, y)
@@ -65,6 +70,7 @@ export function options(
   let transition = false
   let transient = 0
   let secondPress = false
+  let diagramButton: '2' | '3' | undefined
   let livePhase: FicsGame['phase'] | undefined
   if (fics && onMode && !fics.interrupted) {
     menu.sheet = table.invitation ? 'incoming' : (table.onConnect ?? 'lobby')
@@ -94,6 +100,7 @@ export function options(
   const cancelDrag = () => {
     press = drag = undefined
     secondPress = false
+    diagramButton = undefined
   }
   function redrawInput() {
     dirty = true
@@ -105,6 +112,7 @@ export function options(
   let shownClocks: string | undefined
   let shownPanel = 0
   let cpuAt: number | undefined
+  let thinking: AbortController | undefined
 
   function openingInput(k: string) {
     if (table.opening === 'off') return false
@@ -123,6 +131,7 @@ export function options(
     if (!k || openingInput(k)) return
     cancelDrag()
     if (replay) {
+      if (replay.key(k)) return
       replay = undefined
       lastFrame = -1
       if (g.result() && !desk?.study) menu.sheet = 'result'
@@ -132,6 +141,41 @@ export function options(
     const study = desk?.study
     const source = study?.record ?? g
     const locked = isLive(g)
+    const listing = menu.sheet === 'offers' || menu.sheet === 'watch'
+    if (listing && k === 'p') k = 'players'
+    if (fics && (k === 'players' || k === 'stored')) {
+      if (!fics.seeking && !fics.watchingPending && menu.directory.open(fics, k, listing ? menu.offers : undefined)) {
+        menu.directoryBack = menu.sheet
+        menu.sheet = k
+      }
+      return
+    }
+    if (fics && (menu.sheet === 'players' || menu.sheet === 'stored')) {
+      if (['enter', 'escape', 'dismiss'].includes(k)) {
+        const back = menu.directoryBack
+        menu.close()
+        menu.sheet = back
+      } else if (menu.directory.command(fics, menu.sheet, k)) menu.sheet = 'lobby'
+      return
+    }
+    if (fics?.phase === 'watching') {
+      if (!menu.sheet && menu.open < 0) {
+        if (k === 'left') k = 'rewind'
+        if (k === 'right') k = 'forward'
+        if (k === 'end' || (k === 'escape' && fics.paused)) k = 'jump-live'
+      }
+      if (k === 'rewind' || k === 'forward' || k === 'jump-live' || k.startsWith('ply:')) {
+        const target =
+          k === 'jump-live'
+            ? fics.history.length
+            : k.startsWith('ply:')
+              ? Number(k.slice(4))
+              : fics.watchIndex + (k === 'rewind' ? -1 : 1)
+        fics.jump(target)
+        menu.close()
+        return
+      }
+    }
     if (fics && (menu.sheet === 'offers' || menu.sheet === 'watch')) {
       const next = menu.offers.command(fics, k, menu.sheet === 'watch')
       if (next === 'lobby') menu.sheet = 'lobby'
@@ -252,6 +296,10 @@ export function options(
       motion = undefined
       table.opening = 'play'
       introStart = undefined
+      return
+    }
+    if (k === 'honours' && p.commentary) {
+      menu.sheet = 'honours'
       return
     }
     if (k === 'prefs' || k === '?' || k === 'info' || k === 'opponent') {
@@ -425,6 +473,17 @@ export function options(
       return
     }
     if (!locked) {
+      if (k === 'claim' && !fics && !study) {
+        menu.close()
+        g.claimDraw()
+        return
+      }
+      if (k === 'practice' || k === 'turn' || k === 'clock') {
+        menu.close()
+        desk?.toggle(true)
+        desk?.action(k)
+        return
+      }
       if (k === 'library') {
         menu.sheet = 'library'
         return
@@ -435,7 +494,11 @@ export function options(
           table.save(source)
           menu.sheet = 'library'
         }
-        if (k === 'note') table.post({ type: 'note', text: table.itemFor(source).note ?? '' })
+        if (k === 'note')
+          table.post({
+            type: 'note',
+            text: notesFor(table.itemFor(source))[study?.index ?? source.history.length] ?? '',
+          })
         if (k === 'export') table.post({ type: 'pgn', text: exportPGN(table.itemFor(source)) })
         if (k === 'import') table.post({ type: 'import' })
         if (k === 'share') {
@@ -444,10 +507,10 @@ export function options(
         }
         return
       }
-      if (k === 'replay' && source.history.length) {
+      if (k === 'gallery' || (k === 'replay' && source.history.length)) {
         menu.close()
         motion = undefined
-        replay = new Replay(source, table, g.battle)
+        replay = new Replay(source, table, g.battle, k === 'gallery')
         return
       }
       if (k === 'daily') {
@@ -505,7 +568,7 @@ export function options(
       return
     }
     menu.close()
-    if (k === 'q' && typeof self === 'undefined') {
+    if (k === 'q' && (terminal || typeof self === 'undefined')) {
       quit()
       return
     }
@@ -567,7 +630,7 @@ export function options(
 
   function begin() {
     motion =
-      !textMode && table.prefs.motion && !table.prefs.both && !fics
+      !textMode && table.prefs.motion && !table.prefs.both && !fics && !g.timeControl
         ? sequence(g.history.at(-1)!, g.battle, g.flat)
         : undefined
     startAt = cpuAt = undefined
@@ -593,12 +656,13 @@ export function options(
     }
     if (before !== g.history.length) {
       if (!snap) begin()
-      else if (table.prefs.motion && !g.flat && g.battle && g.history.at(-1)?.san.includes('x')) transient = 1
+      else if (table.prefs.motion && !g.flat && g.battle && !g.timeControl && g.history.at(-1)?.san.includes('x'))
+        transient = 1
     }
   }
 
   function squaresAt(x: number, y: number) {
-    const cell = g.flat && !second ? flatHit(x, y, scene.width) : hit(x, y, scene)
+    const cell = g.flat && !second ? flatHit(x, y, scene.width, scene.height) : hit(x, y, scene)
     const floor = cell === undefined ? undefined : orient(cell, g.flip)
     const id = g.flat && !second ? -1 : scene.ids[y * scene.width + x]
     return { cell, floor, piece: id >= 0 ? id : undefined }
@@ -614,7 +678,13 @@ export function options(
   function pointer(x: number, y: number, action: 'press' | 'release' | 'move') {
     const px = Math.floor(x / frame.scale),
       py = Math.floor(y / frame.scale)
-    if (table.opening !== 'off' || replay) {
+    if (replay) {
+      const update = replay.pointer(x, y, action)
+      if (update === 'exit') command('escape')
+      if (update) redrawInput()
+      return
+    }
+    if (table.opening !== 'off') {
       if (action === 'press') {
         command(table.opening === 'wait' && skipIntroAt(x, y, frame.width, frame.height) ? 'escape' : 'tap')
         transition = true
@@ -645,8 +715,32 @@ export function options(
       }
       return
     }
+    // On a small display the diagram itself is a shortcut. Close it to
+    // keep the court or zoom it to play on the flat board alone.
+    const diagram = frame.second
+    if (diagram && !press && !desk?.pressing && !record?.pressing) {
+      const onBar = contains(diagram, x, y) && y - diagram.y < (table.touch ? 32 : 22)
+      const button = onBar ? (x - diagram.x < Math.max(30, menu.touchSpan * frame.scale) ? '3' : '2') : undefined
+      if (action === 'press') diagramButton = button
+      if (diagramButton) {
+        if (action === 'release') {
+          if (button === diagramButton) {
+            command(button)
+            onChanges?.()
+          }
+          diagramButton = undefined
+        }
+        redrawInput()
+        return
+      }
+    }
     // A held move keeps its pointer until release, even over another board.
     const pane = frame.desk
+    if (windowFrame && !press && !record?.pressing && !desk?.pressing && windowFrame.pointer(frame, x, y, action)) {
+      onLayout?.(frame)
+      redrawInput()
+      return
+    }
     if (desk && pane && !press && (desk.pressing || (!record?.pressing && !secondPress && contains(pane, x, y)))) {
       desk.pointer(px - pane.x / frame.scale, py - pane.y / frame.scale, action)
       return
@@ -795,11 +889,19 @@ export function options(
       if (scene.width !== frame.board.width || scene.height !== frame.board.height)
         scene = new Scene(frame.board.width, frame.board.height)
       const scale = frame.scale
+      windowFrame = frame.desk && !table.touch && scale === 1 ? new DeskWindow(frame.desk) : undefined
+      desk.state.windowTools = !!windowFrame
+      // Measure targets in screen pixels, independently of the bitmap pitch.
+      menu.touchSpan = table.touch ? Math.min(64, Math.ceil((44 * frame.width) / (screen.width * scale))) : 0
       // On short stacked courts a menu can extend over the diagram.
       // Only painted controls cover the board beneath the transparent layer.
       overlay =
-        scale === 2 ? new Surface(scene.width / scale, Math.max(scene.height / scale, second ? 310 : 0)) : undefined
-      record = frame.record && new RecordPanel(frame.record.width / scale, frame.record.height / scale)
+        scale === 2
+          ? new Surface(scene.width / scale, Math.max(scene.height / scale, second ? 310 : 0))
+          : windowFrame
+            ? new Surface(scene.width, scene.height)
+            : undefined
+      record = frame.record && new RecordPanel(frame.record.width / scale, frame.record.height / scale, menu.touchSpan)
       rgba = new Uint8Array(frame.width * frame.height * 4)
       onLayout?.(frame)
       dirty = true
@@ -854,19 +956,55 @@ export function options(
     }
     if (!desk?.study && !opening && !replay && !motion && !menu.sheet && menu.open === -1 && cpuTurn()) {
       cpuAt ??= f.time + 250
-      if (f.time >= cpuAt) {
-        const reply = computer(g.pos, g.depth)
-        if (reply && g.play(reply)) {
-          begin()
-          startAt = f.time
-          onChanges?.()
+      if (f.time >= cpuAt && !thinking) {
+        const engine = desk?.port.engine
+        if (engine && g.depth > 1) {
+          const request = (thinking = new AbortController())
+          const previous = g.history.at(-1),
+            position = g.pos,
+            depth = g.depth
+          const player = g.cpuSide === 'white' ? 'black' : 'white'
+          const results = table.entries.filter(
+            (e) => e[player] === 'You' && e[g.cpuSide] === 'The Vizier' && e.score !== '*'
+          )
+          const skill = playerSkill(
+            depth,
+            results.map((e) => e.score),
+            player
+          )
+          void engine
+            .search(position, { skill, nodes: depth === 2 ? 3500 : 18000, signal: request.signal })
+            .then((answer) => {
+              if (thinking !== request) return
+              thinking = undefined
+              if (g.pos !== position || previous !== g.history.at(-1) || !cpuTurn() || desk.study || depth !== g.depth)
+                return
+              const reply = answer?.move ?? computer(g.pos, 2)
+              if (reply && g.play(reply)) {
+                begin()
+                onChanges?.()
+                redrawInput()
+              }
+            })
+        } else {
+          const reply = computer(g.pos, g.depth)
+          if (reply && g.play(reply)) {
+            begin()
+            startAt = f.time
+            onChanges?.()
+          }
         }
       }
-    } else cpuAt = undefined
+    } else {
+      cpuAt = undefined
+      thinking?.abort()
+      thinking = undefined
+    }
     const result = g.result()
     if (result?.title !== seenResult?.title || result?.detail !== seenResult?.detail) {
       resultShown = false
       seenResult = result
+      if (g.timeControl && result && g.status() === 'TIME') onChanges?.()
       dirty = true
     }
     if (!result && menu.sheet === 'result') menu.close()
@@ -898,12 +1036,12 @@ export function options(
     }
     const elapsed = f.time - (startAt ?? f.time)
     const tick = replay ? Math.floor(f.time / 40) : Math.floor(elapsed / (g.flat ? 24 : 40))
-    const clocks = fics?.clocks()
+    const clocks = g.clocks()
     const clockKey = clocks && clocks.white + '/' + clocks.black + '/' + clocks.turn
     const panelTick = desk?.tick(Date.now()) ?? 0
     const repaint = dirty || clockKey !== shownClocks || minute !== now.getMinutes() || (motion && lastFrame !== tick)
     if (repaint) {
-      const board = desk?.board ?? g
+      const board = fics?.rewound ?? desk?.board ?? g
       if (dropped && !g.promotion && !fics?.awaitingMove) dropped = undefined
       if (second && frame.second) {
         const court = Object.create(board) as Game
@@ -911,7 +1049,9 @@ export function options(
         scene.paint(court, !desk?.study && cursor, undefined, 0, secondPress ? undefined : drag)
         second.bits.fill(1)
         drawFlat(second, board, cursor, undefined, 0, secondPress ? drag : undefined)
-        titleBar(second, 0, 0, second.width, desk?.study ? 'Analysis Board' : 'Flat Board', false, false)
+        titleBar(second, 0, 0, second.width, desk?.study ? 'Analysis Board' : 'Flat Board', true, !menu.sheet)
+        if (!menu.sheet) zoomBox(second, second.width - 21, diagramButton === '2')
+        if (diagramButton === '3') second.rect(11, 7, 8, 8)
         const flatBoard = Object.create(board) as Game
         flatBoard.flat = true
         markings(second, flatBoard, table.prefs.markers, desk?.arrows)
@@ -950,7 +1090,9 @@ export function options(
             ? 'Draw offered · Network to accept'
             : fics?.awaitingMove
               ? 'Confirming move…'
-              : table.notice
+              : fics?.paused
+                ? fics.watchStatus
+                : table.notice
         )
       menu.draw(
         overlay ?? scene,
@@ -969,9 +1111,9 @@ export function options(
       )
       shownClocks = clockKey
       scene.rgba(rgba, frame.width)
-      if (overlay) compose(overlay)
+      windowFrame?.uncover(frame, rgba)
       if (record && frame.record) {
-        record.paint(board, table, desk?.study?.record, !!desk?.study, !menu.sheet && !desk?.open)
+        record.paint(board, table, desk?.study?.record ?? g, !!desk?.study, !menu.sheet && !desk?.open)
         compose(record, frame.record.x, frame.record.y)
       }
     }
@@ -980,9 +1122,15 @@ export function options(
       const r = frame.desk
       if (r && desk) {
         const size = logical(r, frame.scale)
-        compose(desk.draw(size.width, size.height), r.x, r.y)
+        const panel = desk.draw(size.width, size.height)
+        if (!menu.sheet) windowFrame?.paint(panel, panel.titleWidth)
+        compose(panel, r.x, r.y)
       }
-      if (replay) replay.paint(rgba, frame.width, frame.height, f.time)
+      if (overlay) {
+        if (frame.scale === 1) overlay.overlayInto(rgba, frame.width)
+        else compose(overlay)
+      }
+      if (replay) replay.paint(rgba, frame.width, frame.height, f.time, screen)
       if (opening) paintIntroRGBA(rgba, frame.width, frame.height, since)
       updateImage(image, rgba, frame.width, frame.height)
       minute = now.getMinutes()
@@ -1076,7 +1224,11 @@ export function options(
       }
       if (fics?.phase === 'playing' || fics?.phase === 'watching') {
         if (livePhase !== fics.phase) {
-          if (['lobby', 'account', 'watch', 'offers', 'incoming', 'invite', 'result'].includes(menu.sheet ?? ''))
+          if (
+            ['lobby', 'account', 'players', 'stored', 'watch', 'offers', 'incoming', 'invite', 'result'].includes(
+              menu.sheet ?? ''
+            )
+          )
             menu.close()
           if (fics.phase === 'playing') g.flat = true
           livePhase = fics.phase
@@ -1098,6 +1250,10 @@ export function options(
       dirty = true
       redraw()
     },
+    dispose() {
+      thinking?.abort()
+      thinking = undefined
+    },
     bindQuit(stop: () => void) {
       quit = stop
     },
@@ -1118,7 +1274,13 @@ export function start(
   g.flat = flat
   const opts = options(g, undefined, onLayout, onChanges, onMode, desk, initialView, table)
   const app = runApp(opts)
-  const timer = setInterval(app.redraw, fics ? 100 : 15000)
+  let refresh = 0
+  const timer = setInterval(() => {
+    if (fics || g.timeControl || ++refresh >= 150) {
+      refresh = 0
+      app.redraw()
+    }
+  }, 100)
   if (desk) {
     if (!fics && table.reviewAfterDisconnect) {
       const copy = table.reviewAfterDisconnect
@@ -1137,7 +1299,10 @@ export function start(
     void app.done().then(() => clearInterval(panelTimer))
   }
   opts.bindQuit(app.stop)
-  void app.done().then(() => clearInterval(timer))
+  void app.done().then(() => {
+    opts.dispose()
+    clearInterval(timer)
+  })
   return {
     ...app,
     invalidate: opts.invalidate,

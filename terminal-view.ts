@@ -1,5 +1,6 @@
 import { createTextEditing, text, truncate, widthOf, type Frame, type Key } from 'tui'
 import type { Desk } from './companion/desk.ts'
+import { FicsGame } from './fics-game.ts'
 import type { Game } from './game.ts'
 import type { Replay } from './replay.ts'
 import type { Table } from './table.ts'
@@ -165,10 +166,11 @@ export class TerminalView {
         f,
         0,
         ' ChessDuel 64    ' +
-          (replay ? 'Replay' : 'Tab Menu   / Vizier' + (columns >= 64 ? '   G Live Blitz   A Account' : ''))
+          (replay ? replay.heading : 'Tab Menu   / Vizier' + (columns >= 64 ? '   G Live Blitz   A Account' : ''))
       )
     if (!hideBoard) {
-      const board = replay ? replay.advance(f.time).game : desk.board
+      const current = desk.board
+      const board = replay ? replay.textBoard(f.time) : current instanceof FicsGame ? current.rewound ?? current : current
       this.hit = drawTerminalBoard(f, { x: 0, y: header, columns: columns - side, rows: height - below }, board, {
         both: !replay && prefs.both,
         cursor: !replay && !desk.study && cursor,
@@ -190,7 +192,9 @@ export class TerminalView {
         : columns < 60
           ? 'Arrows  Enter  ? Help  Q Quit'
           : 'Arrows move   Enter select   W Watch   ? Help   Q Quit'
-      bar(f, rows - 1, ' ' + (replay ? 'Replay    Esc return' : notice || controls))
+      const watching = desk.board instanceof FicsGame && desk.board.phase === 'watching' && !desk.state.focused
+      const nav = watching ? 'Left/right step   Esc live   W stop' : controls
+      bar(f, rows - 1, ' ' + (replay ? replay.controls : notice || nav))
     }
   }
 }

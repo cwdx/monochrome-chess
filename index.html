@@ -41,25 +41,27 @@
         box-shadow: 3px 3px black;
         font: bold 15px Chicago, Geneva, sans-serif;
       }
-      dialog input:not([type=checkbox]) { width: 100%; box-sizing: border-box; margin: 5px 0 12px; min-height: 40px; border-radius: 0; background: white; color: black; padding: 5px; font: 16px monospace; border: 1px solid black; }
+      dialog input:not([type=checkbox]) { width: 100%; box-sizing: border-box; margin: 5px 0 12px; min-height: 44px; border-radius: 0; background: white; color: black; padding: 5px; font: 16px monospace; border: 1px solid black; }
       dialog .remember:not([hidden]) { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
       dialog .remember input { margin: 0; width: 20px; height: 20px; accent-color: black; flex-shrink: 0; }
       dialog button { float: right; padding: 4px 14px; margin-left: 12px; border: 1px solid black; border-radius: 6px; background: white; color: black; font: inherit; }
       dialog button:active { background: black; color: white; }
       dialog button[value=ok] { outline: 2px solid black; outline-offset: 2px; }
       dialog::backdrop { background: rgb(0 0 0 / .4); }
-      dialog .caption { display: block; text-align: center; margin: -20px -14px 18px; line-height: 26px; border: 1px solid; background: repeating-linear-gradient(white 0px 2px,black 2px 3px) center / 100% 16px no-repeat; }
+      dialog .caption { display: block; text-align: center; margin: -20px -14px 18px; line-height: 34px; border: 1px solid; background: repeating-linear-gradient(white 0px 2px,black 2px 3px) center / 100% 16px no-repeat; }
       dialog .caption span { background: white; padding: 2px 6px; }
-      dialog .close-box { position: absolute; left: 1px; top: 0; margin: 0; width: 38px; height: 36px; padding: 0; border: 0; background: transparent; }
+      dialog .close-box { position: absolute; left: 1px; top: 0; margin: 0; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; }
       dialog .close-box::before { content: '×'; font: bold 15px/13px monospace; display: block; width: 13px; height: 13px; margin: auto; outline: 3px solid white; border: 2px solid black; background: white; }
       dialog .close-box:active::before { color: white; background: black; }
-      dialog button:not(.close-box) { min-height: 38px; min-width: 34%; }
+      dialog button:not(.close-box) { min-height: 44px; min-width: 34%; }
       dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
       dialog p { margin: 0 0 12px; font: 14px/1.35 Geneva, sans-serif; }
       dialog a { color:black; display:inline-block; padding: 10px 0; }
       dialog [role=alert]:empty { display: none; }
       dialog :focus-visible { outline: 2px solid black; outline-offset: 2px; }
       dialog .links { display:flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+      #finish-files .links button { flex: 1; margin: 0; min-height: 44px; padding: 4px; }
+      #finish-files button:disabled { cursor: wait; }
       main {
         position: fixed;
         inset: 0;
@@ -150,6 +152,13 @@
         <div class="caption"><span><label for="transfer-text" id="transfer-title"></label></span></div>
         <button type="button" aria-label="Close" class="close-box"></button>
         <input type="text" id="transfer-text" autocomplete="off" />
+        <section hidden id="finish-files">
+          <p role="status">The link hides the answer. These files reveal it.</p>
+          <div class="links">
+            <button type="button">Game sheet</button>
+            <button type="button">Animated GIF</button>
+          </div>
+        </section>
         <button value="ok">Save</button><button value="cancel">Cancel</button>
       </form>
     </dialog>

@@ -76,6 +76,13 @@ export function computer(pos: Chess, depth: number): NormalMove | undefined {
   return best
 }
 
+export type ClockSnapshot = {
+  control: string
+  white: number
+  black: number
+  running?: number
+}
+
 export class Game {
   pos = Chess.default()
   history: { pos: Chess; move: NormalMove; san: string }[] = []
@@ -90,6 +97,118 @@ export class Game {
   flat = false
   battle = true
 
+  private claimed?: string
+  private timer?: {
+    control: string
+    increment: number
+    white: number
+    black: number
+    since?: number
+    snapshots: { white: number; black: number }[]
+  }
+
+  get timeControl() {
+    return this.timer?.control
+  }
+
+  setClock(control?: string) {
+    if (this.mode === 'FICS') return
+    if (!control) {
+      this.timer = undefined
+      return
+    }
+    if (!/^(?:[1-9]|[1-9]\d)\+(?:0|[1-9]\d?)$/.test(control)) return
+    const [minutes, bonus] = control.split('+').map(Number)
+    this.timer = {
+      control,
+      increment: bonus * 1000,
+      white: minutes * 60000,
+      black: minutes * 60000,
+      snapshots: [],
+    }
+  }
+
+  // Start on the first completed move. Elapsed time is independent of
+  // redraws, keyboard repeat and background-tab throttling.
+  private remaining(side: 'white' | 'black', now = performance.now()) {
+    const timer = this.timer!
+    const elapsed = side === this.pos.turn && timer.since !== undefined ? Math.max(0, now - timer.since) : 0
+    return Math.max(0, timer[side] - elapsed)
+  }
+
+  clocks(now = performance.now()) {
+    if (!this.timer) return
+    const format = (ms: number) => {
+      const seconds = Math.ceil(ms / 1000)
+      return ms < 9901
+        ? '0:0' + (Math.ceil(ms / 100) / 10).toFixed(1)
+        : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+    }
+    return {
+      white: format(this.remaining('white', now)),
+      black: format(this.remaining('black', now)),
+      turn: this.pos.turn,
+      ticking: this.timer.since !== undefined && !this.status(),
+    }
+  }
+
+  saveClock(): ClockSnapshot | undefined {
+    const t = this.timer
+    if (!t) return
+    return {
+      control: t.control,
+      white: this.remaining('white'),
+      black: this.remaining('black'),
+      running: t.since === undefined ? undefined : Date.now(),
+    }
+  }
+
+  restoreClock(value?: ClockSnapshot) {
+    if (
+      !value ||
+      this.mode === 'FICS' ||
+      typeof value.control !== 'string' ||
+      ![value.white, value.black].every((n) => Number.isFinite(n) && n >= 0 && n < 86400000) ||
+      (value.running !== undefined && !Number.isFinite(value.running))
+    )
+      return
+    this.setClock(value.control)
+    if (!this.timer) return
+    this.timer.white = value.white
+    this.timer.black = value.black
+    if (value.running !== undefined) {
+      this.timer.since = performance.now() - Math.max(0, Date.now() - value.running)
+    }
+  }
+
+  claimReason(intended?: NormalMove) {
+    if (this.mode === 'FICS' || this.status()) return
+    let after = this.pos
+    if (intended) {
+      if (!after.isLegal(intended)) return
+      after = after.clone()
+      after.play(intended)
+    }
+    if (this.history.filter((e) => equalsIgnoreMoves(e.pos, after)).length >= 2) return 'Threefold repetition'
+    if (after.halfmoves >= 100) return 'Fifty-move rule'
+  }
+
+  get claim() {
+    return this.claimed
+  }
+
+  claimDraw(intended?: NormalMove) {
+    const reason = this.claimReason(intended)
+    if (!reason) return false
+    this.claimed = reason
+    if (this.timer) {
+      this.timer[this.pos.turn] = this.remaining(this.pos.turn)
+      this.timer.since = undefined
+    }
+    this.clearInput()
+    return true
+  }
+
   repetition() {
     return 1 + this.history.filter((entry) => equalsIgnoreMoves(this.pos, entry.pos)).length
   }
@@ -97,8 +216,10 @@ export class Game {
   status() {
     const outcome = this.pos.outcome()
     if (outcome) return outcome.winner ? outcome.winner.toUpperCase() + ' WINS' : 'DRAW'
-    if (this.repetition() >= 3) return 'DRAW · REPETITION'
-    if (this.pos.halfmoves >= 100) return 'DRAW · 50 MOVES'
+    if (this.claimed) return 'DRAW · ' + this.claimed
+    if (this.repetition() >= 5) return 'DRAW · FIVEFOLD'
+    if (this.pos.halfmoves >= 150) return 'DRAW · 75 MOVES'
+    if (this.timer && !this.remaining(this.pos.turn)) return 'TIME'
   }
 
   destinations(from: Square) {
@@ -135,16 +256,35 @@ export class Game {
     const outcome = this.pos.outcome()
     if (outcome?.winner) return { title: outcome.winner === 'white' ? 'White wins' : 'Black wins', detail: 'Checkmate' }
     if (outcome) return { title: 'Draw', detail: this.pos.isStalemate() ? 'Stalemate' : 'Insufficient material' }
-    if (this.repetition() >= 3) return { title: 'Draw', detail: 'Threefold repetition' }
-    if (this.pos.halfmoves >= 100) return { title: 'Draw', detail: 'Fifty-move rule' }
+    if (this.claimed) return { title: 'Draw', detail: this.claimed }
+    if (this.repetition() >= 5) return { title: 'Draw', detail: 'Fivefold repetition' }
+    if (this.pos.halfmoves >= 150) return { title: 'Draw', detail: 'Seventy-five-move rule' }
+    if (this.timer && !this.remaining(this.pos.turn)) {
+      const winner = this.pos.turn === 'white' ? 'black' : 'white'
+      return this.pos.hasInsufficientMaterial(winner)
+        ? { title: 'Draw', detail: 'Time expired. Insufficient material.' }
+        : { title: winner === 'white' ? 'White wins' : 'Black wins', detail: 'Time expired' }
+    }
   }
 
   play(input: NormalMove, server = false) {
-    if ((!server && this.status()) || !targets(this.pos, input.from).includes(input.to) || !this.pos.isLegal(input)) return false
+    if ((!server && this.status()) || !targets(this.pos, input.from).includes(input.to) || !this.pos.isLegal(input))
+      return false
     const move = normalizeMove(this.pos, input) as NormalMove
     const pos = this.pos.clone()
+    if (this.timer && !server) {
+      const now = performance.now()
+      const timer = this.timer
+      const left = this.remaining(pos.turn, now)
+      if (left <= 0) return false
+      timer[pos.turn] = left
+      timer.snapshots.push({ white: timer.white, black: timer.black })
+      timer[pos.turn] += timer.increment
+      timer.since = now
+    }
     const san = makeSanAndPlay(this.pos, move)
     this.history.push({ pos, move, san })
+    if (this.timer && this.status()) this.timer.since = undefined
     this.selected = this.promotion = undefined
     return true
   }
@@ -164,17 +304,25 @@ export class Game {
   }
 
   undo() {
+    this.claimed = undefined
     const count = this.mode === 'CPU' && this.pos.turn !== this.cpuSide ? 2 : 1
     for (let i = 0; i < count; i++) {
       const entry = this.history.pop()
       if (!entry) break
       this.pos = entry.pos
+      if (this.timer) {
+        const times = this.timer.snapshots.pop()
+        if (times) Object.assign(this.timer, times)
+        this.timer.since = this.history.length ? performance.now() : undefined
+      }
       this.cursor = entry.move.from
     }
     this.selected = this.promotion = undefined
   }
 
   reset() {
+    this.claimed = undefined
+    this.setClock(this.timeControl)
     this.pos = Chess.default()
     this.history = []
     this.cursor = 12

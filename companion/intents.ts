@@ -17,6 +17,9 @@ export const controls = {
   court: ['3D Court', '3'],
   flip: ['Flip Board', 'f'],
   daily: ['Daily Puzzle', 'daily'],
+  practice: ['Practice', 'practice'],
+  turn: ['Turning Point', 'turn'],
+  clock: ['Local clock', 'clock'],
 } as const
 export type Control = keyof typeof controls
 export const panels = [

@@ -54,6 +54,8 @@ function status(game: Game, width: number, cursor?: boolean) {
   if (online?.awaitingMove) turn = 'Confirming move...'
   if (online?.drawOffered) turn = 'Draw offered'
   if (game.pos.isCheck()) turn = side + ' in check'
+  if (online?.paused) turn = 'Paused · ' + turn
+  else if (online?.phase === 'watching' && online.partial) turn += ' (partial)'
   const labels = [turn]
   const last = game.history.at(-1)
   if (game.premove) labels.unshift('Queued ' + makeUci(game.premove))
@@ -119,7 +121,7 @@ export function drawTerminalBoard(f: Frame, rect: Rect, game: Game, options: Opt
     game instanceof FicsGame && (game.interrupted || ['playing', 'watching', 'ended'].includes(game.phase))
       ? game
       : undefined
-  const clocks = online?.clocks()
+  const clocks = game.clocks()
   function player(side: Color, row: number) {
     const active = game.pos.turn === side && (!(game instanceof FicsGame) || !!clocks)
     const name = online?.[side] ?? (game.mode === 'CPU' ? (game.cpuSide === side ? 'The Vizier' : 'You') : '')

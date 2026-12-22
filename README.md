@@ -13,9 +13,11 @@ Proper chess on a one-bit Macintosh court, in the browser or your terminal. Play
 
 The title counts down for two seconds, then the four-second show starts automatically. Tap the title to start early with sound, subject to your browser’s audio settings. Choose **Skip** or press **Esc** to go straight to the board. During the show, any tap or key skips it. The browser honours your reduced-motion setting on first launch. [Skip the intro](https://monochrome-chess.vercel.app/?intro=0) without changing your preferences.
 
-Choose **Two Players**, **Play The Vizier** or **Live Blitz** under **Game**. Against The Vizier, pick White, Black or Random and choose Page, Squire or Knight. The computer plays locally.
+Choose **Two Players**, **Play The Vizier** or **Live Blitz** under **Game**. Against The Vizier, pick White, Black or Random and choose Page, Squire or Knight. The computer plays locally. Page uses the small built-in player. Squire and Knight use Stockfish 19 Lite with different search budgets and skill levels. Wins and losses in your last four saved games with the chosen colour adjust the strength within each band. Without Stockfish the game falls back to its built-in player.
 
-Tap a piece and its destination, drag it, or use the arrow keys and Return. Promote with **Q**, **R**, **B** or **N**. Switch views at any time. **Board → Both Boards** shows the same position from both perspectives. Tap or drag on either board. They stack on narrow screens and sit side by side in landscape.
+Before the first move, choose **Game → Clock** or type `clock 3+2` in The Vizier. The local clock starts after the first move. Type `clock off` to play untimed. Use **Move → Claim Draw** or type `claim draw` when a position occurs three times or the fifty-move threshold is reached. You can also announce the move that would qualify, for example `claim draw Ng8`. Fivefold repetition and seventy-five moves end play automatically.
+
+Tap a piece and its destination, drag it, or use the arrow keys and Return. Promote with **Q**, **R**, **B** or **N**. Switch views at any time. **Board → Both Boards** shows the same position from both perspectives. Tap or drag on either board. They stack on narrow screens and sit side by side in landscape. The second board’s title bar lets you keep either board on its own. Desktop users can drag dialog titles and drag, resize or zoom The Vizier. A change of screen size docks the window again. Touch layouts keep the panes fixed. A single board at 512 × 342 uses its own compact bitmap layout.
 
 | Board keys | Action |
 | --- | --- |
@@ -32,18 +34,20 @@ Open **Edit → Preferences**, or use the crown menu on a small screen. Switch t
 
 Press **/** and try `e4`, `g1f3`, `knight takes c6`, `castle queenside` or `a8=N`. Type `flip board`, `both boards`, `play The Vizier` or `two players` to use the same controls as the menus. **Tab** completes a command. **Up** and **Down** recall earlier entries. **History** shows past replies.
 
-- **Hint** looks two half-moves ahead. **Study** offers a pocket opening book, a Sicilian lesson and a daily mate in one.
+- **Hint** checks for mate first. Type `analyse` for a locally searched line. Hold or tap any move to inspect the position. **Esc** stops a search.
+- **Move → Turning Point** checks the game for a decision to revisit. Try the alternative yourself or reveal the continuation. **Game → Practice → Retry** keeps missed lines with the saved game.
+- **Game → Practice** offers five opening lessons and 368 daily positions, including 90 mates in two. Star games in the library and choose **Repertoire** to practise either side of their first eight moves. The board plays the replies.
 - **Review** rewinds a copy of the game. Select a move or click the graph. The graph estimates material and placement from White's perspective. A proven mate in one takes priority over the static score.
 - Try `f3`, `e5`, `g4` in a two-player game. Type `review` and choose **Why?** Hold **Qh4#** to see the threat, release to return, or tap to keep it. In the browser, hold **Alt+Space** to preview the first move. **Esc** backs out. Type `try 2.e4` to replace the last move on a copy.
-- **Move → Play from Here** starts a local game from the displayed position. **Replay Finish** shows the last four half-moves on the court. Tap or press **Esc** to return.
+- **Move → Play from Here** starts a local game from the displayed position. **Replay Finish** shows the last four half-moves on the court. Tap the board or press **Esc** to return. Press **Space** to pause, **Left/Right** to step through moves, **Up/Down** to step through frames, **F** to flip and **S** for quarter speed. Drag the timeline in graphics mode. **Board → Battle Gallery** lets you inspect all 30 encounters. The About window keeps a record of court appointments when commentary is on.
 
 ### Games and puzzles
 
-Finished games go into **File → Game Library**. Save an unfinished game with **Save Game**. Star a favourite, add a note with **Edit → Note on Move**, or use PGN to take a game elsewhere. The library holds up to 40 games. PGN import reads the first standard game's main line, up to 512 half-moves.
+Finished games go into **File → Game Library**. Save an unfinished game with **Save Game**. Star a favourite, add a note with **Edit → Note on Move**, or use PGN to take a game elsewhere. The library holds up to 40 games. PGN import reads the first standard game, with up to 512 half-moves per line and 2,048 moves across the tree. Notes on different moves and nested alternatives survive export. Open **Lines** at a branch point in Review. Play a different move and choose **Save line** to retain the variation alongside the original game.
 
 In the browser, **Ask Vizier** on the result opens a debrief. Ask where the game changed or request a few options. The Vizier can offer a move, an earlier position, a line to try or a game control. Click to act.
 
-After checkmate, **Share Finish** creates a link that opens one move before mate. The link contains a starting position and moves. Player names, notes and questions stay out of it.
+After checkmate, **Share Finish** creates a link that opens one move before mate. The link contains a starting position and moves. Player names, notes and questions stay out of it. You can also save a printable game sheet or an animated GIF. The export runs on your device.
 
 ### Live Blitz
 
@@ -54,10 +58,12 @@ The account window shows Lightning, Blitz and Standard ratings and win, loss and
 Choose **2+1**, **3+0**, **3+2** or **5+0** and **Find opponent**, or type `seek 3 2` for three minutes plus two seconds per move. Searches start unrated. Members can tick **Rated game** to post or accept rated offers.
 
 - **Open Games** lists offers. Choose **Accept** for an instant offer or **Request** when the other player must confirm. **Watch** lists public games with both players, ratings, time control and rated status. Tap either player during a game or open **Game Information** for details. The library and PGN exports keep numeric ratings supplied for the game.
-- **Invite a Friend** creates a challenge link tied to your current FICS handle. Keep the session open. **Rematch** requests the same opponent with colours reversed. The client tracks a best-of-five score. **Another 3+2** starts a fresh search.
+- **Invite a Friend** creates a challenge link tied to your current FICS handle. Keep the session open. **Rematch** requests the same opponent with colours reversed. The client keeps the time control and rated status for eligible rematches. Rivalries, favourites and best-of-five scores are saved on this device. **Another 3+2** starts a fresh search.
 - Queue one premove on the opponent's turn. **Esc** cancels a premove or search. FICS confirms every move. The **Network** menu handles draw offers and the return to local play.
 
-Coaching and WebMCP pause during live play and observation. Both clients connect directly to FICS over the secure Timeseal WebSocket at `www.freechess.org:5001`. ChessDuel sets FICS board style 12 and enables seek notifications, which may carry over to other clients. An interrupted match can be reviewed locally.
+**Open Games** has a graph by rating and time control. Use **F** for filters, **P** for players and **V** for the graph. **Network → Players** shows recent results and favourites. In **Watch**, choose the last watched game with **L**. Use **Left/Right** to rewind or step forward, and **Esc** or **Jump to Live** to catch up. Midgame records stay marked partial unless the moves from FICS reproduce the observed position.
+
+Coaching and WebMCP pause during live play and observation. Both clients connect directly to FICS over the secure Timeseal WebSocket at `www.freechess.org:5001`. ChessDuel sets FICS board style 12 and enables seek notifications, which may carry over to other clients. An interrupted match can be reviewed locally. After signing in, use **FICS Account → Stored Games** to request resumption with a specific opponent. FICS must still have the game and confirm that play has resumed.
 
 ### Remember a FICS sign-in
 
@@ -69,7 +75,7 @@ Saving is optional. On a private device, choose it before signing in. ChessDuel 
 
 ### Optional browser services
 
-Ask a chess question in The Vizier. The browser sends the text, board and study context, up to 80 recent half-moves, commentary preference and a shallow alternative to Eve on Vercel. **Esc** cancels a pending answer. The client checks each suggested line against the position before offering a preview. Moves, hints and review work offline.
+Ask a chess question in The Vizier. The browser sends the text, board and study context, up to 80 recent half-moves, commentary preference and a shallow alternative and, when available, a local Stockfish line to Eve on Vercel. **Esc** cancels a pending answer. The client checks each suggested line against the position before offering a preview. Moves, hints and review work offline.
 
 **Preferences → Voice settings** offers **Mic** for one phrase and **Listen** for continuous input. Hold **Ctrl+Space** to talk after setup. Microphone access needs HTTPS or localhost.
 
@@ -77,7 +83,17 @@ Setup asks before downloading the [Parakeet TDT v3 ONNX model](https://huggingfa
 
 ## Run locally
 
-Use Node.js 24 or later. From the repository, run `npm ci` and `npm start`. Apple Terminal, Linux shells, SSH and tmux get a character board with keyboard menus. White pieces use capitals, Black pieces use lowercase. For the original pixel artwork, run in Ghostty or Kitty outside tmux or screen with truecolour enabled and `NO_COLOR` unset. Use `--text` to force the character board.
+Use Bun 1.5 for the TUI or Node.js 24 and later. The following commands build a native executable for the current machine. The executable carries its runtime, Stockfish worker and chess assets. The smaller portable JavaScript build runs under Bun or Node.
+
+```sh
+bun install --no-save
+bun run tui --text --local
+bun run build:bun
+./bin/chessduel64 --no-intro
+bun run test:bun
+```
+
+The Node alternative is `npm ci` followed by `npm start`. Apple Terminal, Linux shells, SSH and tmux get a character board with keyboard menus. White pieces use capitals, Black pieces use lowercase. For the original pixel artwork, run in Ghostty or Kitty outside tmux or screen with truecolour enabled and `NO_COLOR` unset. Use `--text` to force the character board.
 
 **Tab** opens the menus. Use the arrows and Return to choose, **Esc** to back out. **/** opens The Vizier. Enter a move or command and press **Esc** to return to the board. **A** opens the account window, **W** lists games to watch or stops watching. Pick a row with the arrows, then press Return. **Q** quits from the board.
 
@@ -88,6 +104,8 @@ node chessduel64.mjs --remember
 node chessduel64.mjs --watch
 node chessduel64.mjs --guest --watch
 node chessduel64.mjs --forget
+./bin/chessduel64 --film match.pgn > finish.gif
+./bin/chessduel64 --sheet match.pgn > finish.html
 ```
 
 For optional online questions, pass `--eve https://monochrome-chess.vercel.app` or a trusted server for that session. The terminal sends the same chess context as the browser. Local moves, hints, puzzles and review work without Eve. For browser development, use `npm run dev`.
@@ -104,6 +122,8 @@ The terminal's `--quiet` mutes audio. Flags update saved preferences. Use `--mus
 Terminal data lives in `$XDG_DATA_HOME/chessduel64`, defaulting to `~/.local/share/chessduel64`. In **Open PGN**, type a path. In **Note on Move**, type the note. Leave either blank to read the clipboard if available. Choose a new filename for `--export`. The browser stores preferences in cookies, games locally and the active position in the current tab.
 
 ## Development
+
+[Stockfish.js 19 Lite, single-thread build](https://github.com/nmrugg/stockfish.js/tree/v19.0.2) is distributed under GPLv3. The build uses the unmodified JavaScript and WASM pair from `stockfish@19.0.2`. In the browser they load on demand in a separate worker. Run `node scripts/check-engine.mjs` after a production build to exercise real analysis and practice with a stubbed Eve answer. `node scripts/compose-puzzles.ts` rebuilds the generated positions from seeded legal games.
 
 Both clients use chessops and the same move controller. Graphics terminals use Kitty images. Other terminals render the position directly into text cells. A browser worker sends the same image through Ghostty WASM and wterm. Open [the animation study](https://monochrome-chess.vercel.app/study.html#Knight/859/0) or local `/study.html` to isolate a piece, scrub a capture or share a frame.
 

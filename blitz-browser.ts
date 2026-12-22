@@ -120,8 +120,10 @@ try {
         '\n42 1832 Harper 1734 Archer [ br 3 2] 2:05 - 2:45 (39-39) W: 1\n' +
         '45 ++++ GuestTHEM 1578 Page [ lu 1 0] 0:59 - 0:58 (39-39) B: 2\n2 games displayed\nfics% ')
       if (command === 'observe 42') push(
-        '\n<12> rnbqkbnr pppppppp -------- -------- -------- -------- PPPPPPPP RNBQKBNR ' +
-        'W -1 1 1 1 1 0 42 Harper Archer 0 180 2 39 39 125 165 1 none (0:00) none 0 1\nfics% ')
+        '\n<12> rnbqkbnr pppp-ppp -------- ----p--- ----P--- -------- PPPP-PPP RNBQKBNR ' +
+        'W -1 1 1 1 1 0 42 Harper Archer 0 180 2 39 39 125 165 2 P/e7-e5 (0:01) e5 0 1\nfics% ')
+      if (command === 'moves 42') push('\nMovelist for game 42:\n1. e4 (0:01) e5 (0:01)\nfics% ')
+      if (command === 'history Rival') push('\nHistory for Rival:\n1: + 1600 W 1510 GuestTHEM [ bu 3 0] B00 Res\nfics% ')
       if (command === 'guest') push('Press return to enter the server as "GuestABCD":')
       if (command === '') push('\nStarting FICS session\nfics% ')
       if (command === 'set seek 1') push('\n<sc>\n<s> 7 w=Rival ti=00 rt=0 t=2 i=1 r=u tp=lightning\nfics% ')
@@ -187,7 +189,7 @@ try {
   await page.locator('canvas.term-image').waitFor()
   assert.equal(await page.locator('nav').count(), 0)
   await tap(50, 10) // Game
-  await tap(84, 146) // Live Blitz…
+  await tap(84, 188) // Live Blitz…
   await wait(() => announces('Connected as a guest'), 'Touch opens in-TUI guest lobby')
   assert.equal(await cookieHas('control', '3+2'), true)
   await tap(88, 173) // 2+1
@@ -196,6 +198,15 @@ try {
   await tap(122, 256) // Open Games
   await page.keyboard.press('ArrowDown')
   await visual('blitz-offers')
+  await page.keyboard.press('v')
+  await page.waitForTimeout(120)
+  await visual('blitz-graph')
+  await page.keyboard.press('p')
+  await wait(() => wire.includes('history Rival'), 'Selected player history requested explicitly')
+  await page.waitForTimeout(120)
+  await visual('blitz-player')
+  await page.keyboard.press('Escape')
+  assert.ok(!wire.includes('play 7'), 'Inspecting a player cannot accept the selected offer')
   await page.keyboard.press('Enter')
   await wait(() => announces('That game was taken.'), 'A stale ad returns to Open Games')
   assert.equal(wire.filter(cmd => cmd === 'play 7').length, 1)
@@ -328,6 +339,11 @@ try {
   await wait(() => announces('Watching'), 'Observer received the selected board')
   assert.ok(await announces('1832') && await announces('1734'), 'Both player ratings announced')
   assert.equal(seekCount(), 3, 'Watching does not seek a game')
+  await wait(() => announces('Last move e5'), 'Score was reconstructed before spectating')
+  await page.keyboard.press('ArrowLeft')
+  await wait(async () => await announces('1 ply behind') && await announces('Last move e4'), 'Spectator can rewind the observed board')
+  await page.keyboard.press('Escape')
+  await wait(() => announces('Last move e5'), 'Jump to Live restores the position')
   await visual('blitz-watching')
   await tap(100, flat.board.height + 42) // Open details by tapping the white clock
   await visual('blitz-watch-info')

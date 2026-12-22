@@ -239,11 +239,83 @@ export function label(surface: Surface, x: number, y: number, text: string, colo
   }
 }
 
-// Seven pixels per column. Preserve stems when narrowing a wide glyph.
+// Separate light face for dialogue and small print. The five low bits of
+// each row carry ink. The typewriter shares its skeleton but has square
+// serifs, a barred zero and a fixed seven-pixel advance.
+const book = new Map<string, number[]>()
+function alphabet(chars: string, rows: number[][]) {
+  Array.from(chars).forEach((ch, i) => book.set(ch, rows[i]))
+}
+alphabet('ABCDEFGHIJKLMNOPQRSTUVWXYZ', [
+  [4,10,17,17,17,31,17,17,17],[30,17,17,17,30,17,17,17,30],[14,17,16,16,16,16,16,17,14],
+  [28,18,17,17,17,17,17,18,28],[31,16,16,16,30,16,16,16,31],[31,16,16,16,30,16,16,16,16],
+  [14,17,16,16,23,17,17,17,14],[17,17,17,17,31,17,17,17,17],[14,4,4,4,4,4,4,4,14],
+  [7,2,2,2,2,2,2,18,12],[17,18,20,24,24,20,18,17,17],[16,16,16,16,16,16,16,16,31],
+  [17,27,27,21,21,17,17,17,17],[17,25,25,21,21,19,19,17,17],[14,17,17,17,17,17,17,17,14],
+  [30,17,17,17,30,16,16,16,16],[14,17,17,17,17,17,21,18,13,1],[30,17,17,17,30,20,18,17,17],
+  [14,17,16,16,14,1,1,17,14],[31,4,4,4,4,4,4,4,4],[17,17,17,17,17,17,17,17,14],
+  [17,17,17,17,17,10,10,4,4],[17,17,17,17,21,21,21,27,17],[17,17,10,10,4,10,10,17,17],
+  [17,17,10,10,4,4,4,4,4],[31,1,2,2,4,8,8,16,31],
+])
+alphabet('abcdefghijklmnopqrstuvwxyz', [
+  [0,0,0,14,1,15,17,17,15],[16,16,16,30,17,17,17,17,30],[0,0,0,14,17,16,16,17,14],
+  [1,1,1,15,17,17,17,17,15],[0,0,0,14,17,31,16,17,14],[6,8,8,30,8,8,8,8,8],
+  [0,0,0,15,17,17,17,17,15,1,14],[16,16,16,30,17,17,17,17,17],[4,0,0,4,4,4,4,4,4],
+  [2,0,0,6,2,2,2,2,2,2,12],[16,16,16,18,20,24,20,18,17],[4,4,4,4,4,4,4,4,4],
+  [0,0,0,26,21,21,21,21,21],[0,0,0,30,17,17,17,17,17],[0,0,0,14,17,17,17,17,14],
+  [0,0,0,30,17,17,17,17,30,16,16],[0,0,0,15,17,17,17,17,15,1,1],[0,0,0,22,25,16,16,16,16],
+  [0,0,0,15,16,14,1,1,30],[0,8,8,30,8,8,8,9,6],[0,0,0,17,17,17,17,19,13],
+  [0,0,0,17,17,17,10,10,4],[0,0,0,17,17,21,21,21,10],[0,0,0,17,10,4,4,10,17],
+  [0,0,0,17,17,17,17,17,15,1,14],[0,0,0,31,2,4,8,16,31],
+])
+alphabet('0123456789', [
+  [14,17,17,17,17,17,17,17,14],[4,12,4,4,4,4,4,4,14],[14,17,1,1,2,4,8,16,31],
+  [14,17,1,1,6,1,1,17,14],[2,6,10,10,18,18,31,2,2],[31,16,16,30,1,1,1,17,14],
+  [6,8,16,16,30,17,17,17,14],[31,1,2,2,4,4,8,8,8],[14,17,17,17,14,17,17,17,14],
+  [14,17,17,17,15,1,1,2,12],
+])
+const typewriter = new Map([
+  ['0',[14,17,17,19,21,25,17,17,14]],
+  ['1',[4,12,4,4,4,4,4,4,31]],
+  ['i',[4,0,0,12,4,4,4,4,14]],
+  ['l',[12,4,4,4,4,4,4,4,14]],
+  ['I',[31,4,4,4,4,4,4,4,31]],
+])
+function letter(surface: Surface, x: number, y: number, rows: number[], color: number) {
+  for (let j = 0; j < rows.length; j++)
+    for (let i = 0; i < 5; i++)
+      if (rows[j] & (16 >> i)) surface.dot(x+i,y+1+j,color)
+}
+function advance(c: string) {
+  if (c === 'i' || c === 'l') return 3
+  if (c === 'I' || c === 't') return 5
+  return book.has(c) ? 6 : glyph(c).rows[0].length + 1
+}
+export function textWidth(text: string) {
+  let size = 0
+  for (const c of text) size += advance(c)
+  return Math.max(0, size - 1)
+}
+export function prose(surface: Surface, x: number, y: number, text: string, color = 0) {
+  for (const ch of text) {
+    const rows = book.get(ch)
+    if (rows) letter(surface, x - (ch === 'i' || ch === 'l' ? 2 : ch === 'I' ? 1 : 0), y, rows, color)
+    else label(surface,x,y,ch,color)
+    x += advance(ch)
+  }
+}
+
+// Keep the pitch of punctuation and special signs fixed too.
 export function monoWidth(text: string) { return text.length * 7 }
 
 export function mono(surface: Surface, x: number, y: number, text: string, color = 0) {
   for (const ch of text) {
+    const face = typewriter.get(ch) ?? book.get(ch)
+    if (face) {
+      letter(surface, x + 1, y, face, color)
+      x += 7
+      continue
+    }
     const { top, rows } = glyph(ch)
     const span = rows[0].length
     const left = x + Math.max(0, (6 - span) >> 1)

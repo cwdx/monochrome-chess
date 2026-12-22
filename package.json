@@ -5,6 +5,9 @@
   "scripts": {
     "test": "node --test test.ts *.test.ts",
     "start": "node cli.ts",
+    "tui": "bun cli.ts",
+    "build:bun": "bun scripts/build-terminal.mjs && bun build --compile --target=bun bin/chessduel64.mjs --outfile bin/chessduel64",
+    "test:bun": "bun scripts/test-bun.mjs",
     "check": "tsc",
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
@@ -22,6 +25,7 @@
     "eve": "1.14.0",
     "onnxruntime-web": "1.24.1",
     "parakeet.js": "1.4.4",
+    "stockfish": "19.0.2",
     "tui": "0.5.2",
     "zod": "4.6.7"
   },
