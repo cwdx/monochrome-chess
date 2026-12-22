@@ -14,8 +14,18 @@ const input = z.strictObject({
     .optional(),
   mode: z.enum(['CPU', '2P', 'finished']),
   commentary: z.boolean().optional(),
+  analysis: z
+    .strictObject({
+      at: z.enum(['displayed', 'beforeLast']),
+      line: z.array(z.string().max(12)).max(6),
+      score: z.number().int().min(-40000).max(40000),
+      depth: z.number().int().min(1).max(256),
+      mate: z.number().int().optional(),
+    })
+    .optional(),
   startFen: z.string().max(120).optional(),
-  study: z.enum(['Puzzle', 'Review', 'Sicilian', 'Variation']).optional(),
+  study: z.enum(['Puzzle', 'Review', 'Sicilian', 'Lesson', 'Variation']).optional(),
+  lesson: z.string().max(40).optional(),
   player: z.enum(['white', 'black']).optional(),
   view: z.enum(['2D', '3D', 'both']).optional(),
   result: z.string().max(100).optional(),

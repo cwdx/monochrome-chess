@@ -1,10 +1,14 @@
+import { Engine } from './engine.ts'
+import { nativeEngine } from './native-engine.ts'
 import { start } from './app.ts'
+import { gameSheet } from './game-sheet.ts'
+import { film } from './film.ts'
 import { Desk } from './companion/desk.ts'
 import { Game } from './game.ts'
 import { TerminalView } from './terminal-view.ts'
 import { connectFicsSocket } from './fics-websocket.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
-import { addEntry, exportPGN, loadGame } from './library.ts'
+import { addEntry, exportPGN, finishLink, loadGame } from './library.ts'
 import { clipboard, copyLink, NativeAudio, NativeStorage, readGame, usage } from './native.ts'
 import { nativeCredentials } from './native-credentials.ts'
 import { NativeSession } from './native-session.ts'
@@ -13,6 +17,18 @@ import { canChangeAccount, Table } from './table.ts'
 
 async function run(args: string[]) {
   if (args.includes('--help') || args.includes('-h')) return console.log(usage)
+  if (args[0] === '--film' || args[0] === '--sheet') {
+    const movie = args[0] === '--film'
+    if (args.length !== 2 || args[1].startsWith('--') || process.stdout.isTTY)
+      throw new Error(
+        'Redirect the result to a new file. Use ' + args[0] + ' game.pgn > finish.' + (movie ? 'gif' : 'html')
+      )
+    const game = loadGame(readGame(args[1]))
+    const hash = game && finishLink(game)
+    if (!hash) throw new Error('Choose a game ending in checkmate.')
+    process.stdout.write(movie ? film(hash) : gameSheet('https://monochrome-chess.vercel.app/' + hash))
+    return
+  }
   const storage = new NativeStorage()
   const session = new NativeSession(storage, nativeCredentials)
   if (args.length === 1 && args[0] === '--forget') {
@@ -31,6 +47,14 @@ async function run(args: string[]) {
   if (watch) table.onConnect = 'watch'
   table.prefs = prefs
   table.entries = entries
+  table.rivals.load(storage.rivals)
+  table.rivals.save = (data) => {
+    try {
+      storage.write('rivals.json', JSON.stringify(data))
+    } catch {
+      table.notice = 'Could not save your FICS list.'
+    }
+  }
   if (prefs.intro && prefs.motion && !initial && prefs.mode === 'otb') table.opening = 'wait'
 
   const local = new Game()
@@ -100,6 +124,8 @@ async function run(args: string[]) {
       const desk = new Desk(
         {
           native: true,
+          engine: new Engine(nativeEngine),
+          table,
           eve,
           both: () => prefs.both,
           game: () => game,
@@ -114,6 +140,7 @@ async function run(args: string[]) {
             if (local.history.length) table.save(local)
             local.reset()
             local.mode = '2P'
+            local.setClock()
             local.pos = board.pos
             local.history = board.history
             local.flip = board.flip
@@ -262,6 +289,10 @@ async function run(args: string[]) {
                 files.push(storage.write('share.txt', url + '\n'))
                 table.notice = 'Link saved in share.txt.'
               }
+              if (action.hash.startsWith('#finish=')) {
+                files.push(storage.write('sheet-' + Date.now() + '.html', gameSheet(url)))
+                table.notice += ' Sheet saved.'
+              }
               if (online && action.hash.startsWith('#challenge=')) online.message = table.notice
               break
             }
@@ -279,18 +310,16 @@ async function run(args: string[]) {
       let retry: ReturnType<typeof setTimeout> | undefined
       let attempts = 0
       let lastTick = ''
-      const ticks =
-        online &&
-        setInterval(() => {
-          const c = online.clocks()
-          if (!c?.ticking || c.turn !== online.side) {
-            lastTick = ''
-            return
-          }
-          const second = c[c.turn].split('.')[0]
-          if (second !== lastTick && /^0:0[1-9]$/.test(second)) sound('tick')
-          lastTick = second
-        }, 200)
+      const ticks = setInterval(() => {
+        const c = game.clocks()
+        if (!c?.ticking || (online ? c.turn !== online.side : game.mode === 'CPU' && c.turn === game.cpuSide)) {
+          lastTick = ''
+          return
+        }
+        const second = c[c.turn].split('.')[0]
+        if (second !== lastTick && /^0:0[1-9]$/.test(second)) sound('tick')
+        lastTick = second
+      }, 200)
       let close: (() => void) | undefined
       if (online) {
         const redraw = () => {
@@ -324,6 +353,7 @@ async function run(args: string[]) {
         await app.done()
       } finally {
         desk.stop()
+        desk.port.engine?.close()
         clearTimeout(retry)
         clearInterval(ticks)
         close?.()

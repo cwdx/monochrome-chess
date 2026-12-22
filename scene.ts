@@ -1,7 +1,8 @@
+import { act, cue, drawbridge, prop } from './encounters.ts'
 import { stipple } from './model.ts'
 import type { Piece, Square, Role } from 'chessops/types'
 import { Surface, K, P, CLEAR } from './ink.ts'
-import { file, row, orient, project, center, H, W, classic, type Extent } from './projection.ts'
+import { file, row, courtScale, orient, project, center, H, W, classic, type Extent } from './projection.ts'
 import { sprite, crozier, crown, portrait } from './sprites.ts'
 import { brackets, type DragPreview } from './board-input.ts'
 import { drawFlat } from './flat.ts'
@@ -60,7 +61,7 @@ function stand(sq: Square, piece: Piece, flip: boolean, area: Extent): Figure {
   const sign = piece.role === 'knight' ? (x < area.width / 2 ? 1 : -1) : back ? 1 : -1
   // Leave the court portraits at full width so neither eye drops out.
   const portrait = ['king', 'queen', 'bishop'].includes(piece.role)
-  const scale = portrait ? 1 : (0.64 + (0.36 * size) / 74) * (piece.role === 'pawn' ? 0.88 : 1)
+  const scale = courtScale(area) * (portrait ? 1 : (0.64 + (0.36 * size) / 74) * (piece.role === 'pawn' ? 0.88 : 1))
   return {
     sq,
     piece,
@@ -126,39 +127,13 @@ function duel(actor: Figure, victim: Figure, m: Motion, flip: boolean, destinati
   if (defender === 'queen') victim.strike = flinch * 0.75
   if (defender === 'rook' && role !== 'queen') victim.awake = flinch
 
-  victim.fall = m.fall
-  if (!m.fall) return
-  const arc = 4 * m.fall * (1 - m.fall)
-  if (role === 'queen' && defender === 'knight') {
-    // The horse has seen this trick before. It bolts before the flock arrives.
-    victim.sign = sign
-    victim.strike = 0
-    victim.step = Math.round(2 * Math.sin(m.fall * 3 * Math.PI)) / 2
-    victim.x += sign * 52 * m.fall
-    victim.lift = 19 * arc
-    victim.fall = m.fall ** 3
-    return
+  if (role === 'rook' && defender === 'pawn' && m.t >= 0) {
+    actor.awake = actor.strike = actor.lift = 0
+    if (m.t > 235 && m.t < 410) victim.strike = m.t % 90 < 50 ? 1 : 0
   }
-  if (role === 'queen' && defender === 'rook') {
-    // The first birds prise up the parapet, then the whole tower takes wing.
-    victim.parapet = Math.min(22, Math.round(m.fall * 44))
-    victim.fall = m.fall ** 2
-    return
-  }
-  victim.bare = role === 'pawn' && defender === 'queen'
-  if (role === 'bishop' || role === 'king' || role === 'queen') {
-    victim.lift = m.fall * (role === 'queen' ? 28 : 9)
-    victim.x += role === 'bishop' ? 3 * Math.sin(m.t * 0.15) : 0
-  } else {
-    // Rotate about the waist. As the figure lands, its weight transfers
-    // from the heels to the shoulder. Leave room at the edge of the board.
-    const flight = role === 'knight' ? 37 : role === 'rook' ? 24 : 8
-    const tilt = (Math.min(1, m.fall * 1.25) * Math.PI) / 2
-    victim.spin = sign * tilt
-    victim.lift = arc * flight - 23 * (1 - Math.cos(tilt))
-    victim.x = Math.max(56, Math.min(width - 56, victim.x + sign * 30 * m.fall))
-    victim.step = 1
-  }
+  victim.bare = role === 'pawn' && defender === 'queen' && m.fall > 0
+  const scene = cue(role, defender)
+  if (scene) act(actor, victim, m.fall, sign, width, scene)
 }
 
 function star(s: Surface, x: number, y: number, r: number) {
@@ -180,6 +155,10 @@ crown(coronet, false, false)
 function effect(s: Surface, a: Figure, b: Figure, m: Motion) {
   const { x, sign: d } = a
   const y = baseline(a)
+  if (a.piece.role === 'rook' && b.piece.role === 'pawn') {
+    drawbridge(s, x - 5 * d, y - 3, d, m.t)
+    return
+  }
   const rx = b.x,
     ry = baseline(b) - 48
   if (m.strike > 0) {
@@ -236,6 +215,8 @@ function effect(s: Surface, a: Figure, b: Figure, m: Motion) {
   }
   if (!m.fall || m.t >= 910) return
   const dt = (m.t - 410) / 500
+  const item = cue(a.piece.role, b.piece.role)?.[1]
+  if (item) prop(s, item, rx, b.y, dt, d)
   if (b.bare) {
     // The pawn wins a crown. It bounces once, independently of its owner.
     const flight = Math.min(1, dt / 0.76)
@@ -355,19 +336,21 @@ export class Scene extends Surface {
       this.tumble(f, art)
       return
     }
-    // Preserve the full height of a cel, including single-pixel features
-    // like eyes. Perspective squeezes its width with distance.
+    // Keep hatching on the figure. On compact screens sample the cel at
+    // its projected pitch and rebuild the one-pixel edge at that size.
+    const pitch = courtScale(this)
     const top = baseline(f)
     const left = Math.round(f.x)
     const dx = (i: number) => Math.round(i / f.scale)
-    for (let j = -101; j < 3; j++) {
+    for (let y0 = Math.ceil(-101 * pitch); y0 < 3; y0++) {
+      const j = Math.round(y0 / pitch)
       const offset = (100 + j) * width + 40
       const above = (99 + j) * width + 40
       const below = (101 + j) * width + 40
       for (let i = Math.ceil(-39 * f.scale); i < 54 * f.scale; i++) {
         const col = dx(i),
           x = left + i * f.sign,
-          y = top + j - (j < -60 ? f.parapet ?? 0 : 0)
+          y = top + y0 - (j < -60 ? Math.round(f.parapet ?? 0) : 0)
         if (x < 0 || x >= this.width || y < 22 || y >= this.height) continue
         // Enchantment eats away at the sprite from the ground up.
         if (f.fall && -j + ((x * 7 + y * 3) & 15) < f.fall * 116) continue

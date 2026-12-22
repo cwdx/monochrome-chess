@@ -1,3 +1,5 @@
+import { positions } from './positions.ts'
+import { restoreBoard } from '../recovery.ts'
 import { makeSan, parseSan } from 'chessops/san'
 import { makeSquare } from 'chessops/util'
 import { kingAttacks } from 'chessops/attacks'
@@ -40,6 +42,66 @@ const lessons = [
   'The knight takes the centre. Black has a half-open c-file.',
 ]
 
+export const lessonsByOpening = [
+  { title: 'Open Sicilian', moves: 'e4 c5 Nf3 d6 d4 cxd4 Nxd4', notes: lessons },
+  {
+    title: 'Italian Game',
+    moves: 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d4',
+    notes: [
+      'Open the centre and the bishop.',
+      'Meet White in the centre.',
+      'Attack e5.',
+      'Defend e5 with a knight.',
+      'The bishop eyes f7.',
+      'Black points at f2.',
+      'Prepare d4 with a pawn behind it.',
+      'Attack e4 before White settles in.',
+      'Open the centre with tempo on the bishop.',
+    ],
+  },
+  {
+    title: "Queen's Gambit",
+    moves: 'd4 d5 c4 e6 Nc3 Nf6 Bg5',
+    notes: [
+      'Take space with a protected pawn.',
+      'Stop e4 for now.',
+      'Offer a wing pawn to distract the centre pawn.',
+      'Hold d5. The light bishop must wait.',
+      'Add pressure to d5.',
+      'Bring another defender to d5.',
+      'Pin the knight to the queen.',
+    ],
+  },
+  {
+    title: 'Caro-Kann',
+    moves: 'e4 c6 d4 d5 e5 Bf5 Nf3 e6',
+    notes: [
+      'Claim the centre.',
+      'Prepare d5.',
+      'Two pawns take space.',
+      'Challenge e4.',
+      'Push past and control d6 and f6.',
+      'Develop the bishop before closing its door.',
+      'Reinforce d4 and e5.',
+      'Secure d5. The bishop is already outside.',
+    ],
+  },
+  {
+    title: 'French Defence',
+    moves: 'e4 e6 d4 d5 e5 c5 c3 Nc6',
+    notes: [
+      'Claim the centre.',
+      'Prepare d5.',
+      'Take the space on offer.',
+      'Challenge e4.',
+      'Close the centre and gain space.',
+      'Strike at the base on d4.',
+      'Support d4 with another pawn.',
+      'Increase the pressure on d4.',
+    ],
+  },
+]
+
 export const puzzles = [
   'f3 e5 g4',
   'e4 e5 Bc4 Nc6 Qh5 Nf6',
@@ -49,6 +111,7 @@ export const puzzles = [
   'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nd7 Qe2 Ngf6',
   'e4 e5 Nf3 Nc6 Bc4 Nd4 Nxe5 Qg5 Nxf7 Qxg2 Rf1 Qxe4+ Be2',
   'e4 e5 Nf3 Nc6 Bc4 d6 Nc3 Bg4 Nxe5 Bxd1 Bxf7+ Ke7',
+  ...positions,
 ]
 
 function playLine(g: Game, line: string[]) {
@@ -131,16 +194,29 @@ export class Study {
   kind: 'Review' | 'Variation' | 'Sicilian' | 'Puzzle'
   record: Game
   start = 0
+  lesson = lessonsByOpening[0]
+  mateInTwo = false
+  // A private rehearsal uses a checked continuation from the player's own game.
+  exercise?: { title: string; line: string[]; ply: number }
   mate?: ReturnType<typeof mateInOne>
 
   constructor(kind: Study['kind'], current: Game, n = 0, variation?: string[]) {
     this.kind = kind
     const g = (this.record = kind === 'Variation' || kind === 'Review' ? copyBoard(current) : new Game())
     g.mode = '2P'
-    if (kind === 'Sicilian') playLine(g, 'e4 c5 Nf3 d6 d4 cxd4 Nxd4'.split(' '))
+    if (kind === 'Sicilian') {
+      this.lesson = lessonsByOpening[n % lessonsByOpening.length]
+      playLine(g, this.lesson.moves.split(' '))
+    }
     if (kind === 'Puzzle') {
       if (n < 0) this.record = copyBoard(current)
-      else playLine(g, puzzles[n % puzzles.length].split(' '))
+      else {
+        const setup = puzzles[n % puzzles.length]
+        this.mateInTwo = setup.startsWith('2:')
+        if (setup.includes('/')) {
+          if (!restoreBoard(g, { fen: setup.replace(/^2:/, ''), moves: [] })) throw new Error('Invalid puzzle')
+        } else playLine(g, setup.split(' '))
+      }
     }
     if (kind === 'Variation') {
       this.start = g.history.length
@@ -175,11 +251,13 @@ export class Study {
 
   get caption() {
     const side = this.game.pos.turn === 'white' ? 'White' : 'Black'
+    if (this.exercise) return this.solved ? 'Line complete.' : side + ' to play. ' + this.exercise.title
+    if (this.mateInTwo && !this.solved && !this.game.history.length) return side + ' to play. Find mate in two.'
     if (this.kind === 'Puzzle')
       return this.solved ? 'Checkmate. Long live the king. Briefly.' : side + ' to play. Find mate in one.'
     const result = this.game.result()
     if (result) return result.title + '. ' + result.detail + '.'
-    if (this.kind === 'Sicilian' && this.index > 0) return lessons[this.index - 1]
+    if (this.kind === 'Sicilian' && this.index > 0) return this.lesson.notes[this.index - 1]
     if (this.mate) return side + ' has mate in one. ' + this.mate.san
     if (!this.index) return side + ' to move.'
     const score = balance(this.game, false)
@@ -187,6 +265,7 @@ export class Study {
     return side + ' to move. Static balance ' + mark + '.'
   }
   get solved() {
+    if (this.exercise) return this.exercise.ply === this.exercise.line.length
     return this.game.pos.isCheckmate()
   }
 }

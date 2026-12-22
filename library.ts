@@ -1,4 +1,4 @@
-import { defaultGame, extend, makePgn, parsePgn, setStartingPosition, type PgnNodeData } from 'chessops/pgn'
+import { type Node, defaultGame, extend, makePgn, parsePgn, setStartingPosition, type PgnNodeData } from 'chessops/pgn'
 import { parseSan } from 'chessops/san'
 import { INITIAL_FEN } from 'chessops/fen'
 import { captureBoard, restoreBoard } from './recovery.ts'
@@ -16,6 +16,11 @@ export type Entry = {
   star: boolean
   note?: string
   ply?: number
+  exercise?: { ply: number; line: string[] }
+  notes?: Record<number, string>
+  // A validated PGN move tree preserves nested alternatives and annotation
+  // glyphs. Plain games need only their compact UCI sequence.
+  variations?: string
 }
 
 export function resultCode(game: Game) {
@@ -92,10 +97,75 @@ function validDate(s: string) {
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === s
 }
 
+export function notesFor(item: Entry): Record<number, string> {
+  return { ...(item.note && item.ply !== undefined ? { [item.ply]: item.note } : {}), ...item.notes }
+}
+
+function legalTree(root: Node<PgnNodeData>, g: Game) {
+  const pending = [{ node: root, position: g.pos, depth: 0 }]
+  let count = 0,
+    branching = false
+  while (pending.length) {
+    const { node, position, depth } = pending.pop()!
+    if (node.children.length > 1) branching = true
+    for (const child of node.children) {
+      if (++count > 2048 || depth >= 512) return
+      const move = parseSan(position, child.data.san)
+      if (!move || !('from' in move)) return
+      if (child.data.nags?.length || child.data.startingComments?.length || (child.data.comments?.length ?? 0) > 1)
+        branching = true
+      const next = position.clone()
+      next.play(move)
+      pending.push({ node: child, position: next, depth: depth + 1 })
+    }
+  }
+  return { branching }
+}
+
+function treeFor(item: Entry, game: Game) {
+  const record = defaultGame<PgnNodeData>()
+  if (item.variations) {
+    const saved = parsePgn(item.variations)[0]
+    if (saved) record.moves = saved.moves
+  }
+  if (!record.moves.children.length)
+    extend(
+      record.moves,
+      game.history.map(({ san }) => ({ san }))
+    )
+  return record
+}
+
+export function alternatives(item: Entry, index: number) {
+  if (!item.variations) return []
+  let node = parsePgn(item.variations)[0]?.moves
+  for (let i = 0; i < index && node; i++) node = node.children[0]
+  return node?.children.slice(1).map((c) => [c.data.san, ...Array.from(c.mainline(), (m) => m.san)]) ?? []
+}
+
+export function saveVariation(item: Entry, index: number, line: string[]): Entry | undefined {
+  const game = loadGame(item)
+  if (!game || index < 0 || index >= game.history.length || !line.length) return
+  const record = treeFor(item, game)
+  let node = record.moves
+  for (let i = 0; i < index; i++) node = node.children[0]
+  if (node.children.some((c) => c.data.san === line[0])) return
+  extend(
+    node,
+    line.map((san) => ({ san }))
+  )
+  const start = new Game()
+  start.pos = game.history[0].pos
+  if (!legalTree(record.moves, start)) return
+  setStartingPosition(record.headers, start.pos)
+  const variations = makePgn(record)
+  if (variations.length <= 200000) return { ...item, variations }
+}
+
 export function exportPGN(item: Entry) {
   const g = loadGame(item)
   if (!g) throw new Error('Invalid game')
-  const record = defaultGame<PgnNodeData>()
+  const record = treeFor(item, g)
   const h = record.headers
   h.set('Event', 'ChessDuel 64')
   h.set('White', clean(item.white))
@@ -105,14 +175,15 @@ export function exportPGN(item: Entry) {
   if (item.whiteElo && elo(item.whiteElo)) h.set('WhiteElo', item.whiteElo)
   if (item.blackElo && elo(item.blackElo)) h.set('BlackElo', item.blackElo)
   setStartingPosition(h, g.history[0]?.pos ?? g.pos)
-  if (item.note && item.ply === 0) record.comments = [clean(item.note)]
-  extend(
-    record.moves,
-    g.history.map(({ san }, i) => ({
-      san,
-      comments: item.note && i + 1 === item.ply ? [clean(item.note)] : undefined,
-    }))
-  )
+  const notes = notesFor(item)
+  if (notes[0]) record.comments = [clean(notes[0])]
+  let ply = 0
+  for (const move of record.moves.mainline()) {
+    const note = notes[++ply]
+    if (note && clean(move.comments?.[0] ?? '') !== note)
+      move.comments = [clean(note), ...(move.comments?.slice(1) ?? [])]
+    else if (!note) move.comments = undefined
+  }
   return makePgn(record)
 }
 
@@ -123,16 +194,14 @@ export function importPGN(text: string): Entry | undefined {
   const g = new Game()
   g.mode = '2P'
   if (!restoreBoard(g, { fen: parsed.headers.get('FEN') ?? INITIAL_FEN, moves: [] })) return
-  // The library has one bookmark per game. Keep the first main-line note.
-  let note = clean(parsed.comments?.[0] ?? '')
-  let ply = 0
+  const tree = legalTree(parsed.moves, g)
+  if (!tree) return
+  const notes: Record<number, string> = {}
+  if (parsed.comments?.length) notes[0] = clean(parsed.comments[0])
   for (const node of parsed.moves.mainline()) {
     const move = parseSan(g.pos, node.san)
     if (g.history.length >= 512 || !move || !('from' in move) || !g.play(move, true)) return
-    if (!note && node.comments?.length) {
-      note = clean(node.comments[0])
-      ply = g.history.length
-    }
+    if (node.comments?.length) notes[g.history.length] = clean(node.comments[0])
   }
   if (!g.history.length) return
   const item = entry(g)
@@ -145,7 +214,10 @@ export function importPGN(text: string): Entry | undefined {
   if (blackElo) item.blackElo = blackElo
   const date = tag('Date').replaceAll('.', '-')
   if (validDate(date)) item.date = date
-  if (note) Object.assign(item, { note, ply })
+  if (tree.branching) item.variations = makePgn(parsed)
+  const keys = Object.keys(notes)
+  if (keys.length) Object.assign(item, { note: notes[+keys[0]], ply: +keys[0] })
+  if (keys.length > 1) item.notes = notes
   const score = parsed.headers.get('Result')
   if (item.score === '*' && score && ['1-0', '0-1', '1/2-1/2'].includes(score)) item.score = score
   return item
@@ -192,6 +264,25 @@ export function readEntries(data: unknown): Entry[] {
         ['1-0', '0-1', '1/2-1/2', '*'].includes(e.score) &&
         (e.note === undefined || (typeof e.note === 'string' && e.note.length <= 100)) &&
         restoreBoard(new Game(), e.board) &&
+        (e.exercise === undefined ||
+          (e.exercise &&
+            Number.isInteger(e.exercise.ply) &&
+            e.exercise.ply >= 0 &&
+            e.exercise.ply < e.board.moves.length &&
+            Array.isArray(e.exercise.line) &&
+            e.exercise.line.length <= 6 &&
+            e.exercise.line.every((m: unknown) => typeof m === 'string' && m.length <= 12))) &&
+        (e.notes === undefined ||
+          (e.notes &&
+            typeof e.notes === 'object' &&
+            !Array.isArray(e.notes) &&
+            Object.entries(e.notes).every(
+              ([k, v]) =>
+                /^(0|[1-9]\d*)$/.test(k) && +k <= e.board.moves.length && typeof v === 'string' && v.length <= 100
+            ))) &&
+        (e.variations === undefined ||
+          (typeof e.variations === 'string' &&
+            sameBoard(e.board, importPGN(e.variations)?.board ?? { fen: '', moves: [] }))) &&
         (e.ply === undefined || (Number.isInteger(e.ply) && e.ply >= 0 && e.ply <= e.board.moves.length))
     )
 }

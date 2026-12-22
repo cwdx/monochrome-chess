@@ -23,6 +23,12 @@ export function fitImage(view: Extent, frame: Extent): Region {
 export const rowHeight = 16
 export function arrange(view: Extent, flat: boolean, open: boolean): Layout {
   const aspect = view.width / Math.max(1, view.height)
+  // Compact Macs have 342 physical scanlines. Keep the pixel pitch native
+  // from the original 512-wide screen up through small landscape windows.
+  if (!open && view.width >= 512 && view.width < W && view.height >= 342 && view.height < H) {
+    const board = { width: 2 * Math.floor(view.width / 2), height: 2 * Math.floor(view.height / 2) }
+    return { ...board, board, scale: 1 }
+  }
   const minimum = flat ? framedWidth : W
   const side = open && aspect >= (flat ? 1.08 : 1.3)
   const minWidth = minimum + (side ? 300 : 0)
@@ -88,7 +94,11 @@ export function paired(view: Extent, open: boolean): Layout {
   const commonHeight = Math.max(minCourt, Math.min(644, even(shared)))
   const minimum = across ? W + commonHeight - trim + sidebar : W
   const minHeight = (across ? commonHeight : minCourt + (largeControls ? 544 : H)) + below
-  const height = Math.min(maxExtent, Math.ceil(Math.max(minHeight, minimum / aspect) / rowHeight) * rowHeight)
+  // On a nearly square foldable, two compact boards place a small flat
+  // diagram beneath a much wider court. Allow the diagram to fill its
+  // 76-pixel cells before adding another strip of empty castle scenery.
+  const balanced = !across && view.width >= 600 ? H + 656 + below : 0
+  const height = Math.min(maxExtent, Math.ceil(Math.max(minHeight, balanced, minimum / aspect) / rowHeight) * rowHeight)
   let width = Math.min(maxExtent, Math.max(minimum, even(height * aspect)))
   while (width < maxExtent && (width / height) * height > width) width += 2
 
@@ -102,7 +112,7 @@ export function paired(view: Extent, open: boolean): Layout {
   } else {
     // Give most spare rows to the flat board until it fills the width.
     // The court also gains height so its back ranks stay easy to tap.
-    const diagram = Math.min(width + trim, 656, available - minCourt, even(H + 0.72 * (available - 2 * H)))
+    const diagram = Math.min(width + trim, 656, available - minCourt, balanced ? 656 : even(H + 0.72 * (available - 2 * H)))
     courtHeight = Math.min(644, available - diagram)
     second = { x: 0, y: courtHeight, width, height: diagram }
   }

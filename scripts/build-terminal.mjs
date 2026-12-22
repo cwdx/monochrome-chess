@@ -6,6 +6,16 @@ import { build } from 'vite'
 // environment substitutions or public assets. Keep the real terminal's env.
 const { output } = await build({
   configFile: false,
+  define: {
+    __STOCKFISH__: JSON.stringify(
+      Object.fromEntries(
+        ['js', 'wasm'].map((ext) => [
+          ext,
+          readFileSync('node_modules/stockfish/bin/stockfish-19-lite-single.' + ext, 'base64'),
+        ])
+      )
+    ),
+  },
   envDir: false,
   ssr: { noExternal: true },
   build: {
@@ -24,13 +34,18 @@ if (!cli || !notices || output.length !== 2 || ![...cli.imports, ...cli.dynamicI
 const path = 'bin/chessduel64.mjs'
 const licenses = readFileSync('LICENSE', 'utf8') + '\n' + notices.source
 mkdirSync('bin', { recursive: true })
-writeFileSync(path, `#!/usr/bin/env node
+writeFileSync(
+  path,
+  `#!/usr/bin/env node
 // ChessDuel 64 · GPL-3.0-or-later
+// Stockfish.js 19 Lite © Chess.com, LLC, distributed under GPLv3
+// Corresponding source https://github.com/nmrugg/stockfish.js/tree/v19.0.2
 // Source and build instructions at https://github.com/cwdx/monochrome-chess
 ${cli.code}
 /*!
 ${licenses.replaceAll('*/', '* /')}
 */
-`)
+`
+)
 chmodSync(path, 0o755)
 console.log('Built ' + path)

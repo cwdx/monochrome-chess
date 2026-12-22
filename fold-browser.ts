@@ -227,6 +227,7 @@ try {
       }
       await play('e2', true)
       await resize(768, 919, true)
+      await resize(512, 342, true)
       await resize(942, 756, true)
       await play('e4')
       assert.equal(g.history.at(-1)?.san, 'e4')

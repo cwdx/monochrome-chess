@@ -4,6 +4,15 @@ import { makeFen, parseFen } from 'chessops/fen'
 import { parseSan } from 'chessops/san'
 import type { Color, NormalMove, Square } from 'chessops/types'
 import { makeUci, parseUci, squareRank } from 'chessops/util'
+import {
+  halfMoves,
+  parseHistory,
+  parseStored,
+  Rivals,
+  ScoreRequest,
+  type PastGame,
+  type StoredGame,
+} from './fics-history.ts'
 import { Game, promotes, promotions } from './game.ts'
 import {
   category,
@@ -29,7 +38,7 @@ export type Offer = {
   rating?: string
   rated?: boolean
 }
-type Invite = { id: number; name: string; control: BlitzControl }
+type Invite = { id: number; name: string; control: BlitzControl; rated: boolean }
 
 export function parseStyle12(line: string) {
   const f = line.trim().split(/\s+/)
@@ -114,11 +123,139 @@ export class FicsGame extends Game {
   get matchRated() {
     return this.match?.rated
   }
+  get rematchLabel() {
+    if (!this.side || this.interrupted || !isBlitzControl(this.matchControl)) return
+    return this.matchRated && this.registered ? 'Rated rematch' : 'Unrated rematch'
+  }
   get matchType() {
     return this.match?.category
   }
   id?: number
   side?: Color
+  rivals = new Rivals()
+  get account() {
+    return this.registered && this.guest ? this.guest : 'Guest'
+  }
+
+  get opponents() {
+    return this.rivals.list(this.account)
+  }
+
+  favourite(name: string) {
+    return !!this.rivals.get(this.account, name)?.star
+  }
+
+  // Ask for history only on explicit request. Parse public orthodox
+  // results for the selected player, ignoring private games and chat.
+  player?: string
+  past: PastGame[] = []
+  private historyRows = 0
+  private historyPending = false
+  showPlayer(name: string) {
+    if (!handle.test(name)) return
+    this.player = name
+    this.past = []
+    this.historyRows = 0
+    this.historyPending = this.phase !== 'offline' && this.phase !== 'connecting'
+    if (this.historyPending) this.send('history ' + name)
+  }
+
+  stored: StoredGame[] = []
+  private storedRows = 0
+  private storedPending = false
+  loadStored() {
+    if (!this.registered || this.watchingPending || !['idle', 'ended'].includes(this.phase)) return false
+    this.stored = []
+    this.storedPending = true
+    this.storedRows = 0
+    // refresh requests the current board without issuing any challenge.
+    this.send('refresh')
+    this.send('stored')
+    return true
+  }
+
+  resumeStored(game: StoredGame) {
+    if (!this.registered || !this.stored.includes(game) || !game.online || !handle.test(game.opponent)) return false
+    // Bare "resume" can challenge every online opponent. Always target
+    // the single handle the server confirmed and the player selected.
+    const sent = this.find(
+      isBlitzControl(game.control) ? game.control : this.control,
+      'invite',
+      'Resuming with ' + game.opponent + '…',
+      'resume ' + game.opponent
+    )
+    if (sent) this.rated = game.rated
+    return sent
+  }
+
+  private readLists(line: string) {
+    if (this.storedPending) {
+      const m = /^Stored games of (\w+):$/i.exec(line)
+      if (m) this.storedRows = m[1].toLowerCase() === this.guest?.toLowerCase() ? 100 : 0
+      else if (this.storedRows > 0) {
+        this.storedRows--
+        const item = parseStored(line)
+        if (item && !this.stored.some((r) => r.opponent === item.opponent)) this.stored.push(item)
+        if (!this.storedRows || (!item && this.stored.length && !line)) this.storedPending = false
+      }
+    }
+    if (!this.historyPending) return
+    const m = /^History (?:for|of) (\w+)(?:\([A-Z*]+\))*:?$/i.exec(line)
+    if (m) this.historyRows = m[1].toLowerCase() === this.player?.toLowerCase() ? 24 : 0
+    else if (this.historyRows > 0) {
+      this.historyRows--
+      const row = parseHistory(line)
+      if (row) this.past.push(row)
+      if (!this.historyRows || this.past.length >= 10 || (!line && this.past.length)) this.historyPending = false
+    }
+  }
+
+  private scoreRequest?: ScoreRequest
+  private pausedAt?: number
+  get partial() {
+    return halfMoves(this.pos) !== this.history.length
+  }
+  get watchIndex() {
+    return this.pausedAt === undefined ? this.history.length : this.pausedAt - halfMoves(this.pos) + this.history.length
+  }
+  get paused() {
+    return this.phase === 'watching' && this.pausedAt !== undefined
+  }
+
+  // Only the presentation rewinds. The game, clocks, score, FICS parser
+  // and coaching lock always follow the authoritative position.
+  get rewound(): FicsGame | undefined {
+    if (!this.paused) return
+    const at = this.watchIndex
+    if (!this.history[at]) return
+    const board: FicsGame = Object.create(this)
+    board.history = this.history.slice(0, at)
+    board.pos = this.history[at].pos
+    return board
+  }
+
+  jump(index: number) {
+    if (this.phase !== 'watching' || !Number.isInteger(index)) return
+    const behind = Math.max(0, this.history.length - Math.max(0, index))
+    this.pausedAt = behind ? halfMoves(this.pos) - behind : undefined
+  }
+
+  get watchStatus() {
+    if (this.paused) {
+      const n = halfMoves(this.snapshot!.pos) - this.pausedAt!
+      return n + (n === 1 ? ' ply' : ' plies') + ' behind · Esc for Live'
+    }
+    return this.partial ? 'Live · partial record' : 'Live · full record'
+  }
+
+  private requestScore(s: Snapshot) {
+    this.pausedAt = this.scoreRequest = undefined
+    if (halfMoves(s.pos) > 0 && halfMoves(s.pos) <= 1024) {
+      this.scoreRequest = new ScoreRequest(s.id, s.pos)
+      this.send('moves ' + s.id)
+    }
+  }
+
   private ads = new Map<number, Offer>()
   private queued?: { control: BlitzControl; name?: string }
   private search?: 'post' | 'reply' | 'invite' | 'accept'
@@ -140,6 +277,9 @@ export class FicsGame extends Game {
   }
   get challengeControl() {
     return this.invite?.control
+  }
+  get challengeRated() {
+    return this.invite?.rated
   }
   get drawOffered() {
     return this.drawId !== undefined
@@ -163,6 +303,7 @@ export class FicsGame extends Game {
   reconnect = () => {}
 
   override status() {
+    if (this.paused) return 'Watching. ' + this.watchStatus
     return this.phase === 'playing'
       ? this.pending
         ? 'Confirming move…'
@@ -247,6 +388,10 @@ export class FicsGame extends Game {
   }
 
   private clearAccount() {
+    this.storedPending = this.historyPending = false
+    this.stored = []
+    this.past = []
+    this.player = undefined
     this.registered = this.rated = this.profileRequested = false
     this.myRatings = []
     this.profileRows = 0
@@ -382,6 +527,9 @@ export class FicsGame extends Game {
     this.watchRequested = false
     this.observing = this.watchList = undefined
     this.nextMatch = undefined
+    this.scoreRequest = this.pausedAt = undefined
+    this.storedPending = false
+    this.stored = []
   }
 
   disconnect() {
@@ -456,18 +604,24 @@ export class FicsGame extends Game {
       this.message = 'This is your own invitation.'
       return false
     }
-    return this.find(
+    const sent = this.find(
       control,
       'invite',
       'Waiting for ' + name + '…',
       'match ' + name + ' ' + control.replace('+', ' ') + ' unrated'
     )
+    if (sent) this.rated = false
+    return sent
   }
 
   answerChallenge(accept: boolean) {
     const offer = this.invite
     if (!offer) return false
-    if (accept) return this.find(offer.control, 'accept', 'Joining ' + offer.name + '…', 'accept ' + offer.id)
+    if (accept) {
+      const sent = this.find(offer.control, 'accept', 'Joining ' + offer.name + '…', 'accept ' + offer.id)
+      if (sent) this.rated = offer.rated
+      return sent
+    }
     this.invite = undefined
     this.send('decline ' + offer.id)
     return true
@@ -476,14 +630,18 @@ export class FicsGame extends Game {
   rematch() {
     const opponent = this.side === 'white' ? this.black : this.white
     if (!opponent || !this.side || this.phase !== 'ended' || this.interrupted) return false
-    if (this.invite?.name === opponent && this.invite.control === this.control) return this.answerChallenge(true)
+    if (!isBlitzControl(this.matchControl) || !handle.test(opponent)) return false
+    const rated = this.registered && this.matchRated === true
+    if (this.invite?.name === opponent && this.invite.control === this.matchControl && this.invite.rated === rated)
+      return this.answerChallenge(true)
+    this.rated = rated
     // Guests need not have a server history. Target the confirmed opponent.
     const color = this.side === 'white' ? 'black' : 'white'
     return this.find(
-      this.control,
+      this.matchControl,
       'invite',
       'Rematch with ' + opponent + '…',
-      'match ' + opponent + ' ' + this.control.replace('+', ' ') + ' unrated ' + color
+      'match ' + opponent + ' ' + this.matchControl.replace('+', ' ') + (rated ? ' rated ' : ' unrated ') + color
     )
   }
 
@@ -535,7 +693,7 @@ export class FicsGame extends Game {
 
   watch(game: WatchGame) {
     if (
-      !this.watchList?.includes(game) ||
+      (!this.watchList?.includes(game) && this.rivals.lastWatch !== game) ||
       this.seeking ||
       this.observing ||
       (this.phase !== 'idle' && this.phase !== 'ended')
@@ -549,8 +707,21 @@ export class FicsGame extends Game {
     return true
   }
 
+  rewatch() {
+    const game = this.rivals.lastWatch
+    if (!game) return false
+    const listed = this.watchList?.find((row) => row.id === game.id)
+    if (listed && (listed.white !== game.white || listed.black !== game.black)) {
+      this.rivals.remember()
+      this.message = 'That game ended.'
+      return false
+    }
+    return this.watch(listed ?? game)
+  }
+
   stopWatching() {
     if (!this.observing) return
+    this.scoreRequest = this.pausedAt = undefined
     this.send('unobserve ' + this.observing.id)
     this.observing = undefined
     this.nextMatch = undefined
@@ -592,12 +763,14 @@ export class FicsGame extends Game {
       if (this.phase === 'playing' && name === (this.side === 'white' ? this.black : this.white)) this.drawId = +id
     } else if (!this.invite && !this.observing && (this.phase === 'idle' || this.phase === 'ended')) {
       const request =
-        /^(\w+)\s+\([0-9+EP -]+\)\s+(?:\[(?:white|black)\]\s+)?(\w+)\s+\([0-9+EP -]+\)\s+unrated (?:blitz|lightning) (\d+) (\d+)$/.exec(
+        /^(\w+)\s+\([0-9+EP -]+\)\s+(?:\[(?:white|black)\]\s+)?(\w+)\s+\([0-9+EP -]+\)\s+(rated|unrated) (?:blitz|lightning) (\d+) (\d+)$/.exec(
           params
         )
       if (!request || request[1] !== name || !isFicsHandle(name) || request[2] !== this.guest) return
-      const clock = request[3] + '+' + request[4]
-      if (isBlitzControl(clock)) this.invite = { id: +id, name, control: clock }
+      const rated = request[3] === 'rated'
+      if (rated && !this.registered) return
+      const clock = request[4] + '+' + request[5]
+      if (isBlitzControl(clock)) this.invite = { id: +id, name, control: clock, rated }
     }
   }
 
@@ -616,7 +789,7 @@ export class FicsGame extends Game {
     return true
   }
 
-  clocks(now = performance.now()) {
+  override clocks(now = performance.now()) {
     if (!this.snapshot || (this.phase !== 'playing' && this.phase !== 'watching')) return
     const s = this.snapshot
     const elapsed = s.ticking ? Math.max(0, now - this.received) / 1000 : 0
@@ -626,9 +799,9 @@ export class FicsGame extends Game {
       n = Math.max(0, Math.ceil(n))
       return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0')
     }
-    const white = time(s.whiteTime - (this.pos.turn === 'white' ? elapsed : 0))
-    const black = time(s.blackTime - (this.pos.turn === 'black' ? elapsed : 0))
-    return { white, black, ticking: s.ticking, turn: this.pos.turn }
+    const white = time(s.whiteTime - (s.pos.turn === 'white' ? elapsed : 0))
+    const black = time(s.blackTime - (s.pos.turn === 'black' ? elapsed : 0))
+    return { white, black, ticking: s.ticking, turn: s.pos.turn }
   }
 
   receive(line: string) {
@@ -675,7 +848,9 @@ export class FicsGame extends Game {
     this.match = {
       control,
       category: type,
-      rated: info?.rated ?? (!this.registered && !watching ? false : this.reply?.rated),
+      rated:
+        info?.rated ??
+        (!this.registered && !watching ? false : (this.reply?.rated ?? (this.search ? this.rated : undefined))),
       whiteRating: info?.whiteRating ?? playerRating(s.white),
       blackRating: info?.blackRating ?? playerRating(s.black),
     }
@@ -685,6 +860,15 @@ export class FicsGame extends Game {
   private parse(line: string) {
     if (line.startsWith('<s')) return this.seekUpdate(line)
     if (line.startsWith('<p')) return this.pendingOffer(line)
+    if (this.storedPending || this.historyPending) this.readLists(line)
+    if (this.scoreRequest) {
+      const score = this.scoreRequest.read(line)
+      if (score !== undefined) {
+        this.scoreRequest = undefined
+        if (score && score.length + this.history.length === halfMoves(this.pos))
+          this.history = [...score, ...this.history]
+      }
+    }
     if (this.profileRequested) this.readProfile(line)
     const info = parseMatchInfo(line)
     if (info) {
@@ -702,6 +886,7 @@ export class FicsGame extends Game {
       if (watching) {
         if (!this.observing || this.observing.id !== s.id) return
         if (this.observing.white !== s.white || this.observing.black !== s.black) {
+          if (this.rivals.lastWatch?.id === s.id) this.rivals.remember()
           this.stopWatching()
           this.message = 'That game ended.'
           return
@@ -717,6 +902,7 @@ export class FicsGame extends Game {
       const changed = makeFen(this.pos.toSetup()) !== makeFen(s.pos.toSetup())
       if (initial) {
         this.setMatch(s, header ?? (watching ? this.observing : undefined))
+        if (watching && this.observing) this.rivals.remember(this.observing)
         this.nextMatch = undefined
         if (!watching) this.clearRequests()
         this.reset()
@@ -743,6 +929,7 @@ export class FicsGame extends Game {
           this.clearInput()
         }
         this.pos = s.pos
+        if (!last && (watching || this.registered)) this.requestScore(s)
       }
       this.snapshot = s
       this.received = performance.now()
@@ -752,6 +939,7 @@ export class FicsGame extends Game {
     }
     const result = /^\{Game (\d+) \([^)]+\)\s*([^}]*)\}\s+(1-0|0-1|1\/2-1\/2|\*)$/.exec(line)
     if (result && +result[1] === this.id && (this.phase === 'playing' || this.phase === 'watching')) {
+      if (this.phase === 'watching') this.rivals.remember()
       this.clearRequests()
       this.phase = 'ended'
       this.pending = false
@@ -785,6 +973,7 @@ export class FicsGame extends Game {
       this.watchingPending &&
       /^(?:No such game|There is no game|That game is private|You cannot observe|Game .*does not exist)/i.test(line)
     ) {
+      if (this.rivals.lastWatch?.id === this.observing?.id) this.rivals.remember()
       this.observing = undefined
       this.nextMatch = undefined
       this.message = 'That game is unavailable.'
@@ -807,7 +996,7 @@ export class FicsGame extends Game {
 export function bindSender(game: FicsGame, send: (line: string) => void, redraw: () => void) {
   let timer: ReturnType<typeof setTimeout> | undefined
   game.send = (line: string) => {
-    if (/^(seek|match|play|accept|observe) /.test(line) && (game.seeking || game.watchingPending)) {
+    if (/^(seek|match|resume|play|accept|observe) /.test(line) && (game.seeking || game.watchingPending)) {
       clearTimeout(timer)
       timer = setTimeout(
         () => {

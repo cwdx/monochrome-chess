@@ -1,14 +1,15 @@
 import { Surface, K, P, LIGHT, TWILL } from './ink.ts'
-import { W, H, project } from './projection.ts'
+import { W, H, courtScale, project } from './projection.ts'
 
 // A narrow plinth below courses of dressed stone. The light pavements
 // and stepped moulding keep the strongest blacks on the figures and board.
 function wall(s: Surface) {
   const W = s.width
   s.bits.fill(P)
-  for (let y = 28; y < 79; y += 13) s.rect(0, y, W, 1, K)
-  s.rect(0, 80, W, 1, K)
-  s.rect(0, 83, W, 1, K)
+  const base = Math.round(80 * courtScale(s))
+  for (let y = base - 13; y > 20; y -= 13) s.rect(0, y, W, 1, K)
+  s.rect(0, base, W, 1, K)
+  s.rect(0, base + 3, W, 1, K)
 }
 
 function floor(s: Surface, u: number, v: number, span: number, c: number) {

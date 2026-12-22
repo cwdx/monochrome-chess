@@ -43,6 +43,7 @@ export type PanelState = AudioSettings & {
   canAsk?: boolean
   details?: boolean
   front?: boolean
+  windowTools?: boolean
   record?: Game['history']
   ply?: number
   locked?: boolean
@@ -114,6 +115,7 @@ export const stages: Record<string, string> = {
 
 export class Panel extends Surface {
   hits: { x: number; y: number; w: number; h: number; id: string }[] = []
+  titleWidth = 0
   pages = 1
   constructor(width = W, height = minDeskHeight) {
     super(width, height)
@@ -193,8 +195,9 @@ export class Panel extends Surface {
     const more = this.pages > 1
     const audio = state.native ? 0 : 110
     const bar = w - audio - (more ? 61 : 0)
+    this.titleWidth = bar
     const context = 'The Vizier' + (state.context ? '  ·  ' + state.context : '')
-    titleBar(this, 0, 0, bar, width(context) < bar - 54 ? context : 'The Vizier', true, state.front !== false)
+    titleBar(this, 0, 0, bar, width(context) < bar - 54 ? context : bar < 118 ? 'Vizier' : 'The Vizier', true, state.front !== false)
     if (state.front !== false) hit(0, 0, 30, 22, 'close')
     if (state.pressed === 'close') this.rect(11, 7, 8, 8)
     const accessory = (x: number, span: number, name: string, id: string) => {
@@ -359,6 +362,6 @@ export class Panel extends Surface {
     this.rect(1, field.y, w - 2, field.height - 1, P)
     this.rect(5, field.y + 3, end - 6, 26, K)
     this.editor(state, end, now)
-    push(end, field.y, w - end, state.busy && !state.draft ? 'Stop' : 'Send', 'send', false, state.focus < 0)
+    push(end, field.y, w - end - (state.windowTools ? 15 : 0), state.busy && !state.draft ? 'Stop' : 'Send', 'send', false, state.focus < 0)
   }
 }

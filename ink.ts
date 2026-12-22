@@ -30,6 +30,16 @@ export class Surface {
     }
   }
 
+  // Window menus can cross the edge of an undocked desk.
+  overlayInto(out: Uint8Array, stride: number) {
+    const pixels = new Uint32Array(out.buffer, out.byteOffset, out.byteLength / 4)
+    for (let row = 0, i = 0; row < this.height; row++)
+      for (let col = 0; col < this.width; col++, i++) {
+        const bit = this.bits[i]
+        if (bit !== CLEAR) pixels[row * stride + col] = bit ? 0xffffffff : 0xff000000
+      }
+  }
+
   // On a small screen the controls use twice the pixel pitch of the
   // perspective board. Keep their edges hard and their cutouts transparent.
   doubleInto(out: Uint8Array, stride: number, x = 0, y = 0) {

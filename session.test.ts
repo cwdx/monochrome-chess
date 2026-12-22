@@ -145,7 +145,7 @@ test('a study saves one annotated record, exports the latest note and keeps vari
   review.go(2)
   assert.deepEqual(entry(review.record), original)
   table.annotation(review.record, review.index, '  Keep the bishop.  ')
-  const revised = { ...original, ply: 2, note: 'Keep the bishop.' }
+  const revised = { ...original, ply: 2, note: 'Keep the bishop.', notes: { 2: 'Keep the bishop.', 3: 'Watch e5.' } }
   assert.deepEqual(posts, [{ type: 'save-library', entries: [revised] }])
   assert.deepEqual(table.itemFor(loaded), revised)
   assert.deepEqual(importPGN(exportPGN(table.itemFor(review.record))), { ...revised, star: false })

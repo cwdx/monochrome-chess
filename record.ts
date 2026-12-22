@@ -1,6 +1,6 @@
 import { label, mono, width } from './font.ts'
 import { Surface, K, P, LIGHT, MID } from './ink.ts'
-import { button, titleBar } from './mac.ts'
+import { button, hitControl, titleBar } from './mac.ts'
 import { landscape } from './landscape.ts'
 import { stamp } from './staunton.ts'
 import type { Game } from './game.ts'
@@ -29,8 +29,10 @@ export class RecordPanel extends Surface {
     return !!this.down
   }
 
-  constructor(width: number, height: number) {
+  private touch: number
+  constructor(width: number, height: number, touch = 0) {
     super(width, height)
+    this.touch = touch
     if (width < 340 || height < 315) return
     this.margin = Math.min(110, (width - 240) >> 1)
     this.bits.fill(P)
@@ -39,7 +41,7 @@ export class RecordPanel extends Surface {
   }
 
   pointer(x: number, y: number, action: string) {
-    const hit = this.buttons.find((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)?.key
+    const hit = hitControl(this.buttons, x, y, this.touch)?.key
     if (action === 'press') this.down = hit
     this.hover = hit
     if (action !== 'release') return
@@ -83,7 +85,7 @@ export class RecordPanel extends Surface {
     const match = live?.white && live.black && ['playing', 'watching', 'ended'].includes(live.phase) ? live : undefined
     const details = match
       ? [
-          match.phase === 'watching' ? 'Watching' : '',
+          match.phase === 'watching' ? (match.paused ? 'Paused' : match.partial ? 'Partial' : 'Watching') : '',
           [match.matchType, match.matchControl].filter(Boolean).join(' '),
           match.matchRated === undefined ? '' : match.matchRated ? 'Rated' : 'Unrated',
         ].filter(Boolean)
@@ -127,8 +129,10 @@ export class RecordPanel extends Surface {
       this.rect(w - this.margin - 1, 22, 1, h - 23)
     }
     if (play) {
-      const start = 22 + Math.max(3, (h - 22 - (narrow ? 258 : 232)) >> 1)
-      const tall = h > (narrow ? 290 : 270)
+      const lines = narrow ? 4 : 3
+      const step = Math.min(Math.max(35, this.touch), Math.floor((h - 51) / lines))
+      const tall = h >= 149 + lines * step
+      const start = 22 + Math.max(3, (h - 48 - lines * step - (tall ? 98 : 0)) >> 1)
       let y = start
       if (tall) {
         stamp(this, { role: 'king', color: 'white' }, cx - 30, y + 23)
@@ -150,7 +154,7 @@ export class RecordPanel extends Surface {
           ['Daily Puzzle', 'daily'],
         ]) {
           if (y + 26 <= h) row(y, [[text, key]])
-          y += 33
+          y += step
         }
       } else {
         for (const items of [
@@ -168,10 +172,11 @@ export class RecordPanel extends Surface {
           ],
         ] as [string, string][][]) {
           if (y + 25 <= h) {
-            this.rect(1, y - 4, w - 2, 28, P)
+            const inset = Math.max(1, (w - 302) >> 1)
+            this.rect(inset, y - 4, w - 2 * inset, 28, P)
             row(y, items)
           }
-          y += 35
+          y += step
         }
       }
       return
@@ -239,7 +244,11 @@ export class RecordPanel extends Surface {
       this.rect(1, end, w - 2, h - end - 1, P)
       row(
         end + 5,
-        narrow
+        match?.phase === 'watching'
+          ? narrow
+            ? [[match.paused ? 'Live' : 'Rewind', match.paused ? 'jump-live' : 'rewind']]
+            : [['Back', 'rewind'], ['Next', 'forward'], ['Live', 'jump-live']]
+          : narrow
           ? [[study ? 'Return' : 'The Vizier', study ? 'home' : 'desk']]
           : study
             ? [
@@ -283,7 +292,7 @@ export class RecordPanel extends Surface {
     const moves = source.history
     const offset = moves[0]?.pos.turn === 'black' ? 1 : 0
     const count = Math.ceil((moves.length + offset) / 2)
-    const height = h > 300 ? 25 : 18
+    const height = Math.max(h > 300 ? 25 : 18, Math.min(this.touch, end - top))
     if (this.selected !== g.history.length) {
       this.selected = g.history.length
       this.page = Math.max(0, count - Math.ceil((this.selected + offset) / 2) - 2)
@@ -303,7 +312,7 @@ export class RecordPanel extends Surface {
       const y = top + i * height
       this.rect(left, y + height - 1, span, 1, LIGHT)
       const n = start + i
-      label(this, left + 1, y + 4, n + (moves[0]?.pos.fullmoves ?? 1) + '.')
+      label(this, left + 1, y + ((height - 10) >> 1), n + (moves[0]?.pos.fullmoves ?? 1) + '.')
       for (let j = 0; j < 2; j++) {
         const index = n * 2 + j - offset
         const m = moves[index]
@@ -312,7 +321,7 @@ export class RecordPanel extends Surface {
         const active = g.history.length === index + 1 || (this.down === key && this.hover === key)
         if (active) this.rect(x(j), y, cols - 2, height - 1)
         mono(this, x(j) + 3, y + ((height - 10) >> 1), m.san, active ? P : K)
-        if (!live || live.phase === 'ended') this.buttons.push({ x: x(j), y, w: cols, h: height, key })
+        if (!live || live.phase === 'ended' || live.phase === 'watching') this.buttons.push({ x: x(j), y, w: cols, h: height, key })
       }
     }
   }

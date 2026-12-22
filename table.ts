@@ -1,7 +1,8 @@
 import type { TerminalView } from './terminal-view.ts'
 import type { Game } from './game.ts'
-import { addEntry, entry, findEntry, type Entry, resultCode } from './library.ts'
+import { notesFor, saveVariation, addEntry, entry, findEntry, type Entry, resultCode } from './library.ts'
 import { defaults, type Preferences } from './preferences.ts'
+import { Rivals } from './fics-history.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
 import { appointment, remark } from './vizier.ts'
 
@@ -41,6 +42,7 @@ export class Table {
   private previous?: Game['history'][number]
   private lastGame?: Game
   private saved?: Game['history'][number]
+  rivals = new Rivals()
   private duel?: { opponent: string; games: number; you: number; them: number }
   groom = false
 
@@ -70,7 +72,25 @@ export class Table {
     // Long games store their last 512 moves. Bookmarks are relative to that record.
     const index = ply - (game.history.length - item.board.moves.length)
     if (!Number.isInteger(index) || index < 0 || index > item.board.moves.length) return
-    this.store({ ...item, ply: index, note: note.trim().slice(0, 100) })
+    const notes = notesFor(item)
+    const value = note.trim().slice(0, 100)
+    if (value) notes[index] = value
+    else delete notes[index]
+    const active = value ? index : Number(Object.keys(notes)[0] ?? 0)
+    this.store({ ...item, ply: active, note: notes[active], notes })
+  }
+
+  exercise(game: Game, index: number, line: string[]) {
+    const item = this.itemFor(game)
+    const ply = index - (game.history.length - item.board.moves.length)
+    if (ply >= 0 && ply < item.board.moves.length) this.store({ ...item, exercise: { ply, line } })
+  }
+
+  variation(game: Game, ply: number, line: string[]) {
+    const item = saveVariation(this.itemFor(game), ply, line)
+    if (!item) return false
+    this.store(item)
+    return true
   }
 
   get score() {
@@ -99,20 +119,11 @@ export class Table {
     this.saved = tail
     this.save(game)
     this.groom ||= appointment(game)
+    this.duel = undefined
     if (!(game instanceof FicsGame) || !game.side || resultCode(game) === '*') return
     const opponent = game.side === 'white' ? game.black : game.white
     if (!opponent) return
-    if (
-      !this.duel ||
-      this.duel.opponent !== opponent ||
-      this.duel.games >= 5 ||
-      this.duel.you > 2.5 ||
-      this.duel.them > 2.5
-    )
-      this.duel = { opponent, games: 0, you: 0, them: 0 }
-    this.duel.games++
     const points = result.title === 'Draw' ? 0.5 : result.title === 'You won' ? 1 : 0
-    this.duel.you += points
-    this.duel.them += 1 - points
+    this.duel = this.rivals.result(game.account, opponent, points)
   }
 }

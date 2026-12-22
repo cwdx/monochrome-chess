@@ -5,7 +5,7 @@ import { blitzControls, FicsGame } from './fics-game.ts'
 import { promotions, type Game } from './game.ts'
 import { menus, type MenuBar } from './menu.ts'
 import { canChangeAccount } from './table.ts'
-import { verdict } from './vizier.ts'
+import { courtTitles, verdict } from './vizier.ts'
 
 type Choice = { key: string; label: string }
 const levels = ['Page', 'Squire', 'Knight']
@@ -95,6 +95,12 @@ export class TerminalMenu {
       title = s === 'new' ? 'Replace this position?' : s === 'leave' ? 'Leave and resign?' : 'Resign this game?'
       add('escape', 'Cancel')
       add(s === 'new' ? 'confirm' : s, s === 'new' ? 'New game' : s === 'leave' ? 'Leave' : 'Resign')
+    } else if ((s === 'players' || s === 'stored') && f) {
+      const { lines, actions } = m.directory.page(f, s)
+      title = s === 'players' ? 'Players' : 'Stored games'
+      info.push(...lines)
+      for (const row of actions) for (const [label, key] of row) add(key, label)
+      initial = 'dismiss'
     } else if (s === 'account' && f) {
       title = 'FICS Account'
       const change = canChangeAccount(f)
@@ -109,7 +115,11 @@ export class TerminalMenu {
         }
         info.push(change ? 'Leaving Live Blitz signs you out.' : 'Finish or stop before signing out.')
         add('g', 'Back to lobby')
-        if (change) add('logout', 'Sign out')
+        if (change) {
+          add('players', 'Players')
+          add('stored', 'Stored games')
+          add('logout', 'Sign out')
+        }
       } else {
         const pending = f.needsLogin && f.phase === 'connecting'
         info.push(
@@ -143,6 +153,8 @@ export class TerminalMenu {
         add('watch', 'Watch a game  W')
         add('account', f.registered ? 'FICS account  A' : 'Sign in / Register  A')
         add('invite', 'Invite a friend')
+        add('players', 'Players')
+        if (f.registered) add('stored', 'Stored games')
         add('local', 'Over the board')
         initial = f.control
       }
@@ -172,7 +184,14 @@ export class TerminalMenu {
             .join('  ')
         )
       add('dismiss', s === 'lobby' ? 'Resume' : 'Close')
-      if (s === 'lobby' && f?.phase === 'watching') add('stop-watch', 'Stop watching  W')
+      if (f?.phase === 'watching') {
+        info.push(f.watchStatus)
+        if (s === 'lobby') add('stop-watch', 'Stop watching  W')
+        add('rewind', 'Rewind')
+        add('forward', 'Next move')
+        add('jump-live', 'Jump to Live')
+      }
+      if (f) add('players', 'Players')
       if (s === 'lobby' && f?.phase === 'playing') {
         add('draw', f.drawOffered ? 'Accept draw' : 'Offer draw')
         add('r', 'Resign...')
@@ -180,7 +199,13 @@ export class TerminalMenu {
       if (f) add('account', 'FICS account  A')
     } else if (s === 'incoming' && f) {
       title = t.invitation ? 'Send a challenge?' : 'Accept challenge?'
-      info.push(join(t.invitation?.name ?? f.challenger, t.invitation?.control ?? f.challengeControl, 'Unrated'))
+      info.push(
+        join(
+          t.invitation?.name ?? f.challenger,
+          t.invitation?.control ?? f.challengeControl,
+          !t.invitation && f.challengeRated ? 'Rated' : 'Unrated'
+        )
+      )
       add('decline', 'Cancel')
       add('accept', t.invitation ? 'Challenge' : 'Accept')
     } else if (s === 'invite' && f) {
@@ -215,12 +240,15 @@ export class TerminalMenu {
       source.history.forEach(({ pos, san }, i) => {
         add('ply:' + (i + 1), pos.fullmoves + (pos.turn === 'white' ? '.   ' : '... ') + san)
       })
-      initial = 'ply:' + (desk?.board.history.length ?? g.history.length)
-      if (isLive(g)) info.push('Review is available after the game.')
+      initial = 'ply:' + (f?.watchIndex ?? desk?.board.history.length ?? g.history.length)
+      if (f?.phase === 'watching') {
+        info.push(f.watchStatus)
+        add('jump-live', 'Jump to Live')
+      } else if (isLive(g)) info.push('Review is available after the game.')
     } else if (s === 'result') {
       title = g.result()?.title ?? 'Game over'
       info.push(g.result()?.detail ?? '')
-      if (f?.interrupted) info.push('Review only. Cannot resume here.')
+      if (f?.interrupted) info.push(f.needsLogin ? 'Sign in to check Stored Games.' : 'Last position saved for review.')
       else if (f) info.push(t.score || 'FICS  ' + f.matchControl)
       else if (p.commentary) info.push(verdict(g))
       add('review', f?.interrupted ? 'Review locally' : 'Review')
@@ -231,10 +259,14 @@ export class TerminalMenu {
       if (!f?.interrupted) add('library', 'Game library')
       else add('local', 'Over the board')
       if (f?.side && !f.interrupted) {
-        add('rematch', 'Rematch')
+        if (f.rematchLabel) add('rematch', f.rematchLabel)
         add('g', 'Lobby')
         add('again', (f.rated ? 'Rated ' : 'Another ') + f.control)
       } else add('again', !f ? 'New game' : f.needsLogin ? 'FICS account' : 'Back to lobby')
+    } else if (s === 'honours') {
+      title = 'Court Appointments'
+      info.push('From the Game Library', ...courtTitles(t.entries, t.groom))
+      add('dismiss', 'Close')
     } else {
       title = 'ChessDuel 64   A bit medieval.'
       if (t.groom && p.commentary) info.push('Court appointment: Groom of the Stool')
@@ -248,6 +280,7 @@ export class TerminalMenu {
         'Esc  Cancel     Q  Quit'
       )
       add('prefs', 'Preferences')
+      if (p.commentary) add('honours', 'Court appointments')
       add('dismiss', 'Close')
     }
     const page = s === 'lobby' && f?.seeking ? 'seeking' : (s ?? title)
@@ -269,7 +302,7 @@ export class TerminalMenu {
 
   private choose(key: string) {
     if (!this.menu.sheet) this.menu.close()
-    if (this.menu.sheet === 'record' && isLive(this.game)) return 'dismiss'
+    if (this.menu.sheet === 'record' && this.game instanceof FicsGame && this.game.phase === 'playing') return 'dismiss'
     this.selected = key
     return key
   }
@@ -289,6 +322,7 @@ export class TerminalMenu {
     }
     if (s === 'offers' || s === 'watch') {
       if (key === 'r') return 'refresh'
+      if (key === 'p') return 'players'
       if (key === 'g') return 'lobby'
       return key === 'tab' ? 'down' : key
     }
@@ -343,9 +377,21 @@ export class TerminalMenu {
       : (selected ? 'Enter ' + action : 'Arrows select') + '  R refresh  G lobby'
     const index = selected ? (rows?.indexOf(selected) ?? -1) : -1
     const lines = [title]
+    if (!busy && height > 7) {
+      const extra = watch
+        ? f.rivals.lastWatch
+          ? 'L #' + f.rivals.lastWatch.id
+          : ''
+        : list.graph
+          ? 'V list'
+          : 'V graph'
+      lines.push(join('F ' + list.filter, 'P players', extra))
+      if (list.graph && rows?.length && height > 12) lines.push(...list.chart(rows))
+    }
     if (expired) lines.push(watch ? 'That game ended.' : 'That game was taken.')
     else if (busy || f.message !== f.connectedMessage) lines.push(f.message)
     else if (!rows) lines.push(watch ? 'Loading games...' : 'Loading offers...')
+    else if (!rows.length && list.filter !== 'All') lines.push('No games match this filter.')
     else if (!rows.length) lines.push(watch ? 'No public games right now.' : 'No offers yet. Press G to post one.')
     if (rows?.length) {
       // Size each entry for the longest handle and rating. On a narrow

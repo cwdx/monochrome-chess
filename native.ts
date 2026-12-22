@@ -24,6 +24,8 @@ import type { AudioSettings } from './companion/panel.ts'
 export const dataFolder = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'chessduel64')
 export const usage = `ChessDuel 64    A bit medieval.
 
+bun run tui [options]
+chessduel64 [options]
 node chessduel64.mjs [options]
 npm start -- [options]
   --text                Use a character board even in a graphics terminal
@@ -46,6 +48,8 @@ npm start -- [options]
   --no-motion           Disable animation
   --no-commentary       Skip the jokes
   --import PATH         Open a PGN for review
+  --film PATH           Render checkmate to stdout. Use > finish.gif
+  --sheet PATH          Print a game sheet to stdout. Use > sheet.html
   --export PATH         Save a PGN on export or exit. Use a new file.
   --help                Show this page
 
@@ -127,6 +131,10 @@ export class NativeStorage {
     } catch {
       return undefined
     }
+  }
+
+  get rivals() {
+    return this.read('rivals.json')
   }
 
   get remembered() {

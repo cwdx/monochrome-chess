@@ -47,3 +47,30 @@ export function titleBar(s: Surface, x: number, y: number, w: number, title: str
     s.line(K, x+17, y+8, x+12, y+13)
   }
 }
+
+// Visible ink stays small. Extend a hit only into empty surrounding space
+// and let the nearest control win if two expanded targets would overlap.
+export function hitControl<T extends { x: number; y: number; w: number; h: number }>(
+  controls: T[], x: number, y: number, minimum: number
+) {
+  if (x < 0 || y < 0) return
+  let result: T | undefined, distance = Infinity
+  for (const b of controls) {
+    const dx = Math.abs(x + 0.5 - (b.x + b.w / 2)), dy = Math.abs(y + 0.5 - (b.y + b.h / 2))
+    if (dx < b.w / 2 && dy < b.h / 2) return b
+    if (dx >= Math.max(minimum, b.w) / 2 || dy >= Math.max(minimum, b.h) / 2) continue
+    const d = Math.max(0, dx - b.w / 2) ** 2 + Math.max(0, dy - b.h / 2) ** 2
+    if (d < distance) {
+      distance = d
+      result = b
+    }
+  }
+  return result
+}
+
+export function zoomBox(s: Surface, x: number, pressed = false) {
+  s.rect(x - 3, 2, 18, 18, P)
+  box(s, x, 5, 12, 12, false)
+  box(s, x, 5, 7, 7, false)
+  if (pressed) s.rect(x + 2, 7, 3, 3, K)
+}

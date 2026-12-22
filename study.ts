@@ -1,7 +1,7 @@
 import { Chess } from 'chessops/chess'
 import { parseFen } from 'chessops/fen'
 import { parseSquare } from 'chessops/util'
-import { samples } from './examples.ts'
+import { samples, encounter, pairCount } from './examples.ts'
 import { Game } from './game.ts'
 import { sequence, type Sequence } from './animation.ts'
 import { Scene } from './scene.ts'
@@ -17,8 +17,15 @@ const ctx = canvas.getContext('2d')!
 const image = ctx.createImageData(W, H)
 const scene = new Scene()
 const menu = new MenuBar()
-const g = new Game()
+let g = new Game()
 const choose = document.querySelector('select')!
+const all = document.createElement('optgroup')
+all.label = 'Battle Gallery'
+for (let i = 0; i < pairCount; i++) {
+  const { label } = encounter(i)
+  all.append(new Option(label, label.replaceAll(' ', '-')))
+}
+choose.append(all)
 const replay = document.querySelector('button')!
 const [time, flip, flat, upload] = document.querySelectorAll('input')
 const reference = document.querySelector('img')!
@@ -39,7 +46,8 @@ function draw(ms: number, save = true) {
 
 function load(ms?: number) {
   cancelAnimationFrame(raf)
-  g.reset()
+  const index = choose.selectedIndex - samples.length - 1
+  g = index < 0 ? new Game() : encounter(index).game
   g.flat = flat.checked
   anim = undefined
   const sample = samples[choose.selectedIndex - 1]
@@ -47,8 +55,8 @@ function load(ms?: number) {
     const [board, from] = sample
     g.pos = Chess.fromSetup(parseFen(board + ' w - - 0 1').unwrap()).unwrap()
     g.play({ from: parseSquare(from), to: parseSquare('d5') })
-    anim = sequence(g.history[0], true, g.flat)
   }
+  if (g.history.length) anim = sequence(g.history[0], true, g.flat)
   time.disabled = replay.disabled = !anim
   time.max = String(anim?.duration ?? 0)
   draw(ms ?? (anim ? (g.flat ? Math.round(anim.travel / 2) : anim.travel + 365) : 0))

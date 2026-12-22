@@ -91,10 +91,12 @@ test('promotion waits for a role, including underpromotion', () => {
   assert.equal(game.status(), 'DRAW')
 })
 
-test('threefold repetition stops play, undo reopens it', () => {
+test('threefold repetition can be claimed, undo reopens it', () => {
   const game = local()
   for (let i = 0; i < 2; i++) click(game, 'g1', 'f3', 'g8', 'f6', 'f3', 'g1', 'f6', 'g8')
-  assert.equal(game.status(), 'DRAW · REPETITION')
+  assert.equal(game.status(), undefined)
+  assert.equal(game.claimDraw(), true)
+  assert.equal(game.result()?.detail, 'Threefold repetition')
   assert.equal(game.play({ from: sq('e2'), to: sq('e4') }), false)
   game.undo()
   assert.equal(game.status(), undefined)

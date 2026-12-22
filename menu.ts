@@ -1,13 +1,14 @@
-import { box, button, checkbox, titleBar } from './mac.ts'
-import { label, mono, width } from './font.ts'
+import { box, button, checkbox, hitControl, titleBar } from './mac.ts'
+import { label, mono, width, prose, textWidth } from './font.ts'
 import { Surface, K, P, MID } from './ink.ts'
 import { W } from './projection.ts'
 import { promotions, type Game } from './game.ts'
 import { FicsGame, blitzControls } from './fics-game.ts'
 import { stamp } from './staunton.ts'
+import { FicsPanels } from './fics-panels.ts'
 import { OpenGames } from './open-games.ts'
 import { canChangeAccount, Table } from './table.ts'
-import { verdict } from './vizier.ts'
+import { courtTitles, verdict } from './vizier.ts'
 import { isLive } from './companion/commands.ts'
 import { makeSquare } from 'chessops/util'
 
@@ -16,6 +17,7 @@ type Menu = { title: string; x: number; items: Item[] }
 type Button = { x: number; y: number; w: number; h: number; key: string }
 export type Sheet =
   | 'help'
+  | 'honours'
   | 'record'
   | 'new'
   | 'promote'
@@ -23,6 +25,8 @@ export type Sheet =
   | 'leave'
   | 'lobby'
   | 'account'
+  | 'players'
+  | 'stored'
   | 'result'
   | 'player'
   | 'prefs'
@@ -46,9 +50,9 @@ const tightHeadings = headingWidth(11, 'Game', 'Move', 'Board', 'Net')
 const crest = [0x0180, 0x43c2, 0x67e6, 0x7ffe, 0x3ffc, 0, 0x1ff8, 0x0ff0, 0x0e70, 0x0c30, 0x1c38, 0x3ffc, 0x3ffc]
 const level = ['Page', 'Squire', 'Knight']
 type DeskState = { canAsk?: boolean; open: boolean; study: boolean; sounds?: boolean; speech?: boolean }
-const fit = (t: string, n: number) => {
-  if (width(t) <= n) return t
-  while (t.length && width(t + '…') > n) t = t.slice(0, -1)
+const fit = (t: string, n: number, measure = width) => {
+  if (measure(t) <= n) return t
+  while (t.length && measure(t + '…') > n) t = t.slice(0, -1)
   return t + '…'
 }
 
@@ -80,8 +84,11 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     [f?.drawOffered ? 'Accept Draw' : 'Offer Draw', 'draw', false, !playing],
     ['Resign…', 'r', false, !playing],
     ['Over the Board', 'local', false, !f],
+    ['Players…', 'players', false, !f || f.seeking || f.watchingPending],
+    ['Stored Games…', 'stored', false, !f?.registered || !canChangeAccount(f)],
     account,
   ]
+  if (watching) network.splice(-1, 0, ['Jump to Live', 'jump-live', false, !f.paused])
   const win: Item[] = [
     ['Game Information', 'info', p.info],
     ['Move Record', 'h', p.record],
@@ -95,6 +102,8 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['Live Blitz…', 'g'],
     ['Open Games…', 'offers', false, playing || watching],
     ['Daily Puzzle', 'daily', false, locked],
+    ['Practice…', 'practice', false, locked],
+    ['Clock ' + (g.timeControl ?? 'Off') + '…', 'clock', false, !!f || study || !!g.history.length],
   ]
   const move: Item[] = [
     ['Undo Move', 'u', false, !!f || study || !source.history.length],
@@ -103,6 +112,8 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['Play from Here', 'play-here', false, locked || !study],
     ['Replay Finish', 'replay', false, locked || !source.history.length],
     ['Return to Game', 'home', false, !study],
+    ['Claim Draw', 'claim', false, locked || study || !g.claimReason()],
+    ['Turning Point', 'turn', false, locked || !source.history.length],
   ]
   const board: Item[] = [
     ['2D Board', '2', g.flat],
@@ -111,10 +122,11 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['Flip Board', 'f', g.flip],
     ['Show Last Move', 'markers', p.markers],
     ['3D Battles', 'b', g.battle],
+    ['Battle Gallery', 'gallery', false, locked],
     ['Preferences…', 'prefs'],
   ]
   const built: Menu[] = []
-  const live = playing || watching
+  const live = playing || watching || !!g.timeControl
   const room = w - clockWidth - 2
   const compact = w < 493 || (live && room - 84 < fullHeadings)
   const tight = w < 406 || (live && room - 48 < compactHeadings)
@@ -161,6 +173,8 @@ export class MenuBar {
   side: 'white' | 'black' | 'random' = 'white'
   strength = 2
   offers = new OpenGames()
+  directory = new FicsPanels()
+  directoryBack?: Sheet
   private buttons: Button[] = []
   private pressed?: Button
   private tracking = false
@@ -168,28 +182,46 @@ export class MenuBar {
   private rowHeight = 20
   private headings?: ReturnType<typeof menus>
   private clockStart = Infinity
+  touchSpan = 0
   private recordOffset = 0
+  private pageSize = 8
+  private dialog?: { sheet: Sheet; x: number; y: number; w: number; h: number; width: number; height: number }
+  private drag?: { dx: number; dy: number }
   private pressedOver = false
   get deskLeft() {
-    return this.width - ((this.headings?.compact ?? this.width < 493) ? 48 : 84)
+    return this.width - (this.headings?.compact || this.width < 560 ? 48 : 84)
   }
   get captured() {
-    return this.tracking || !!this.pressed
+    return this.tracking || !!this.pressed || !!this.drag
   }
   close() {
     this.open = this.hover = -1
     this.sheet = this.pressed = undefined
     this.tracking = this.fromHeading = this.pressedOver = false
+    this.drag = this.dialog = undefined
     this.recordOffset = 0
     this.buttons = []
   }
 
   pointer(g: Game, x: number, y: number, action: string): string | undefined {
-    if (this.sheet === 'offers' || this.sheet === 'watch') return this.offers.pointer(x, y, action)
+    if (this.sheet === 'offers' || this.sheet === 'watch') return this.offers.pointer(x, y, action, this.touchSpan)
     if (this.sheet) {
-      const hit = this.buttons.find((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
+      const hit = hitControl(this.buttons, x, y, this.touchSpan)
+      const r = this.dialog
+      if (r?.sheet === this.sheet) {
+        if (action === 'press' && !hit && y >= r.y && y < r.y + 25 && x >= r.x && x < r.x + r.w)
+          this.drag = { dx: x - r.x, dy: y - r.y }
+        if (this.drag) {
+          if (x >= 0 && y >= 0) {
+            r.x = Math.max(2, Math.min(r.width - r.w - 3, x - this.drag.dx))
+            r.y = Math.max(bar + 2, Math.min(r.height - r.h - 3, y - this.drag.dy))
+          }
+          if (action === 'release') this.drag = undefined
+          return ''
+        }
+      }
       if (action === 'press') this.pressed = hit
-      this.pressedOver = !!hit && hit.key === this.pressed?.key
+      this.pressedOver = !!hit && hit.key === this.pressed?.key && hit.x === this.pressed.x && hit.y === this.pressed.y
       if (action !== 'release') return ''
       this.pressed = undefined
       return this.pressedOver ? hit!.key : ''
@@ -253,7 +285,7 @@ export class MenuBar {
     const w = (this.width = s.width),
       h = s.height
     const f = g instanceof FicsGame ? g : undefined
-    const { built, end, compact, inset } = (this.headings = menus(g, w, this.table, !!desk?.study, source))
+    const { built, end, inset } = (this.headings = menus(g, w, this.table, !!desk?.study, source))
     s.rect(0, 0, w, bar, K)
     s.rect(0, 0, w, bar - 1, P)
     for (let i = 0; i < 4; i++) {
@@ -273,18 +305,18 @@ export class MenuBar {
     const right = this.deskLeft - 2
     this.clockStart = Infinity
     if (desk?.open) s.rect(this.deskLeft, 0, w - this.deskLeft, 19)
-    const name = compact ? 'Vizier' : 'The Vizier'
+    const name = w - this.deskLeft < 84 ? 'Vizier' : 'The Vizier'
     label(s, this.deskLeft + ((w - this.deskLeft - width(name)) >> 1), 4, name, desk?.open ? P : K)
     const caption = (t: string) => {
       const line = fit(t, right - end - 4)
       if (right - end > 16) label(s, right - width(line) - 2, 4, line)
     }
-    if (f && clocks) {
+    if (clocks) {
       const span = Math.min(100, Math.floor((right - end) / 2))
       this.clockStart = right - 2 * span
       for (let i = 0; i < 2; i++) {
-        const side = (i === 1) === (f.side !== 'black') ? 'white' : 'black'
-        const tag = f.side ? (side === f.side ? 'You' : 'Opp') : side === 'white' ? 'W' : 'B'
+        const side = (i === 1) === (f?.side !== 'black') ? 'white' : 'black'
+        const tag = f?.side ? (side === f.side ? 'You' : 'Opp') : side === 'white' ? 'W' : 'B'
         const text = tag + ' ' + clocks[side]
         const x = this.clockStart + i * span,
           active = side === clocks.turn
@@ -295,7 +327,7 @@ export class MenuBar {
           label(s, x + ((span - width(short)) >> 1), 4, short, active ? P : K)
         }
       }
-      if (f.drawOffered && this.clockStart - end > width('Draw offered') + 5) label(s, end + 3, 4, 'Draw offered')
+      if (f?.drawOffered && this.clockStart - end > width('Draw offered') + 5) label(s, end + 3, 4, 'Draw offered')
     } else if (f) {
       this.clockStart = Math.max(end, right - 99)
       caption(f.seeking ? 'Finding ' + f.control + '…' : f.interrupted ? 'Interrupted' : 'Live ' + f.control)
@@ -320,7 +352,7 @@ export class MenuBar {
         ':' +
         String(now.getMinutes()).padStart(2, '0') +
         (now.getHours() < 12 ? ' AM' : ' PM')
-      const mode = g.mode === 'CPU' ? 'The Vizier' : 'Two Players'
+      const mode = g.mode === 'CPU' ? level[g.depth - 1] : 'Two Players'
       if (!san && !desk?.study) this.clockStart = end
       const t = (san ?? mode) + '   ' + status
       caption(
@@ -329,7 +361,9 @@ export class MenuBar {
           : width(t) < right - end - 5
             ? t
             : !san && !desk?.study && g.selected === undefined && g.mode === '2P'
-              ? mode + '…'
+              ? width(mode + '…') <= right - end - 4
+                ? mode + '…'
+                : 'Local…'
               : moving && san
                 ? san
                 : status
@@ -338,7 +372,8 @@ export class MenuBar {
     const list = built[this.open]
     if (list) {
       const x = Math.min(list.x, w - menuWidth - 1)
-      const row = (this.rowHeight = this.table.touch ? Math.min(36, Math.floor((h - bar - 4) / list.items.length)) : 20)
+      const target = this.table.touch ? Math.max(36, this.touchSpan) : 20
+      const row = (this.rowHeight = Math.min(target, Math.floor((h - bar - 4) / list.items.length)))
       box(s, x, bar - 1, menuWidth, list.items.length * row + 3)
       list.items.forEach(([title, key, on, disabled], i) => {
         const y = bar + i * row,
@@ -363,14 +398,18 @@ export class MenuBar {
     const t = this.table,
       p = t.prefs,
       which = this.sheet
+    const stride = this.touchSpan
     const sizes: Record<Sheet, number> = {
-      prefs: 280,
-      record: 254,
+      prefs: Math.max(280, 38 + stride * 7),
+      record: Math.max(254, 92 + stride * 6),
       library: 264,
       help: 224,
+      honours: 238,
       result: 201,
       lobby: 248,
       account: 248,
+      players: 252,
+      stored: 222,
       player: 211,
       new: 110,
       leave: 110,
@@ -384,16 +423,31 @@ export class MenuBar {
       watch: 228,
     }
     const bw = Math.min(354, w - 12),
-      bh = Math.min(h - bar - 6, sizes[which]),
-      x = (w - bw) >> 1,
-      y = bar + ((h - bar - bh) >> 1)
+      bh = Math.min(h - bar - 6, sizes[which])
+    const dlg = this.dialog
+    if (!dlg || dlg.sheet !== which || dlg.width !== w || dlg.height !== h || dlg.h !== bh) {
+      this.drag = undefined
+      this.dialog = {
+        sheet: which,
+        x: (w - bw) >> 1,
+        y: bar + ((h - bar - bh) >> 1),
+        w: bw,
+        h: bh,
+        width: w,
+        height: h,
+      }
+    }
+    const { x, y } = this.dialog!
     const names: Record<Sheet, string> = {
       help: 'ChessDuel 64',
+      honours: 'Court Appointments',
       prefs: 'Preferences',
       record: 'Move Record',
       library: 'Game Library',
       lobby: 'Live Blitz',
       account: 'FICS Account',
+      players: 'Players',
+      stored: 'Stored Games',
       player: 'Play The Vizier',
       new: 'Start a new game?',
       resign: 'Resign this game?',
@@ -411,8 +465,8 @@ export class MenuBar {
     box(s, x + 3, y + 3, bw - 6, bh - 6, false)
     titleBar(s, x + 3, y + 3, bw - 6, names[which], true)
     const centered = (text: string, dy: number) => {
-      const line = fit(text, bw - 24)
-      label(s, (w - width(line)) >> 1, y + dy, line)
+      const line = fit(text, bw - 24, textWidth)
+      prose(s, x + ((bw - textWidth(line)) >> 1), y + dy, line)
     }
     const control = (left: number, top: number, sw: number, sh: number, key: string) => {
       this.buttons.push({ x: left, y: top, w: sw, h: sh, key })
@@ -459,6 +513,11 @@ export class MenuBar {
         label(s, left + ((slot - width(text)) >> 1), top + 58, text, active ? P : K)
       })
       buttons(bottom, [['Cancel', 'escape']])
+    } else if ((which === 'players' || which === 'stored') && f) {
+      const { lines, actions } = this.directory.page(f, which)
+      const step = Math.min(21, Math.floor((bottom - 43 - (actions.length - 1) * 34) / lines.length))
+      lines.forEach((line, i) => centered(line, 36 + i * step))
+      actions.forEach((row, i) => buttons(bottom - (actions.length - 1 - i) * 34, row, 'dismiss'))
     } else if (which === 'account' && f) {
       const change = canChangeAccount(f)
       const pending = f.needsLogin && f.phase === 'connecting'
@@ -485,6 +544,11 @@ export class MenuBar {
           ])
         })
         centered(change ? 'Leaving Live Blitz signs you out.' : 'Finish or stop before signing out.', 152)
+        if (change)
+          buttons(bottom - 34, [
+            ['Players…', 'players'],
+            ['Stored Games…', 'stored'],
+          ])
         if (change)
           buttons(
             bottom,
@@ -526,7 +590,11 @@ export class MenuBar {
       if (live) {
         matchDetails(f)
         centered(
-          f.drawOffered ? 'Your opponent offers a draw.' : (g.pos.turn === 'white' ? 'White' : 'Black') + ' to move',
+          f.phase === 'watching'
+            ? f.watchStatus
+            : f.drawOffered
+              ? 'Your opponent offers a draw.'
+              : (g.pos.turn === 'white' ? 'White' : 'Black') + ' to move',
           118
         )
         buttons(
@@ -540,10 +608,16 @@ export class MenuBar {
         )
         buttons(
           bottom,
-          [
-            ['Account…', 'account'],
-            ['Resume', 'dismiss'],
-          ],
+          f.phase === 'watching'
+            ? [
+                ['Rewind', 'rewind'],
+                ['Next', 'forward'],
+                ['Jump to Live', 'jump-live'],
+              ]
+            : [
+                ['Account…', 'account'],
+                ['Resume', 'dismiss'],
+              ],
           'dismiss'
         )
       } else {
@@ -596,7 +670,7 @@ export class MenuBar {
         (t.invitation?.name ?? f.challenger ?? 'Guest') +
           '   ·   ' +
           (t.invitation?.control ?? f.challengeControl ?? '') +
-          ' unrated',
+          (!t.invitation && f.challengeRated ? ' rated' : ' unrated'),
         39
       )
       centered(t.invitation ? 'Send this player a challenge?' : 'Accept this challenge?', 64)
@@ -656,10 +730,11 @@ export class MenuBar {
         ['Live Blitz…', 'g'],
       ])
     } else if (which === 'prefs') {
+      const gap = Math.min(Math.max(36, stride), Math.floor((bh - 38) / 7))
+      const step = Math.min(Math.max(33, stride), Math.floor((bh - 38 - 2 * gap) / 5))
       const check = (i: number, text: string, key: string, on: boolean) => {
-        const step = Math.min(33, Math.floor((bh - 110) / 5))
         const left = x + 18 + (i % 2) * Math.floor((bw - 18) / 2),
-          top = y + 40 + Math.floor(i / 2) * step
+          top = y + 40 + Math.max(0, (step - 33) >> 1) + Math.floor(i / 2) * step
         const down = control(left - 5, top - 8, Math.floor((bw - 26) / 2), Math.min(step, 30), key)
         checkbox(s, left, top, text, down ? !on : on)
       }
@@ -673,7 +748,7 @@ export class MenuBar {
       check(7, 'Spoken replies', 'speech', desk?.speech ?? false)
       check(8, 'Last move', 'markers', p.markers)
       check(9, 'Game info', 'info-pref', p.info)
-      buttons(bottom - 36, [
+      buttons(bottom - gap, [
         ['Voice settings…', 'audio-settings'],
         ['Quiet mode', 'quiet'],
       ])
@@ -690,7 +765,9 @@ export class MenuBar {
       centered(
         f
           ? f.interrupted
-            ? 'Review only. Cannot resume here.'
+            ? f.needsLogin
+              ? 'Sign in to check Stored Games.'
+              : 'Last position saved for review.'
             : t.score || 'FICS   ·   ' + f.matchControl
           : p.commentary
             ? verdict(g)
@@ -726,10 +803,10 @@ export class MenuBar {
               ['Replay', 'replay'],
             ]
       )
-      const next = f && f.side && !f.interrupted
+      const next = f?.rematchLabel
       buttons(128, [
         [g.pos.isCheckmate() ? 'Share Finish' : 'Export PGN', g.pos.isCheckmate() ? 'share' : 'export'],
-        [next ? 'Rematch' : 'Game Library', next ? 'rematch' : 'library'],
+        [next ?? 'Game Library', next ? 'rematch' : 'library'],
       ])
       buttons(
         bottom,
@@ -753,10 +830,12 @@ export class MenuBar {
       const game = source ?? g,
         offset = game.history[0]?.pos.turn === 'black' ? 1 : 0,
         total = game.history.length + offset
-      const start = Math.max(0, Math.ceil(total / 2) - 8 - this.recordOffset)
+      const row = Math.max(19, stride)
+      this.pageSize = Math.max(1, Math.min(8, Math.floor((bh - 84) / row)))
+      const start = Math.max(0, Math.ceil(total / 2) - this.pageSize - this.recordOffset)
       if (!total) centered('No moves yet.', 65)
-      for (let n = start; n < start + 8; n++) {
-        const top = y + 34 + (n - start) * 19
+      for (let n = start; n < start + this.pageSize; n++) {
+        const top = y + 34 + ((row - 19) >> 1) + (n - start) * row
         const a = game.history[Math.max(0, n * 2 - offset)]
         if (!a) break
         mono(s, x + 22, top, a.pos.fullmoves + '.')
@@ -766,14 +845,15 @@ export class MenuBar {
           if (!line) continue
           const left = x + 66 + col * 109
           const down = control(left - 5, top - 4, 90, 18, 'ply:' + (i + 1))
-          if (down || i + 1 === g.history.length) s.rect(left - 5, top - 4, 90, 18)
-          mono(s, left, top, line.san, down || i + 1 === g.history.length ? P : K)
+          const active = down || i + 1 === (f?.phase === 'watching' ? f.watchIndex : g.history.length)
+          if (active) s.rect(left - 5, top - 4, 90, 18)
+          mono(s, left, top, line.san, active ? P : K)
         }
       }
       buttons(bottom, [
         ['Earlier', 'earlier'],
         ['Later', 'later'],
-        ['Close', 'dismiss'],
+        f?.paused ? ['Live', 'jump-live'] : ['Close', 'dismiss'],
       ])
     } else if (which === 'library') {
       const e = t.entries[t.selected]
@@ -790,7 +870,7 @@ export class MenuBar {
           [e.star ? 'Unstar' : 'Star', 'star'],
           ['Older', 'older'],
         ])
-        buttons(149, [
+        buttons(115 + Math.min(56, Math.max(34, stride)), [
           ['Review', 'open-record'],
           ['Replay', 'replay-saved'],
           ['PGN', 'export-saved'],
@@ -802,7 +882,12 @@ export class MenuBar {
       ])
     } else if (which === 'info' && f?.matchType) {
       matchDetails(f)
-      centered(g.result()?.title || (g.pos.turn === 'white' ? 'White to move' : 'Black to move'), 120)
+      centered(
+        f.phase === 'watching'
+          ? f.watchStatus
+          : g.result()?.title || (g.pos.turn === 'white' ? 'White to move' : 'Black to move'),
+        120
+      )
       centered(
         g.history
           .slice(-5)
@@ -813,7 +898,8 @@ export class MenuBar {
       buttons(
         bottom,
         [
-          ['Account…', 'account'],
+          ['Players…', 'players'],
+          f.phase === 'watching' ? ['Moves…', 'h'] : ['Account…', 'account'],
           ['Close', 'dismiss'],
         ],
         'dismiss'
@@ -829,6 +915,10 @@ export class MenuBar {
         88
       )
       ok()
+    } else if (which === 'honours') {
+      centered('From the Game Library', 38)
+      courtTitles(t.entries, t.groom).forEach((name, i) => centered(name, 65 + i * 21))
+      ok()
     } else {
       centered('A bit medieval.', 38)
       centered(t.groom && p.commentary ? 'Court appointment · Groom of the Stool' : '64 squares. No grey areas.', 62)
@@ -839,7 +929,8 @@ export class MenuBar {
       buttons(
         bottom,
         [
-          ['Preferences…', 'prefs'],
+          [bw < 332 ? 'Settings…' : 'Preferences…', 'prefs'],
+          ...(p.commentary ? [['Court…', 'honours']] : []),
           ['Close', 'dismiss'],
         ],
         'dismiss'
@@ -847,6 +938,7 @@ export class MenuBar {
     }
   }
   scrollRecord(earlier: boolean, length: number) {
-    this.recordOffset = Math.max(0, Math.min(Math.ceil(length / 2) - 8, this.recordOffset + (earlier ? 8 : -8)))
+    const next = this.recordOffset + (earlier ? this.pageSize : -this.pageSize)
+    this.recordOffset = Math.max(0, Math.min(Math.ceil(length / 2) - this.pageSize, next))
   }
 }

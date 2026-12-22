@@ -364,7 +364,8 @@ test('all daily puzzles have mate, shared puzzles conceal the final ply and repl
   const {desk,g,events} = fixture()
   for (let i=0; i<puzzles.length; i++) {
     const puzzle = new Study('Puzzle',g,i)
-    assert.ok(mateInOne(puzzle.game.pos))
+    if (puzzle.mateInTwo) assert.ok(!mateInOne(puzzle.game.pos))
+    else assert.ok(mateInOne(puzzle.game.pos))
     assert.equal(puzzle.mate,undefined)
   }
   assert.equal(desk.openPuzzle(g),false)
