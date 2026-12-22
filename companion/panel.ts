@@ -40,6 +40,7 @@ export type PanelState = AudioSettings & {
   commentary?: boolean
   context?: string
   native?: boolean
+  canAsk?: boolean
   details?: boolean
   front?: boolean
   record?: Game['history']
@@ -102,7 +103,7 @@ function wrap(text: string, room: number) {
   return [...rows, line]
 }
 
-const stages: Record<string, string> = {
+export const stages: Record<string, string> = {
   connecting: 'Plotting…',
   accepted: 'Plotting…',
   thinking: 'Plotting…',
@@ -130,8 +131,7 @@ export class Panel extends Surface {
     const cursor = state.backward ? state.start : state.end
     const { visible, caret } = editorLine(state.draft, cursor, right)
     this.line(P, 9, y, 14, y + 5, 9, y + 10)
-    const local = state.native || ['Playing', 'Watching', 'Lobby'].includes(state.context ?? '')
-    const prompt = local ? 'Move or command…' : 'Move or ask…'
+    const prompt = state.canAsk === false ? 'Move or command…' : 'Move or ask…'
     if (!state.draft)
       label(
         this,

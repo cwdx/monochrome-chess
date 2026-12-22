@@ -1,3 +1,5 @@
+export const askPath = '/eve/v1/chess/ask'
+
 export type Phase = 'connecting' | 'accepted' | 'thinking' | 'study' | 'checked' | 'failed'
 export type Activity = { stage: Phase; legal?: number }
 export type Answer = {

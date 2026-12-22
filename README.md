@@ -47,9 +47,9 @@ After checkmate, **Share Finish** creates a link that opens one move before mate
 
 ### Live Blitz
 
-Choose **Network → FICS Account** or press **A**. You can play and watch as a guest, sign in to your existing account or [register with FICS](https://www.freechess.org/Register/index.html) and activate it by email. On the terminal, use `npm start -- --login` and enter your password at the masked prompt. Never paste it into The Vizier.
+Choose **Network → FICS Account** or press **A**. You can play and watch as a guest, sign in to your existing account or [register with FICS](https://www.freechess.org/Register/index.html) and activate it by email. In a terminal, use `npm start -- --login` and enter your password at the masked prompt. Never paste it into The Vizier.
 
-The account window shows Lightning, Blitz and Standard ratings and win, loss and draw counts. A dash means no rating was supplied. Leaving Live Blitz signs you out. To switch accounts, finish your game, stop watching or cancel your search first.
+The account window shows Lightning, Blitz and Standard ratings and win, loss and draw counts. A dash means no rating was supplied. Leaving Live Blitz ends the connection. To switch accounts, finish your game, stop watching or cancel your search first.
 
 Choose **2+1**, **3+0**, **3+2** or **5+0** and **Find opponent**, or type `seek 3 2` for three minutes plus two seconds per move. Searches start unrated. Members can tick **Rated game** to post or accept rated offers.
 
@@ -57,7 +57,15 @@ Choose **2+1**, **3+0**, **3+2** or **5+0** and **Find opponent**, or type `seek
 - **Invite a Friend** creates a challenge link tied to your current FICS handle. Keep the session open. **Rematch** requests the same opponent with colours reversed. The client tracks a best-of-five score. **Another 3+2** starts a fresh search.
 - Queue one premove on the opponent's turn. **Esc** cancels a premove or search. FICS confirms every move. The **Network** menu handles draw offers and the return to local play.
 
-Coaching and WebMCP pause during live play and observation. Sign-in connects directly to FICS over the secure Timeseal WebSocket. ChessDuel never saves the password. The terminal uses TCP to `freechess.org:5000` for guests only. ChessDuel sets FICS board style 12 and enables seek notifications, which may carry over to other clients. After a connection loss, sign in again or choose guest play. An interrupted match can be reviewed locally.
+Coaching and WebMCP pause during live play and observation. Both clients connect directly to FICS over the secure Timeseal WebSocket at `www.freechess.org:5001`. ChessDuel sets FICS board style 12 and enables seek notifications, which may carry over to other clients. An interrupted match can be reviewed locally.
+
+### Remember a FICS sign-in
+
+Saving is optional. On a private device, choose it before signing in. ChessDuel waits for FICS to confirm the account. A saved sign-in opens the lobby or the requested view. It never posts an offer, resumes a match or retries a rejected password.
+
+- **Terminal** — use `--remember` or press **Ctrl+R** at the sign-in prompt. ChessDuel uses macOS Keychain or Linux Secret Service via `secret-tool`. The keyring may ask for permission. If it is unavailable, you can still sign in for this session. Opening Live Blitz again uses the saved login. **Sign out** or `--forget` removes it. Use `--guest` to bypass it for one launch.
+- **Browser** — choose **Sign in automatically** when available and allow the browser to save the login. The app remembers the handle. Your browser manages the password and decides when it may sign you in automatically. Otherwise use autofill or the ordinary form. Signing out or switching to local play disables automatic sign-in. Manage saved passwords in the browser.
+- Credentials stay out of PGNs, cookies, game data and Vizier requests. After a lost connection, choose whether to reconnect. Registering a new account still uses FICS’s registration and email activation pages.
 
 ### Optional browser services
 
@@ -69,7 +77,20 @@ Setup asks before downloading the [Parakeet TDT v3 ONNX model](https://huggingfa
 
 ## Run locally
 
-Use Node.js 24 or later. Run `npm ci`, then `npm run dev` for the browser or `npm start` in Ghostty or Kitty. For full-resolution graphics, run outside tmux or screen with truecolour enabled and `NO_COLOR` unset.
+Use Node.js 24 or later. From the repository, run `npm ci` and `npm start`. Apple Terminal, Linux shells, SSH and tmux get a character board with keyboard menus. White pieces use capitals, Black pieces use lowercase. For the original pixel artwork, run in Ghostty or Kitty outside tmux or screen with truecolour enabled and `NO_COLOR` unset. Use `--text` to force the character board.
+
+**Tab** opens the menus. Use the arrows and Return to choose, **Esc** to back out. **/** opens The Vizier. Enter a move or command and press **Esc** to return to the board. **A** opens the account window, **W** lists games to watch or stops watching. Pick a row with the arrows, then press Return. **Q** quits from the board.
+
+Build one portable executable with `npm run build:terminal`. Copy `bin/chessduel64.mjs` anywhere with Node 24 or later. The file contains the game, its terminal dependencies and their licence notices. Local chess needs no browser, web server, keyring or network.
+
+```sh
+node chessduel64.mjs --remember
+node chessduel64.mjs --watch
+node chessduel64.mjs --guest --watch
+node chessduel64.mjs --forget
+```
+
+For optional online questions, pass `--eve https://monochrome-chess.vercel.app` or a trusted server for that session. The terminal sends the same chess context as the browser. Local moves, hints, puzzles and review work without Eve. For browser development, use `npm run dev`.
 
 ```sh
 npm start -- --2d --quiet --no-intro --no-motion --no-commentary
@@ -80,11 +101,11 @@ npm start -- --help
 
 The terminal's `--quiet` mutes audio. Flags update saved preferences. Use `--music`, `--sound`, `--ticks`, `--intro`, `--motion` and `--commentary` to restore individual features. Native audio uses an installed player such as `afplay` or `aplay`. Speech uses `say` or eSpeak.
 
-Terminal data lives in `$XDG_DATA_HOME/chessduel64`, defaulting to `~/.local/share/chessduel64`. Terminal **Open PGN** and **Note on Move** read the clipboard. Choose a new filename for `--export`. The browser stores preferences in cookies, games locally and the active position in the current tab.
+Terminal data lives in `$XDG_DATA_HOME/chessduel64`, defaulting to `~/.local/share/chessduel64`. In **Open PGN**, type a path. In **Note on Move**, type the note. Leave either blank to read the clipboard if available. Choose a new filename for `--export`. The browser stores preferences in cookies, games locally and the active position in the current tab.
 
 ## Development
 
-Both clients use chessops and the same one-bit renderer. The terminal displays Kitty graphics. A browser worker sends the same image through Ghostty WASM and wterm. Open [the animation study](https://monochrome-chess.vercel.app/study.html#Knight/859/0) or local `/study.html` to isolate a piece, scrub a capture or share a frame.
+Both clients use chessops and the same move controller. Graphics terminals use Kitty images. Other terminals render the position directly into text cells. A browser worker sends the same image through Ghostty WASM and wterm. Open [the animation study](https://monochrome-chess.vercel.app/study.html#Knight/859/0) or local `/study.html` to isolate a piece, scrub a capture or share a frame.
 
 Vite mounts Eve at `/eve/v1/chess/ask`. For local chat, set `AI_GATEWAY_API_KEY` on the development server before starting Vite. Gateway and workflow usage can incur charges. Eve checks legal moves and variations with `study_position` and inspects earlier positions and tactical events with `review_game`. Supporting browsers expose `chess_position`, `chess_move`, `chess_view`, `chess_study` and `chess_ask` through WebMCP. A move requires the current FEN.
 

@@ -30,7 +30,7 @@ export class Replay {
       this.length += clip.duration + 130
     }
   }
-  paint(out: Uint8Array, w: number, h: number, now: number) {
+  advance(now: number) {
     this.start ??= now
     const elapsed = this.table.prefs.motion ? now - this.start : this.length
     const index = this.events.findLastIndex((e) => elapsed >= e.start)
@@ -40,9 +40,18 @@ export class Replay {
       this.played = index
       this.table.post({ type: 'sound', name: e.clip.victim === undefined ? 'move' : 'capture' })
     }
-    if (playing) this.scene.paint(e.game, false, e.clip, elapsed - e.start)
-    else this.scene.paint(this.game)
-    const m = e?.game.history.at(-1)
+    this.final = elapsed >= this.length
+    return {
+      game: playing ? e.game : this.game,
+      clip: playing ? e.clip : undefined,
+      elapsed: elapsed - (e?.start ?? 0),
+    }
+  }
+
+  paint(out: Uint8Array, w: number, h: number, now: number) {
+    const { game, clip, elapsed } = this.advance(now)
+    this.scene.paint(game, false, clip, elapsed)
+    const m = game.history.at(-1)
     const text = 'Replay   ·   ' + (m ? m.pos.fullmoves + (m.pos.turn === 'white' ? '.' : '...') + m.san : '')
     const right = 'Esc or tap to return'
     this.scene.rect(0, 0, W, 22, K)
@@ -61,6 +70,5 @@ export class Replay {
         out[i] = out[i + 1] = out[i + 2] = c * 255
         out[i + 3] = 255
       }
-    this.final = elapsed >= this.length
   }
 }

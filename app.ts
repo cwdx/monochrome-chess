@@ -21,11 +21,11 @@ import type { DragPreview } from './board-input.ts'
 
 type PlayMode = 'otb' | 'fics'
 
-function viewport(f: Frame) {
+function viewport(f: Frame, { width, height }: Extent = classic) {
   const { columns, rows } = f.rect
   const aspect = f.graphics && f.cellSize ? f.cellSize.height / f.cellSize.width : 2
-  const w = Math.min(297, columns, Math.round((rows * aspect * W) / H))
-  const h = Math.min(297, rows, Math.round((w * H) / W / aspect))
+  const w = Math.min(297, columns, Math.round((rows * aspect * width) / height))
+  const h = Math.min(297, rows, Math.round((w * height) / width / aspect))
   return { x: (columns - w) >> 1, y: (rows - h) >> 1, columns: w, rows: h }
 }
 
@@ -51,7 +51,10 @@ export function options(
   }
   let sizeChanged = true,
     flat = g.flat
-  const menu = new MenuBar(table)
+  const terminal = table.native
+  const menu = terminal?.menu ?? new MenuBar(table)
+  let textMode = false
+  let heldSquare: { square: number; again: boolean } | undefined
   let replay: Replay | undefined
   let introStart: number | undefined
   let introFrame: number | undefined
@@ -255,7 +258,7 @@ export function options(
       menu.sheet = k === '?' ? 'help' : k
       return
     }
-    if (k === 'debrief' && !locked && desk && !table.native && g.result()) {
+    if (k === 'debrief' && !locked && desk?.canAsk && g.result()) {
       menu.close()
       void desk.askFromTool(
         'Review this game. Show one decision that mattered and a better alternative if there is one.'
@@ -564,7 +567,9 @@ export function options(
 
   function begin() {
     motion =
-      table.prefs.motion && !table.prefs.both && !fics ? sequence(g.history.at(-1)!, g.battle, g.flat) : undefined
+      !textMode && table.prefs.motion && !table.prefs.both && !fics
+        ? sequence(g.history.at(-1)!, g.battle, g.flat)
+        : undefined
     startAt = cpuAt = undefined
     lastFrame = -1
     cursor = false
@@ -759,7 +764,27 @@ export function options(
 
   function view(f: Frame) {
     redraw = f.redraw
-    if (desk && (sizeChanged || flat !== g.flat || !!frame.desk !== desk.open || !!frame.second !== table.prefs.both)) {
+    const plain = terminal?.useText(f) ?? false
+    if (plain !== textMode) {
+      textMode = plain
+      heldSquare = undefined
+      motion = undefined
+      cancelDrag()
+      sizeChanged = dirty = true
+    }
+    if (terminal && !plain) {
+      const width = f.rect.columns * (f.cellSize?.width || 8)
+      const height = f.rect.rows * (f.cellSize?.height || 16)
+      if (width && height && (screen.width !== width || screen.height !== height)) {
+        screen = { width, height }
+        sizeChanged = true
+      }
+    }
+    if (
+      !plain &&
+      desk &&
+      (sizeChanged || flat !== g.flat || !!frame.desk !== desk.open || !!frame.second !== table.prefs.both)
+    ) {
       frame = table.prefs.both ? paired(screen, desk.open) : arrange(screen, g.flat, desk.open)
       second = frame.second && new Surface(frame.second.width, frame.second.height)
       desk.cancelPress()
@@ -866,6 +891,11 @@ export function options(
       desk.state.front = !menu.sheet
       desk.state.hideRecord = !!frame.record && frame.record.height >= 120 && table.prefs.record
     }
+    if (plain && terminal) {
+      terminal.draw(f, cursor, opening ? since : undefined, replay)
+      if (opening || (replay && !replay.done) || cpuAt !== undefined || table.notice) f.animate()
+      return
+    }
     const elapsed = f.time - (startAt ?? f.time)
     const tick = replay ? Math.floor(f.time / 40) : Math.floor(elapsed / (g.flat ? 24 : 40))
     const clocks = fics?.clocks()
@@ -930,6 +960,7 @@ export function options(
         clocks,
         desk && {
           open: desk.open,
+          canAsk: desk.canAsk,
           study: !!desk.study,
           sounds: desk.state.sounds,
           speech: desk.state.speech,
@@ -958,7 +989,7 @@ export function options(
       lastFrame = tick
       dirty = false
     }
-    drawImage(f, desk && !table.native ? { x: 0, y: 0, columns: W / 8, rows: H / 16 } : viewport(f), image)
+    drawImage(f, desk && !table.native ? { x: 0, y: 0, columns: W / 8, rows: H / 16 } : viewport(f, frame), image)
     if (motion || transient || !!table.notice || opening || (replay && !replay.done) || cpuAt !== undefined) f.animate()
   }
 
@@ -968,7 +999,39 @@ export function options(
     keys(key, f) {
       const m = key.mouse
       if (m) {
-        const rect = viewport(f)
+        if (terminal && textMode) {
+          if (m.action !== 'press' && m.action !== 'release') return true
+          if (m.button !== 'left') return true
+          const down = m.action === 'press'
+          if (down) heldSquare = undefined
+          if (table.opening !== 'off' || replay) {
+            if (down) command('escape')
+          } else {
+            const hit = terminal.pointer(m.x, m.y, down)
+            if (typeof hit === 'string') command(hit)
+            else if (hit !== undefined) {
+              if (desk?.study) {
+                if (down) desk.puzzleSquare(hit)
+              } else if (!cpuTurn() && g.canSelect()) {
+                if (down) {
+                  const again = hit === g.selected
+                  if (!again) select(hit)
+                  if (g.selected === hit) heldSquare = { square: hit, again }
+                } else if (
+                  heldSquare &&
+                  g.selected === heldSquare.square &&
+                  (heldSquare.again || hit !== heldSquare.square)
+                )
+                  select(hit)
+              }
+            }
+          }
+          if (!down) heldSquare = undefined
+          onChanges?.()
+          redrawInput()
+          return true
+        }
+        const rect = viewport(f, frame)
         if (m.button === 'left' || m.action === 'move') {
           const x = Math.floor(((m.x - rect.x + 0.5) * frame.width) / rect.columns)
           const y = Math.floor(((m.y - rect.y + 0.5) * frame.height) / rect.rows)
@@ -976,32 +1039,10 @@ export function options(
         }
         return true
       }
-      if (key.ctrl || key.alt) return false
-      if (table.native && desk && table.opening === 'off' && !replay && !menu.sheet) {
-        if (key.base === '/' && !desk.state.focused) {
-          desk.toggle(true)
-          desk.state.focused = true
-          redrawInput()
-          onChanges?.()
-          return true
-        }
-        if (desk.state.focused && desk.open) {
-          if (key.base === 'escape' && !desk.study) {
-            desk.state.focused = false
-          } else if (key.base === 'backspace' || key.name === 'char' || key.name === 'paste' || key.base === 'space') {
-            const s = desk.state
-            s.draft =
-              key.base === 'backspace'
-                ? s.draft.slice(0, -1)
-                : (s.draft + (key.base === 'space' ? ' ' : key.text)).slice(0, 400)
-            s.start = s.end = s.draft.length
-          } else desk.key(key.base)
-          redrawInput()
-          onChanges?.()
-          return true
-        }
-      }
-      command(key.base)
+      if (key.ctrl && (key.base === 'c' || key.base === 'z')) return false
+      const mapped = table.opening === 'off' && !replay ? terminal?.key(key, f) : undefined
+      if (mapped === undefined && (key.ctrl || key.alt)) return false
+      command(mapped ?? key.base)
       onChanges?.()
       dirty = true
       return true

@@ -1,26 +1,37 @@
 import { start } from './app.ts'
 import { Desk } from './companion/desk.ts'
 import { Game } from './game.ts'
-import { connectFics, FicsGame } from './fics.ts'
-import { connectBrowserFics } from './fics-browser.ts'
-import type { BlitzControl } from './fics-game.ts'
+import { TerminalView } from './terminal-view.ts'
+import { connectFicsSocket } from './fics-websocket.ts'
+import { FicsGame, type BlitzControl } from './fics-game.ts'
 import { addEntry, exportPGN, loadGame } from './library.ts'
 import { clipboard, copyLink, NativeAudio, NativeStorage, readGame, usage } from './native.ts'
+import { nativeCredentials } from './native-credentials.ts'
+import { NativeSession } from './native-session.ts'
 import { promptFicsLogin } from './native-login.ts'
 import { canChangeAccount, Table } from './table.ts'
 
 async function run(args: string[]) {
   if (args.includes('--help') || args.includes('-h')) return console.log(usage)
   const storage = new NativeStorage()
-  const { prefs, settings, entries, source, destination, login } = storage.load(args)
+  const session = new NativeSession(storage, nativeCredentials)
+  if (args.length === 1 && args[0] === '--forget') {
+    await session.forget()
+    return console.log('Saved FICS sign-in removed.')
+  }
+  const { prefs, settings, entries, source, destination, login, text, watch, eve, remember, guest } = storage.load(args)
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Open ChessDuel 64 in an interactive terminal.')
+  let signOut = false
+  let allowResume = !guest
+  const choice = { remember }
   let requestLogin = login
   const initial = source ? readGame(source) : undefined
   const audio = new NativeAudio()
   const table = new Table()
-  table.native = true
+  if (watch) table.onConnect = 'watch'
   table.prefs = prefs
   table.entries = entries
-  if (prefs.intro && prefs.motion && !initial && prefs.mode === 'otb') table.opening = 'play'
+  if (prefs.intro && prefs.motion && !initial && prefs.mode === 'otb') table.opening = 'wait'
 
   const local = new Game()
   local.mode = prefs.localMode
@@ -36,18 +47,31 @@ async function run(args: string[]) {
   try {
     while (true) {
       const online = game instanceof FicsGame ? game : undefined
-      const member = requestLogin
-      requestLogin = false
-      let credentials = member ? await promptFicsLogin() : undefined
+      let error = ''
+      let credentials
+      if (online && allowResume) {
+        try {
+          credentials = await session.resume()
+        } catch {
+          error = 'Cannot read saved sign-in. Sign in or continue as guest.'
+        }
+      }
+      const member = requestLogin || !!credentials || !!error
+      if (requestLogin && !credentials) {
+        credentials = await promptFicsLogin(process.stdin, process.stdout, choice)
+        if (credentials && choice.remember) session.remember(credentials)
+        choice.remember = false
+      }
       if (online) {
         if (member) {
-          table.onConnect = 'account'
+          if (!credentials || (requestLogin && !table.onConnect)) table.onConnect = 'account'
           if (!credentials) {
             online.disconnect()
             online.needsLogin = true
-            online.authError = online.message = 'Sign-in cancelled.'
+            online.authError = online.message = error || 'Sign-in cancelled.'
           }
         }
+        requestLogin = false
         online.flat = prefs.flat
         online.battle = prefs.battle
         online.control = prefs.control
@@ -76,6 +100,8 @@ async function run(args: string[]) {
       const desk = new Desk(
         {
           native: true,
+          eve,
+          both: () => prefs.both,
           game: () => game,
           mode: switchMode,
           draw: () => app?.invalidate(),
@@ -114,6 +140,7 @@ async function run(args: string[]) {
         },
         settings
       )
+      const terminal = (table.native = new TerminalView(table, game, desk, text))
       desk.state.commentary = prefs.commentary
       if (prefs.desk) desk.toggle(true)
       function speak(text: string) {
@@ -182,6 +209,8 @@ async function run(args: string[]) {
               }
               if (!online || next || !canChangeAccount(online)) break
               requestLogin = action.action === 'login'
+              signOut = action.action === 'logout'
+              allowResume = false
               next = new FicsGame()
               app?.stop()
               break
@@ -201,18 +230,26 @@ async function run(args: string[]) {
               storage.write('games.json', JSON.stringify(action.entries))
               break
             case 'import':
-              review(readGame())
+              terminal.prompt('Open PGN file', (path) => {
+                try {
+                  review(readGame(path || undefined))
+                } catch {
+                  table.notice = path ? 'Could not open that PGN.' : 'Enter a file path or copy a legal PGN.'
+                }
+              })
               break
-            case 'note': {
-              const note = clipboard().trim()
-              if (!note) {
-                table.notice = 'Copy a note first.'
-                break
-              }
-              table.annotation(desk.study?.record ?? game, desk.board.history.length, note)
-              table.notice = 'Note saved.'
+            case 'note':
+              terminal.prompt('Note on this move (100 characters)', (input) => {
+                try {
+                  const note = input || clipboard().trim()
+                  if (!note) throw new Error()
+                  table.annotation(desk.study?.record ?? game, desk.board.history.length, note)
+                  table.notice = 'Note saved.'
+                } catch {
+                  table.notice = 'Could not save the note.'
+                }
+              })
               break
-            }
             case 'pgn':
               files.push(storage.export(action.text, destination))
               exported = true
@@ -230,12 +267,7 @@ async function run(args: string[]) {
             }
           }
         } catch {
-          table.notice =
-            action.type === 'import'
-              ? 'Copy a valid PGN first.'
-              : action.type === 'note'
-                ? 'Could not paste a note.'
-                : 'Could not save the file.'
+          table.notice = 'Could not save the file.'
         }
       }
       app = start(game.flat, undefined, game, changed, switchMode, desk, undefined, table)
@@ -263,6 +295,11 @@ async function run(args: string[]) {
       if (online) {
         const redraw = () => {
           clearTimeout(retry)
+          if (member)
+            session.update(online, (message) => {
+              table.notice = message
+              app?.invalidate()
+            })
           if (online.phase === 'playing') attempts = 0
           if (!member && online.phase === 'offline' && attempts < 3)
             retry = setTimeout(online.reconnect, 1000 * 2 ** attempts++)
@@ -270,19 +307,36 @@ async function run(args: string[]) {
           changed()
         }
         if (member) {
-          // No guest fallback, credential storage or automatic password retries.
+          // A dropped member session must never retry or fall back to a guest.
           online.reconnect = () => app?.invoke('account')
-          if (credentials) close = connectBrowserFics(online, redraw, credentials)
+          if (credentials) close = connectFicsSocket(online, redraw, credentials)
           credentials = undefined
-        } else close = connectFics(online, redraw)
+        } else {
+          online.reconnect = () => {
+            if (online.phase !== 'offline') return
+            close?.()
+            close = connectFicsSocket(online, redraw)
+          }
+          close = connectFicsSocket(online, redraw)
+        }
       }
       try {
         await app.done()
       } finally {
+        desk.stop()
         clearTimeout(retry)
         clearInterval(ticks)
         close?.()
         audio.close()
+        await session.close()
+        if (signOut && storage.remembered) {
+          try {
+            await session.forget()
+          } catch {
+            console.error('Signed out. Could not remove the saved login. Try --forget.')
+          }
+        }
+        signOut = false
       }
       changed()
       if (!next) {

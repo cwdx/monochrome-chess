@@ -44,9 +44,14 @@ const passwordPrompt = /(?:^|\n)\s*password:\s*$/i
 const guestPrompt = /Press return to enter (?:the )?(?:server|FICS) as/i
 const sessionBanner = /(?:^|\n)\s*\*{4} Starting FICS session as ([a-z]+)((?:\([^()\n]*\))*) \*{4}/i
 const failed = 'FICS sign-in failed. Check your handle and password.'
+const unrecognised = 'FICS does not recognise that handle. Check it or register.'
+export function loginRejected(message?: string) {
+  return message === failed || message === unrecognised
+}
+
 const closed = 'FICS disconnected. Sign in again or play as a guest.'
 
-export function connectBrowserFics(
+export function connectFicsSocket(
   game: FicsGame,
   update: (previous: FicsGame['history'][number] | undefined) => void,
   login?: FicsLogin,
@@ -85,7 +90,14 @@ export function connectBrowserFics(
   let stopped = false
   let step: 'login' | 'guest' | 'prompt' | 'password' | 'session' | 'ready' = 'login'
   let buffer = ''
-  const timer = setTimeout(() => end('FICS connection timed out. Try again.'), 12000)
+  // Give each handshake step its own deadline. Slow TLS setup shouldn't
+  // consume the time reserved for the server's password challenge.
+  const timeout = () => setTimeout(() => end('FICS connection timed out. Try again.'), 12000)
+  let timer = timeout()
+  function progress() {
+    clearTimeout(timer)
+    timer = timeout()
+  }
   const send = (cmd: string) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(timeseal(cmd))
   }
@@ -115,7 +127,9 @@ export function connectBrowserFics(
     game.ready()
   }
   ws.onopen = () => {
-    if (!stopped) send('TIMESEAL2|ChessDuel64|web|')
+    if (stopped) return
+    progress()
+    send('TIMESEAL2|ChessDuel64|web|')
   }
   ws.onmessage = ({ data }) => {
     if (stopped) return
@@ -134,6 +148,7 @@ export function connectBrowserFics(
       if (loginPrompt.test(buffer)) {
         step = member ? 'password' : 'guest'
         buffer = ''
+        progress()
         send(handle ?? 'guest')
       }
     } else if (step === 'guest') {
@@ -148,8 +163,7 @@ export function connectBrowserFics(
       buffer = buffer.slice(buffer.toLowerCase().indexOf('fics%') + 5)
       ready()
     } else if (step === 'password' || step === 'session') {
-      if (guestPrompt.test(buffer) || /not a registered name|unregistered name/i.test(buffer))
-        return end('FICS does not recognise that handle. Check it or register.')
+      if (guestPrompt.test(buffer) || /not a registered name|unregistered name/i.test(buffer)) return end(unrecognised)
       if (/already (?:logged in|connected)/i.test(buffer))
         return end('That handle is already signed in. Sign out there first.')
       if (loginPrompt.test(buffer) || /invalid password|incorrect password|try again\./i.test(buffer))
@@ -170,6 +184,7 @@ export function connectBrowserFics(
           // dropped before the server can send another login prompt.
           const secret = password
           password = undefined
+          progress()
           send(secret)
         }
       } else {

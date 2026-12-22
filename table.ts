@@ -1,3 +1,4 @@
+import type { TerminalView } from './terminal-view.ts'
 import type { Game } from './game.ts'
 import { addEntry, entry, findEntry, type Entry, resultCode } from './library.ts'
 import { defaults, type Preferences } from './preferences.ts'
@@ -31,7 +32,7 @@ export class Table {
   selected = 0
   invitation?: { name: string; control: BlitzControl }
   reviewAfterDisconnect?: Game
-  native = false
+  native?: TerminalView
   touch = false
   onConnect?: 'account' | 'invite' | 'offers' | 'watch'
   opening: 'wait' | 'play' | 'off' = 'off'

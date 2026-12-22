@@ -1,5 +1,6 @@
 node_modules/
 dist/
+bin/chessduel64.mjs
 shots/
 .eve/
 .vercel/

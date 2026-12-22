@@ -1,0 +1,36 @@
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { isBuiltin } from 'node:module'
+import { build } from 'vite'
+
+// Use Vite's Node resolver without the website's Eve plugin, browser
+// environment substitutions or public assets. Keep the real terminal's env.
+const { output } = await build({
+  configFile: false,
+  envDir: false,
+  ssr: { noExternal: true },
+  build: {
+    ssr: 'cli.ts',
+    target: 'node24',
+    write: false,
+    license: true,
+    rolldownOptions: { output: { codeSplitting: false } },
+  },
+})
+const cli = output.find((item) => item.type === 'chunk' && item.isEntry)
+const notices = output.find((item) => item.type === 'asset' && item.fileName === '.vite/license.md')
+if (!cli || !notices || output.length !== 2 || ![...cli.imports, ...cli.dynamicImports].every(isBuiltin))
+  throw new Error('Expected one standalone Node entry and its licence notices.')
+
+const path = 'bin/chessduel64.mjs'
+const licenses = readFileSync('LICENSE', 'utf8') + '\n' + notices.source
+mkdirSync('bin', { recursive: true })
+writeFileSync(path, `#!/usr/bin/env node
+// ChessDuel 64 · GPL-3.0-or-later
+// Source and build instructions at https://github.com/cwdx/monochrome-chess
+${cli.code}
+/*!
+${licenses.replaceAll('*/', '* /')}
+*/
+`)
+chmodSync(path, 0o755)
+console.log('Built ' + path)

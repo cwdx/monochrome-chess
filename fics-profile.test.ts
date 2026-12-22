@@ -55,6 +55,26 @@ test('only own requested statistics are retained and selected by the clock', () 
   assert.equal(parseStyle12(board.replace('1 3 2 39', '1 180 2 39'))?.control, '3+2')
 })
 
+test('the live Finger header admits a partial ratings table only for the signed-in player', () => {
+  const { game } = session()
+  game.receiveBatch([
+    'Other tells you: Finger of Archer:',
+    profile[2],
+    'Finger of SomeoneElse:',
+    profile[2],
+    'Finger of archer:',
+    'rating     RD      win    loss    draw   total   best',
+    'Blitz      1520    350.0       3       1       0       4',
+    'Standard   1600    350.0       1       1       1       3',
+    'Timeseal  : On',
+    profile[4],
+  ])
+  assert.deepEqual(game.myRatings.map(row => [row.category, row.rating]), [['Blitz', '1520'], ['Standard', '1600']])
+  assert.equal(game.myRating, '1520')
+  game.control = '2+1'
+  assert.equal(game.myRating, undefined)
+})
+
 test('rated play is opt-in, excludes guests and computers and rechecks the selected offer at acceptance', () => {
   const { game, wire } = session()
   game.receiveBatch([

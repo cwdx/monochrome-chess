@@ -96,7 +96,7 @@ test('native settings, archive and legal PGN survive a restart without replacing
   const imported = readGame(path)
   store.write('games.json', JSON.stringify([imported]))
   const restored = new NativeStorage(folder).load([])
-  assert.deepEqual(restored, {prefs, settings, entries:[imported], source:undefined, destination:undefined, login:false})
+  assert.deepEqual(restored, {prefs, settings, entries:[imported], source:undefined, destination:undefined, login:false, text:false, watch:false, eve:undefined, remember:false, guest:false})
   const dest = store.export(exportPGN(imported))
   assert.deepEqual(readGame(dest).board, imported.board)
   assert.throws(() => store.export('wrong',dest))
@@ -118,4 +118,15 @@ test('all native cues generate bounded mono PCM without invoking a sound device'
     assert.equal(wav.readUInt32LE(24), introRate)
     assert.equal(wav.readUInt32LE(40), 2 * samples.length)
   }
+})
+
+test('the terminal remember switch is opt-in, reversible and stays masked', async () => {
+  const {input,output,screen}=terminal()
+  const choice={remember:false}
+  const pending=promptFicsLogin(input,output,choice)
+  input.write('Bishop\rkeep\x12\x12\x12me\r')
+  assert.deepEqual(await pending,{handle:'Bishop',password:'keepme'})
+  assert.equal(choice.remember,true)
+  assert.doesNotMatch(screen(),/keep/)
+  assert.match(screen(),/Remember on this device/)
 })

@@ -5,7 +5,7 @@ import { Game, computer, moves, promotions } from '../game.ts'
 import { FicsGame, type BlitzControl } from '../fics-game.ts'
 import { clean, completions, isLive, resolveMove, seekTime, type Choice } from './commands.ts'
 import { controlFor } from './intents.ts'
-import { receive, type Activity } from './stream.ts'
+import { askPath, receive, type Activity } from './stream.ts'
 import { Study, checkArrows, copyBoard, mateInOne, moveNumber, opening } from './study.ts'
 import { minDeskHeight } from '../layout.ts'
 import { Panel, specification, type Action, type AudioSettings, type Line, type PanelState } from './panel.ts'
@@ -18,6 +18,7 @@ export type Port = {
   mode: (next: 'otb' | 'fics', seek?: BlitzControl) => void
   post: (event: Record<string, unknown>) => void
   native?: boolean
+  eve?: string
   both?: () => boolean
   playFromHere?: (game: Game) => void
 }
@@ -88,6 +89,10 @@ export class Desk {
     this.version = revision(port.game())
   }
 
+  get canAsk() {
+    return (!this.port.native || !!this.port.eve) && !isLive(this.port.game())
+  }
+
   get board() {
     const g = this.port.game()
     if (!this.study) return g
@@ -121,7 +126,7 @@ export class Desk {
   }
 
   private announce(speak = false) {
-    const { body, actions, variation, title } = this.setup ?? this.current
+    const { body, actions, variation, title } = this.message
     const plies = (variation ?? []).map((san, i) => [san, 'ply:' + (i + 1)])
     const text = this.study && title !== 'The Vizier' ? title + '   ' + body : body
     this.port.post({
@@ -252,13 +257,22 @@ export class Desk {
       : 0
   }
 
-  draw(width: number, height = minDeskHeight) {
-    if (this.panel.width !== width || this.panel.height !== height) this.panel = new Panel(width, height)
+  get message() {
     let current = this.setup ?? this.current
     if (this.state.commentary === false) {
-      if (current.intro) current = { ...current, body: 'Type a move or ask about the position.' }
+      if (current.intro)
+        current = {
+          ...current,
+          body: this.canAsk ? 'Type a move or ask about the position.' : 'Type a move or command.',
+        }
       if (current.title === 'Puzzle' && this.study?.solved) current = { ...current, body: 'Checkmate.' }
     }
+    return current
+  }
+
+  draw(width: number, height = minDeskHeight) {
+    if (this.panel.width !== width || this.panel.height !== height) this.panel = new Panel(width, height)
+    const current = this.message
     const end = this.log.length - Number(current === this.log.at(-1)) - Number(!!current.question || this.state.busy)
     const history = this.setup || this.study || this.cursor < this.log.length ? [] : this.log.slice(0, Math.max(0, end))
     const g = this.port.game()
@@ -273,6 +287,7 @@ export class Desk {
               : 'Lobby'
           : 'Local'))
     this.state.native = this.port.native
+    this.state.canAsk = this.canAsk
     this.state.record =
       this.setup || this.state.hideRecord || this.study?.kind === 'Puzzle'
         ? undefined
@@ -618,7 +633,7 @@ export class Desk {
         ],
         'Checkmate'
       )
-    } else if (this.port.native) {
+    } else if (!this.canAsk) {
       this.action('hint')
     } else {
       void this.ask(question === 'Why?' && entry ? 'Why did ' + moveNumber(entry) + ' matter?' : question)
@@ -650,7 +665,13 @@ export class Desk {
     else if (id === 'audio-settings') {
       this.toggle(true)
       if (this.port.native)
-        return this.show(line('Sound', 'Voice input is available in the browser.', [['Back', 'resume']]))
+        return this.show(
+          line('Sound', 'Spoken replies use a local voice.', [
+            [this.state.sounds ? 'Mute effects' : 'Enable effects', 'sound'],
+            [this.state.speech ? 'Mute voice' : 'Speak replies', 'speech'],
+            ['Back', 'resume'],
+          ])
+        )
       this.show(
         line('Voice', 'Mic takes one turn. Listen stays on. Voice input uses a local model.', [
           ['Mic', 'mic'],
@@ -664,7 +685,7 @@ export class Desk {
       const key = id === 'speech' ? 'speech' : 'sounds'
       this.state[key] = !this.state[key]
       this.port.post({ type: 'audio', sounds: this.state.sounds, speech: this.state.speech })
-      if (this.current.title === 'Voice') return this.action('audio-settings')
+      if (this.current.title === 'Voice' || this.current.title === 'Sound') return this.action('audio-settings')
       this.port.draw()
     } else if (id === 'more') {
       this.state.page = (this.state.page + 1) % this.panel.pages
@@ -911,17 +932,14 @@ export class Desk {
       if (options?.length === 1) return this.fork(new Study('Variation', before, 0, [options[0].label]))
       return this.reply('That move cannot replace ' + moveNumber(this.board.history.at(-1)) + '.', [['Back', 'resume']])
     }
-    if (this.port.native)
-      return this.reply(
-        'Try a move, hint, review, puzzle or seek 3+2. Online questions are available in the browser.',
-        homeActions
-      )
+    if (!this.canAsk)
+      return this.reply('Try a move, hint, review or puzzle. Start with --eve URL for online questions.', homeActions)
     void this.ask(input)
   }
 
   private async ask(question: string) {
     this.stop()
-    if (isLive(this.port.game()) || this.port.native) return
+    if (!this.canAsk) return
     const g = this.board
     const at = revision(g)
     const request = (this.request = new AbortController())
@@ -943,8 +961,9 @@ export class Desk {
         ? { fen: makeFen(previous.pos.toSetup()), move: previous.san, suggestion: makeSan(previous.pos, alternative) }
         : undefined
     try {
-      const response = await fetch('/eve/v1/chess/ask', {
+      const response = await fetch(this.port.eve ?? askPath, {
         method: 'POST',
+        redirect: 'error',
         headers: { accept: 'application/x-ndjson', 'content-type': 'application/json', 'x-chessduel': '1' },
         body: JSON.stringify({
           thread: this.thread,

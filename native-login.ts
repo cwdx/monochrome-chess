@@ -1,4 +1,4 @@
-import type { FicsLogin } from './fics-browser.ts'
+import type { FicsLogin } from './fics-websocket.ts'
 
 type TerminalInput = NodeJS.ReadableStream & {
   isTTY?: boolean
@@ -10,7 +10,8 @@ type TerminalInput = NodeJS.ReadableStream & {
 // receive the password, even while a player is editing it.
 export async function promptFicsLogin(
   input: TerminalInput = process.stdin,
-  output: NodeJS.WritableStream & { isTTY?: boolean } = process.stdout
+  output: NodeJS.WritableStream & { isTTY?: boolean } = process.stdout,
+  choice?: { remember: boolean }
 ): Promise<FicsLogin | undefined> {
   if (!input.isTTY || !output.isTTY) throw new Error('FICS sign-in needs an interactive terminal.')
   const wasRaw = input.isRaw
@@ -21,6 +22,16 @@ export async function promptFicsLogin(
   function read(chunk: string | Buffer) {
     for (const key of chunk.toString().replaceAll('\r\n', '\n')) {
       if (key === '\x03' || key === '\x04' || key === '\x1b') return cancel()
+      if (key === '\x12' && choice) {
+        choice.remember = !choice.remember
+        output.write(
+          '\r\n' +
+            (choice.remember ? 'Remember on this device.' : 'This session only.') +
+            '\r\n' +
+            (handle ? 'Password: ' + '*'.repeat(field.length) : 'Handle: ' + field)
+        )
+        continue
+      }
       if (key === '\r' || key === '\n') {
         if (!field) return cancel()
         if (handle !== undefined) return resolve({ handle, password: field })
@@ -41,7 +52,14 @@ export async function promptFicsLogin(
   try {
     input.setRawMode(true)
     if (!input.isRaw) throw new Error('Could not mask the password. Sign-in cancelled.')
-    output.write('Sign in at www.freechess.org. Esc cancels.\r\nThis sets board style 12 and enables game offers on FICS.\r\nHandle: ')
+    if (choice)
+      output.write(
+        (choice.remember ? 'Remember on this device.' : 'This session only.') +
+          ' Ctrl+R toggles saving in the system keyring.\r\n'
+      )
+    output.write(
+      'Sign in at www.freechess.org. Esc cancels.\r\nThis sets board style 12 and enables game offers on FICS.\r\nHandle: '
+    )
     input.once('end', cancel).once('error', cancel).on('data', read)
     input.resume()
     return await promise

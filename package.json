@@ -1,13 +1,14 @@
 {
   "name": "chessduel-64",
   "version": "1.0.0",
-  "description": "One-bit medieval chess for Ghostty and the browser",
+  "description": "One-bit medieval chess for the terminal and browser",
   "scripts": {
     "test": "node --test test.ts *.test.ts",
     "start": "node cli.ts",
     "check": "tsc",
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
+    "build:terminal": "node scripts/build-terminal.mjs",
     "shots": "npm run build && node screenshots.ts"
   },
   "license": "GPL-3.0-or-later",

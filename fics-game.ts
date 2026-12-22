@@ -296,7 +296,7 @@ export class FicsGame extends Game {
   // Read only our own statistics table. Ignore notes, addresses, login
   // information and chat, and never keep raw profile text.
   private readProfile(line: string) {
-    const header = /^Statistics for (\w+)(?:\([A-Za-z*]+\))*:?(?:\s|$)/.exec(line)
+    const header = /^(?:Finger of|Statistics for) (\w+)(?:\([A-Za-z*]+\))*:?(?:\s|$)/.exec(line)
     if (header) {
       if (header[1].toLowerCase() === this.guest?.toLowerCase()) this.profileRows = 12
       else this.profileRows = 0
