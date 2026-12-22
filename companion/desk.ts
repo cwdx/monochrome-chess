@@ -1,20 +1,27 @@
-import { alternatives, loadGame, notesFor } from '../library.ts'
+import { alternatives, loadGame, notesFor, type Entry } from '../library.ts'
 import { drill, firstMove, markAttempt } from './drills.ts'
-import { lessonsByOpening } from './study.ts'
 import { turningPoint, type Engine } from '../engine.ts'
 import type { Table } from '../table.ts'
-import { parseSan } from 'chessops/san'
 import { makeFen } from 'chessops/fen'
-import { makeSan } from 'chessops/san'
-import { makeSquare } from 'chessops/util'
+import { makeSan, parseSan } from 'chessops/san'
+import { makeSquare, opposite } from 'chessops/util'
 import { Game, computer, moves, promotions } from '../game.ts'
 import { FicsGame, type BlitzControl } from '../fics-game.ts'
-import { clean, completions, isLive, resolveMove, seekTime, type Choice } from './commands.ts'
-import { controlFor } from './intents.ts'
+import {
+  clean,
+  completions,
+  exactCommand,
+  isLive,
+  liveControls,
+  resolveMove,
+  seekTime,
+  type Choice,
+} from './commands.ts'
+import { controlFor, privateInput } from './intents.ts'
 import { askPath, receive, type Activity } from './stream.ts'
-import { Study, checkArrows, copyBoard, mateInOne, moveNumber, opening } from './study.ts'
+import { Study, lessonsByOpening, checkArrows, copyBoard, mateInOne, moveNumber, opening } from './study.ts'
 import { minDeskHeight } from '../layout.ts'
-import { Panel, specification, type Action, type AudioSettings, type Line, type PanelState } from './panel.ts'
+import { Panel, type Action, type AudioSettings, type Line, type PanelState } from './panel.ts'
 
 export type Port = {
   engine?: Engine
@@ -27,13 +34,11 @@ export type Port = {
   post: (event: Record<string, unknown>) => void
   native?: boolean
   eve?: string
-  both?: () => boolean
-  playFromHere?: (game: Game) => void
 }
 const studyActions: Action[] = [
   ['Review', 'review'],
   ['Opening', 'opening'],
-  ['Lesson', 'lesson'],
+  ['Lessons', 'lessons'],
   ['Daily', 'daily'],
 ]
 const homeActions: Action[] = [
@@ -42,11 +47,8 @@ const homeActions: Action[] = [
   ['Study', 'study'],
   ['History', 'history'],
 ]
+const playerSide = (g: Game) => (g instanceof FicsGame ? g.side : g.mode === 'CPU' ? opposite(g.cpuSide) : undefined)
 const fen = (g: Game) => makeFen(g.pos.toSetup())
-// Route attempted login commands away from the conversation and recall log.
-const privateInput = (text: string) =>
-  /^(?:\/?(?:fics +)?(?:log ?in|sign ?in|password|pass)\b|(?:my |fics )?password\s*[:=])/i.test(text.trim())
-
 const revision = (g: Game) =>
   [
     g.mode,
@@ -233,7 +235,7 @@ export class Desk {
     const g = this.port.game()
     const next = revision(g)
     if (this.version === next) return
-    this.latest = undefined
+    this.training = undefined
     if (isLive(g)) this.port.engine?.close()
     this.version = next
     this.stop()
@@ -310,13 +312,17 @@ export class Desk {
         : (this.study?.record ?? g).history
     this.state.ply = this.study?.index ?? g.history.length
     this.state.locked = isLive(g)
-    this.panel.paint(
-      specification(current),
-      this.setup ? { ...this.state, busy: false } : this.state,
-      Date.now(),
-      history
-    )
+    this.panel.paint(current, this.setup ? { ...this.state, busy: false } : this.state, Date.now(), history)
     return this.panel
+  }
+
+  private begin(pending: Line) {
+    this.stop()
+    this.pending = { previous: this.current, proposed: this.proposed }
+    const request = (this.request = new AbortController())
+    this.state.busy = true
+    this.show(pending)
+    return request
   }
 
   stop() {
@@ -395,7 +401,10 @@ export class Desk {
     this.stop()
     this.cancelPress()
     this.forks = []
-    if (this.study?.kind !== 'Review' || source !== this.study.record) this.study = new Study('Review', source)
+    if (this.study?.kind !== 'Review' || source !== this.study.record) {
+      this.study = new Study('Review', source)
+      this.study.player = playerSide(source)
+    }
     this.study.go(ply ?? this.study.length - Number(source.pos.isCheckmate()))
     this.displayStudy()
   }
@@ -411,7 +420,8 @@ export class Desk {
     const before = copyBoard(source, source.history.length - 1)
     if (!before.play(source.history.at(-1)!.move) || fen(before) !== fen(source)) return false
     this.toggle(true)
-    this.preview('Puzzle', -1, copyBoard(source, source.history.length - 1))
+    before.undo()
+    this.preview('Puzzle', -1, before)
     return true
   }
 
@@ -420,41 +430,29 @@ export class Desk {
     this.stop()
     this.cancelPress()
     if (kind === 'Review') return this.reviewAt(undefined, this.study?.record ?? this.port.game())
-    if (kind === 'Variation') return this.fork(new Study(kind, source))
+    const next = new Study(kind, source, n ?? (kind === 'Puzzle' ? this.puzzle++ : 0))
+    if (kind === 'Variation') return this.fork(next)
     this.forks = []
-    this.study = new Study(kind, source, n ?? (kind === 'Puzzle' ? this.puzzle++ : 0))
+    this.study = next
     this.displayStudy()
   }
 
-  private displayStudy() {
+  private displayStudy(error?: string) {
     const s = this.study!
     this.proposed = undefined
     if (s.kind === 'Puzzle') {
-      const body = !s.exercise && s.solved && this.state.commentary === false ? 'Checkmate.' : s.caption
-      this.show(
-        line(
-          'Puzzle',
-          body,
-          s.solved
-            ? [
-                ['Replay', 'replay'],
-                [s.exercise ? 'Practice' : 'Another', s.exercise ? 'practice' : 'puzzle'],
-                ['Return', 'home'],
-              ]
-            : [
-                ['Hint', 'hint'],
-                ['Return', 'home'],
-              ]
-        )
-      )
-      return
+      const actions: Action[] = s.solved
+        ? [['Replay', 'replay'], s.exercise ? ['Practice', 'practice'] : ['Another', 'puzzle']]
+        : [['Hint', 'hint']]
+      actions.push(this.forks.length ? ['Back', 'back'] : ['Return', 'home'])
+      return this.show(line('Puzzle', error ?? s.caption, actions))
     }
     const actions: Action[] = [
       ['Prev', 'prev'],
       ['Next', 'next'],
       ['Why?', 'why'],
     ]
-    if (this.port.playFromHere && s.game.canSelect()) actions.push(['Play here', 'play-from-here'])
+    if (this.port.table && s.game.canSelect()) actions.push(['Play here', 'play-from-here'])
     const saved = this.port.table?.itemFor(s.record)
     const note = saved && notesFor(saved)[s.index]
     const branches = saved ? alternatives(saved, s.index) : []
@@ -464,10 +462,7 @@ export class Desk {
     else if (s.kind === 'Review' && this.port.engine) actions.push(['Analyse', 'analyse'])
     actions.push([this.forks.length ? 'Back' : 'Return', 'back'])
     this.show({
-      title:
-        s.kind === 'Sicilian'
-          ? s.lesson.title + '  ' + moveNumber(s.game.history.at(-1))
-          : moveNumber(s.game.history.at(-1)),
+      title: (s.kind === 'Lesson' ? s.lesson.title + '  ' : '') + moveNumber(s.game.history.at(-1)),
       body: note ? note + '   ' + s.caption : s.caption,
       graph: s.scores.length ? s.scores : undefined,
       index: s.index - s.start,
@@ -489,7 +484,7 @@ export class Desk {
     })
     if (this.forks.length > 16) this.forks.shift()
     this.study = next
-    next.go(index)
+    if (index !== next.index) next.go(index)
     this.displayStudy()
   }
 
@@ -587,7 +582,7 @@ export class Desk {
     )
   }
 
-  private trainingIndex = 0
+  private training?: { record: Game; task?: Entry['exercise']; index: number }
   private practiceGame(retry: boolean, offset = 0) {
     const games = this.port.table?.entries.filter((e) => (retry ? e.exercise : e.star && e.board.moves.length)) ?? []
     if (!games.length) {
@@ -601,40 +596,27 @@ export class Desk {
         ]
       )
     }
-    this.trainingIndex = (offset + games.length) % games.length
-    const item = games[this.trainingIndex]
-    const saved = loadGame(item)
-    if (!saved) return
+    const index = offset % games.length
+    const item = games[index]
+    const record = loadGame(item)
+    if (!record) return this.reply('Unable to open this game.', [['Back', 'practice']])
     const task = retry ? item.exercise : undefined
-    const title = task ? 'Try the improvement.' : (opening(saved)?.[1] ?? 'Personal opening')
-    this.show(
-      line(
-        title,
-        item.white + ' – ' + item.black + '   ' + (this.trainingIndex + 1) + '/' + games.length,
-        task
-          ? [
-              ['Retry', 'train:retry'],
-              ['Next', 'next:retry'],
-              ['Back', 'practice'],
-            ]
-          : [
-              ['White', 'train:white'],
-              ['Black', 'train:black'],
-              ['Next', 'next:book'],
-              ['Back', 'practice'],
-            ]
-      )
-    )
+    this.training = { record, task, index }
+    const choices: Action[] = task
+      ? [['Retry', 'train:retry']]
+      : [
+          ['White', 'train:white'],
+          ['Black', 'train:black'],
+        ]
+    if (games.length > 1) choices.push(['Next', 'next:game'])
+    choices.push(['Back', 'practice'])
+    const title = task ? 'Try the improvement.' : (opening(record)?.[1] ?? 'Personal opening')
+    this.show(line(title, item.white + ' – ' + item.black + '   ' + (index + 1) + '/' + games.length, choices))
   }
 
   private train(kind: string) {
-    const game = this.port.table?.entries.filter((e) =>
-      kind === 'retry' ? e.exercise : e.star && e.board.moves.length
-    )[this.trainingIndex]
-    if (!game) return this.practice()
-    const record = loadGame(game)
-    if (!record) return
-    const task = kind === 'retry' ? game.exercise : undefined
+    if (!this.training) return this.practice()
+    const { record, task } = this.training
     const start = task?.ply ?? (record.history[0]?.pos.turn === kind ? 0 : 1)
     const moves = task?.line ?? record.history.slice(start, 16).map((e) => e.san)
     const study = drill(record, start, moves, task ? 'Find the improvement.' : 'Recall your opening.')
@@ -650,21 +632,10 @@ export class Desk {
     if (!engine) return this.action('hint')
     if ((whole && !source.history.length) || (!whole && source.status()))
       return void this.reply(whole ? 'Play a few moves first.' : 'This position has ended.', [['Back', 'resume']])
-    this.stop()
     const at = revision(source)
-    const request = (this.request = new AbortController())
-    this.pending = { previous: this.current, proposed: this.proposed }
-    this.state.busy = true
     const pending = line('Stockfish', whole ? 'Checking the game for a turning point…' : 'Checking this position…')
-    this.show(pending)
-    const side =
-      source instanceof FicsGame
-        ? source.side
-        : source.mode === 'CPU'
-          ? source.cpuSide === 'white'
-            ? 'black'
-            : 'white'
-          : undefined
+    const request = this.begin(pending)
+    const side = this.study?.kind === 'Review' ? this.study.player : playerSide(source)
     const point = whole ? await turningPoint(engine, source, request.signal, side) : undefined
     const analysis = whole ? point?.best : await engine.search(source.pos, { nodes: 30000, signal: request.signal })
     if (this.request !== request) return
@@ -682,16 +653,19 @@ export class Desk {
       return
     }
     const actions: Action[] = []
-    const decision = point && source.history[point.index]
-    const title = decision ? 'Before ' + moveNumber(decision) : 'Stockfish · depth ' + analysis.depth
+    let title = 'Stockfish · depth ' + analysis.depth
     let body = 'Try ' + analysis.line[0] + '.'
-    if (point && decision) {
-      this.reviewAt(point.index, source)
-      this.study!.scores = point.scores
+    if (point) {
+      const { index, scores } = point
+      const decision = source.history[index]
+      title = 'Before ' + moveNumber(decision)
+      this.reviewAt(index, source)
+      this.study!.scores = scores
       if (decision.san !== analysis.line[0] && point.loss > 50) {
+        this.port.table?.exercise(source, index, analysis.line)
+        this.training = { record: source, task: { ply: index, line: analysis.line }, index: 0 }
+        actions.push(['Retry', 'train:retry'], ['Reveal', 'analyse'])
         body = 'Try this position again. Reveal the line when ready.'
-        this.port.table?.exercise(source, point.index, analysis.line)
-        actions.push(['Retry', 'train:current'], ['Reveal', 'analyse'])
       } else body = 'A decision worth reviewing. No clear improvement found.'
     } else if (analysis.mate) {
       body = (analysis.mate > 0 ? 'Mate in ' : 'The opponent threatens mate in ') + Math.abs(analysis.mate) + '.'
@@ -699,18 +673,12 @@ export class Desk {
       const score = (analysis.score * (source.pos.turn === 'white' ? 1 : -1)) / 100
       body += ' White’s evaluation ' + (score > 0 ? '+' : '') + score.toFixed(2) + '.'
     }
+    const concealed = actions.length > 0
     if (this.canAsk) actions.push(['Why?', 'explain-engine'])
     actions.push(['Back', 'resume'])
-    if (actions[0]?.[1] === 'train:current') {
-      this.latest = { game: source, index: point!.index, line: analysis.line }
-      this.reply(body, actions, title, { graph: point!.scores, index: point!.index })
-    } else {
-      this.proposed = new Study('Variation', this.board, 0, analysis.line)
-      this.reply(body, actions, title, { variation: analysis.line })
-    }
+    if (!concealed) this.proposed = new Study('Variation', this.board, 0, analysis.line)
+    this.reply(body, actions, title, { graph: point?.scores, index: point?.index, variation: this.proposed?.line })
   }
-
-  private latest?: { game: Game; index: number; line: string[] }
 
   private puzzleResult() {
     const s = this.study!
@@ -720,15 +688,8 @@ export class Desk {
       this.displayStudy()
     } else {
       s.go(s.length)
-      this.show(
-        line(
-          'Puzzle',
-          s.exercise ? 'That differs from the line. Try again.' : 'That leaves an escape. Try another move.',
-          [
-            ['Hint', 'hint'],
-            ['Return', 'home'],
-          ]
-        )
+      this.displayStudy(
+        s.exercise ? 'That differs from the line. Try again.' : 'That leaves an escape. Try another move.'
       )
     }
   }
@@ -820,7 +781,18 @@ export class Desk {
     }
     if (this.setup && id === 'send' && this.state.draft.trim()) this.action('stop-mic')
     const g = this.port.game()
+    if (id.startsWith('offer:')) {
+      id = id.slice(6)
+      if (!controlFor(id) || isLive(g)) return
+    }
     if (this.state.busy && !['sound', 'speech', 'mic', 'listen', 'send', 'focus'].includes(id)) this.stop()
+    if (Object.hasOwn(liveControls, id)) {
+      const key = liveControls[id as keyof typeof liveControls]
+      if (key === 'audio-settings') return this.action(key)
+      this.port.command(g instanceof FicsGame && (key === 'two' || key === 'player') ? 'local' : key)
+      if (id === 'cancel') this.home()
+      return
+    }
     if (id === 'send') {
       if (this.state.draft.trim()) this.submit(this.state.draft)
       else if (this.state.busy) {
@@ -866,25 +838,23 @@ export class Desk {
       this.cursor = this.log.length
       this.history(-1)
     } else if (id === 'earlier' || id === 'later') this.history(id === 'earlier' ? -1 : 1)
-    else if (id === 'record' || id === 'lobby') this.port.command(id === 'record' ? 'h' : 'g')
-    else if (id === 'flip') this.port.command('f')
-    else if (id === 'cancel') this.submit('cancel')
     else if (id.startsWith('choice:')) {
       const entry = this.choices[Number(id.slice(7))]
       if (entry && revision(this.board) === this.choiceBoard) this.play(entry)
     } else if (isLive(g)) this.home()
-    else if (id.startsWith('offer:')) {
-      const control = controlFor(id.slice(6))
-      if (!control) return
-      const key = control[1]
-      if (key === 'audio-settings') this.action(key)
-      else this.port.command(key)
-    } else if (id === 'why') this.explain()
+    else if (id === 'why') this.explain()
     else if (id.startsWith('review:')) this.reviewAt(Number(id.slice(7)), this.study?.record)
-    else if (id === 'replay') this.port.command('replay')
-    else if (id === 'play-from-here' && this.port.playFromHere && this.study && this.board.canSelect()) {
+    else if (['replay', 'library', 'save', 'export'].includes(id)) this.port.command(id)
+    else if (id === 'undo' && this.study) this.action(this.study.kind === 'Puzzle' ? 'resume' : 'prev')
+    else if (id === 'new' || id === 'undo') {
+      if (id === 'new' && g.history.length) this.toggle(false)
+      else this.home()
+      this.port.command(id === 'new' ? 'n' : 'u')
+    } else if (id === 'play-from-here' && this.port.table && this.study && this.board.canSelect()) {
       const source = this.study
-      this.port.playFromHere(copyBoard(this.board))
+      this.port.table.playFrom(copyBoard(this.board))
+      if (g instanceof FicsGame) this.port.mode('otb')
+      else this.port.sync(g.history.at(-1))
       if (this.study === source) this.home()
     } else if (id.startsWith('ply:')) {
       const study = this.proposed ?? this.study
@@ -918,17 +888,13 @@ export class Desk {
         line(
           'Lessons',
           'Choose an opening.',
-          lessonsByOpening.map((_, i) => [['Sicilian', 'Italian', 'Gambit', 'Caro-Kann', 'French'][i], 'lesson:' + i])
+          lessonsByOpening.map(({ title }, i) => [title, 'lesson:' + i])
         )
       )
-    } else if (id.startsWith('lesson:')) this.preview('Sicilian', +id.slice(7))
+    } else if (id.startsWith('lesson:') && lessonsByOpening[+id.slice(7)]) this.preview('Lesson', +id.slice(7))
     else if (id === 'repertoire' || id === 'retry') this.practiceGame(id === 'retry')
-    else if (id.startsWith('next:')) this.practiceGame(id === 'next:retry', this.trainingIndex + 1)
-    else if (id === 'train:current' && this.latest) {
-      const { game, index, line } = this.latest
-      const next = drill(game, index, line, 'Find the improvement.')
-      if (next) this.fork(next)
-    } else if (id.startsWith('train:')) this.train(id.slice(6))
+    else if (id === 'next:game' && this.training) this.practiceGame(!!this.training.task, this.training.index + 1)
+    else if (id.startsWith('train:')) this.train(id.slice(6))
     else if (id === 'clock' && g.mode !== 'FICS') {
       this.show(
         line('Local clock', 'Starts after the first move. Choose a clock before play.', [
@@ -950,7 +916,7 @@ export class Desk {
     } else if (id === 'daily') this.daily()
     else if (id === 'puzzle') this.preview('Puzzle')
     else if (id === 'review') this.preview('Review')
-    else if (id === 'lesson') this.preview('Sicilian')
+    else if (id === 'lesson') this.preview('Lesson')
     else if (id === 'variation' || id === 'alternative') {
       const last = this.board.history.at(-1)
       if (id === 'alternative' && last) {
@@ -1021,6 +987,7 @@ export class Desk {
 
   private play(choice: Choice): string {
     const g = this.board
+    if (this.study?.kind === 'Puzzle' && this.study.solved) return this.reply('Line complete.', [['Back', 'resume']])
     if (!g.canSelect() || (g.mode === 'CPU' && g.pos.turn === g.cpuSide)) return this.reply('Wait for your turn.')
     if (this.study && this.study.kind !== 'Puzzle') {
       this.tryMove(choice.label)
@@ -1051,20 +1018,16 @@ export class Desk {
     this.stop()
     this.cancelPress()
     this.completion = undefined
+    this.unsent = this.state.draft = ''
+    this.state.start = this.state.end = 0
+    this.port.post({ type: 'clear-input' })
     if (privateInput(input)) {
-      this.unsent = this.state.draft = ''
-      this.state.start = this.state.end = 0
-      this.port.post({ type: 'clear-input' })
       this.port.post({ type: 'stop-mic' })
       return this.port.command('account')
     }
     if (input !== this.typed.at(-1)) this.typed.push(input)
     if (this.typed.length > 40) this.typed.shift()
     this.recall = this.typed.length
-    this.unsent = ''
-    this.state.draft = ''
-    this.state.start = this.state.end = 0
-    this.port.post({ type: 'clear-input' })
     const value = clean(input)
     const byName = this.choices.filter((c) => c.move.promotion === value || c.label.toLowerCase() === value)
     if (byName.length === 1 && revision(this.board) === this.choiceBoard) return this.play(byName[0])
@@ -1072,16 +1035,8 @@ export class Desk {
     this.log.push(line('You', input))
     if (this.log.length > 40) this.log.shift()
     const g = this.port.game()
-    if (value === 'stop listening') {
-      this.port.post({ type: 'stop-mic' })
-      return
-    }
-    if (
-      !isLive(g) &&
-      ['practice', 'analyse', 'analyze', 'turning point', 'repertoire', 'clock', 'retry'].includes(value)
-    ) {
-      return this.action(value === 'turning point' ? 'turn' : value === 'analyze' ? 'analyse' : value)
-    }
+    const id = exactCommand(value)
+    if (id && Object.hasOwn(liveControls, id)) return this.action(id)
     if (g.mode !== 'FICS' && !this.study) {
       const clock = /^clock (off|[1-9]\d?\+\d{1,2})$/.exec(value)
       if (clock) return this.action('clock:' + clock[1])
@@ -1094,7 +1049,6 @@ export class Desk {
         return this.reply('Draw claimed.')
       }
     }
-    if (!isLive(g) && value === 'save line') return this.action('save-line')
     const time = seekTime(input)
     if (time) {
       if (g instanceof FicsGame && (g.phase === 'playing' || g.phase === 'watching' || g.watchingPending || g.seeking))
@@ -1102,32 +1056,11 @@ export class Desk {
       this.port.mode('fics', time)
       return
     }
-    if (/^(?:live blitz|online|lobby)$/.test(value)) return this.port.command('g')
-    if (/^(?:fics )?(?:account|ratings?|register)$/.test(value)) return this.port.command('account')
-    if (value === 'open games') return this.port.command('offers')
-    if (value === 'watch' || value === 'watch a game') return this.port.command('watch')
-    if (value === 'stop watching') return this.port.command('stop-watch')
     if (value === 'resign' && g instanceof FicsGame && g.phase === 'playing') return this.port.command('r')
-    if (value === 'both boards') return this.port.command('both')
-    if (value === 'preferences') return this.port.command('prefs')
-    const cpu = /^(?:play against me|play computer|cpu|computer)$/.test(value) || /^play (the )?vizier$/i.test(input)
-    if (cpu || /^(?:local|over the board|2 players|2p)$/.test(value)) {
-      if (g instanceof FicsGame) return this.port.command('local')
-      return this.port.command(cpu ? 'player' : 'two')
-    }
-    const control = /^(?:switch to |show |use )?(2 ?d|3 ?d|flat|perspective)(?: board)?$/.exec(value)
-    if (control) return this.port.command(/2|flat/.test(control[1]) ? '2' : '3')
-    if (/^flip(?: the)?(?: board)?$/.test(value)) return this.port.command('f')
-    if (/^(moves|move record)$/.test(value)) return this.port.command('h')
-    if (value === 'voice' || value === 'audio') return this.action('audio-settings')
     if (/^(?:sound|voice)s? (?:on|off)$/.test(value)) {
       const audio = value.startsWith('voice') ? 'speech' : 'sounds'
       if (this.state[audio] !== value.endsWith('on')) this.action(audio === 'speech' ? 'speech' : 'sound')
       return this.reply(value)
-    }
-    if (value === 'cancel' || value === 'cancel premove' || value === 'cancel search') {
-      this.port.command('escape')
-      return this.home()
     }
     if (g.promotion) {
       if (/^(queen|rook|bishop|knight|[qrbn])$/.test(value))
@@ -1141,31 +1074,8 @@ export class Desk {
         ['Lobby', 'lobby'],
         ['Flip', 'flip'],
       ])
-    if (value === 'library') return this.port.command('library')
-    if (value === 'save game') return this.port.command('save')
-    if (value === 'export pgn') return this.port.command('export')
-    if (value === 'replay' || value === 'replay finish') return this.action('replay')
-    if (value === 'undo' && this.study) return this.action(this.study.kind === 'Puzzle' ? 'resume' : 'prev')
-    if (value === 'new game' && g.history.length) {
-      this.toggle(false)
-      return this.port.command('n')
-    }
-    if (value === 'new game' || value === 'undo') {
-      this.home()
-      return this.port.command(value === 'undo' ? 'u' : 'n')
-    }
-    if (value === 'next' || value === 'previous') return this.action(value === 'next' ? 'next' : 'prev')
-    if (value === 'back') return this.back()
-    if (value === 'return' || value === 'help') return this.home()
-    if (value === 'play from here') return this.action('play-from-here')
+    if (id) return this.action(id)
     if (this.study && value === 'why') return this.explain(input)
-    if (
-      ['settings', 'opening', 'hint', 'review', 'puzzle', 'daily', 'study', 'history', 'lesson', 'variation'].includes(
-        value
-      )
-    )
-      return this.action(value)
-    if (value === 'alternative') return this.action('alternative')
     const instead = input.match(
       /^(?:try |what if (?:I )?(?:play(?:ed)? )?)(?:\d+\.+\s*)?([a-hKQRBNO0-8x=+#-]{2,10})(?: instead)?\??$/i
     )
@@ -1181,37 +1091,35 @@ export class Desk {
   }
 
   private async ask(question: string) {
-    this.stop()
     if (!this.canAsk) return
     const g = this.board
     const at = revision(g)
-    const request = (this.request = new AbortController())
-    this.state.busy = true
-    this.pending = { previous: this.current, proposed: this.proposed }
     const pending: Line = {
       ...line('The Vizier', question),
       activity: { stage: 'connecting' },
       checking: moveNumber(g.history.at(-1)),
     }
-    this.show(pending)
+    const request = this.begin(pending)
+    const current = () =>
+      this.request === request && this.current === pending && this.canAsk && this.board === g && revision(g) === at
     let activity: Activity | undefined
     const history = g.history.slice(-80)
     const original = this.port.game()
     const previous = history.at(-1)
-    const check =
-      this.port.engine && this.study?.kind !== 'Puzzle'
-        ? await this.port.engine.search(g.pos.isEnd() && previous ? previous.pos : g.pos, {
-            nodes: 18000,
-            signal: request.signal,
-          })
-        : undefined
-    if (request.signal.aborted || this.current !== pending || isLive(this.port.game()) || revision(g) !== at) return
-    const alternative = previous && computer(previous.pos, 2)
-    const last =
-      previous && alternative
-        ? { fen: makeFen(previous.pos.toSetup()), move: previous.san, suggestion: makeSan(previous.pos, alternative) }
-        : undefined
     try {
+      const check =
+        this.port.engine && this.study?.kind !== 'Puzzle'
+          ? await this.port.engine.search(g.pos.isEnd() && previous ? previous.pos : g.pos, {
+              nodes: 18000,
+              signal: request.signal,
+            })
+          : undefined
+      if (!current()) return
+      const alternative = previous && computer(previous.pos, 2)
+      const last =
+        previous && alternative
+          ? { fen: makeFen(previous.pos.toSetup()), move: previous.san, suggestion: makeSan(previous.pos, alternative) }
+          : undefined
       const response = await fetch(this.port.eve ?? askPath, {
         method: 'POST',
         redirect: 'error',
@@ -1234,18 +1142,11 @@ export class Desk {
           last,
           record: history.map((e) => e.san),
           startFen: makeFen((history[0]?.pos ?? g.pos).toSetup()),
-          view: this.port.both?.() ? 'both' : g.flat ? '2D' : '3D',
-          study: this.study?.kind === 'Sicilian' ? 'Lesson' : this.study?.kind,
-          lesson: this.study?.kind === 'Sicilian' ? this.study.lesson.title : undefined,
+          view: this.port.table?.prefs.both ? 'both' : g.flat ? '2D' : '3D',
+          study: this.study?.kind,
+          lesson: this.study?.kind === 'Lesson' ? this.study.lesson.title : undefined,
           result: g.result()?.title,
-          player:
-            original instanceof FicsGame
-              ? original.side
-              : original.mode === 'CPU'
-                ? original.cpuSide === 'white'
-                  ? 'black'
-                  : 'white'
-                : undefined,
+          player: this.study?.kind === 'Review' ? this.study.player : playerSide(original),
           level: original.mode === 'CPU' ? ['Page', 'Squire', 'Knight'][original.depth - 1] : undefined,
         }),
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
@@ -1258,6 +1159,7 @@ export class Desk {
         san,
         line: continuation,
         candidates,
+        lesson,
         index,
       } = await receive(response, (event) => {
         if (request.signal.aborted || this.current !== pending) return
@@ -1265,14 +1167,7 @@ export class Desk {
         pending.activity = event.stage === 'thinking' && activity ? activity : event
         this.port.draw()
       })
-      if (
-        request.signal.aborted ||
-        isLive(this.port.game()) ||
-        this.board !== g ||
-        revision(g) !== at ||
-        this.current !== pending
-      )
-        return
+      if (!current()) return
       if (typeof reply !== 'string' || !reply) throw new Error()
       const actions: Action[] = []
       const control = controlFor(panel)
@@ -1282,22 +1177,21 @@ export class Desk {
           : undefined
       if (panel === 'move' && g.mode !== 'FICS' && g.canSelect() && !(g.mode === 'CPU' && g.pos.turn === g.cpuSide)) {
         const requested = new Set([san, ...(Array.isArray(candidates) ? candidates.slice(0, 3) : [])])
+        // Retain Eve's order, but offer only canonical legal SAN from the displayed board.
+        const legal = new Map(moves(g.pos).map((move) => [makeSan(g.pos, move), move]))
         this.choices = []
-        // Resolve canonical SAN only. The assistant cannot make a move,
-        // type an arbitrary command or silently choose an underpromotion.
-        for (const move of moves(g.pos)) {
-          const label = makeSan(g.pos, move)
-          if (requested.has(label)) this.choices.push({ label, move })
+        for (const label of requested) {
+          const move = legal.get(label)
+          if (move) this.choices.push({ label, move })
+          if (this.choices.length === 3) break
         }
-        this.choices.sort((a, b) => [...requested].indexOf(a.label) - [...requested].indexOf(b.label))
-        this.choices = this.choices.slice(0, 3)
         this.choices.forEach(({ label }, i) => actions.push([(this.study ? 'Try ' : 'Play ') + label, 'choice:' + i]))
       } else if (reviewAt !== undefined) {
         actions.push([reviewAt ? 'After ' + moveNumber(g.history[reviewAt - 1]) : 'Start', 'review:' + reviewAt])
-      } else if (control) actions.push([control[0], 'offer:' + panel])
-      else if (['review', 'hint', 'puzzle', 'lesson', 'opening', 'settings'].includes(panel))
-        actions.push([panel[0].toUpperCase() + panel.slice(1), panel])
-      this.proposed = undefined
+      } else if (panel === 'lesson') {
+        const i = lessonsByOpening.findIndex(({ title }) => title === lesson)
+        actions.push(i < 0 ? ['Lessons', 'lessons'] : [lessonsByOpening[i].title, 'lesson:' + i])
+      } else if (control) actions.push([control, 'offer:' + panel])
       const candidate = continuation?.length
         ? continuation
         : panel === 'move' && san && !candidates?.length
@@ -1325,7 +1219,7 @@ export class Desk {
       const title = this.study ? moveNumber(g.history.at(-1)) : 'The Vizier'
       return this.reply(reply.slice(0, 400), actions, title, { question, activity, variation })
     } catch (error) {
-      if (!request.signal.aborted && this.current === pending && this.board === g && revision(g) === at)
+      if (current())
         this.reply(
           error instanceof Error && error.message === 'busy'
             ? 'Too many questions. Try again in a minute.'

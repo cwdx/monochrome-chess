@@ -1,14 +1,14 @@
 import { parseSan } from 'chessops/san'
 import { moves, type Game } from '../game.ts'
-import { copyBoard, mateInOne, Study } from './study.ts'
+import { copyBoard, Study } from './study.ts'
 
 export function drill(source: Game, ply: number, line: string[], title: string) {
   if (ply < 0 || ply > source.history.length || !line.length) return
-  const practice = new Study('Puzzle', copyBoard(source, ply), -1)
-  const check = copyBoard(practice.game)
+  const check = copyBoard(source, ply)
+  const practice = new Study('Puzzle', check, -1)
   for (const san of line) {
     const move = parseSan(check.pos, san)
-    if (!move || !('from' in move) || !check.play(move)) return
+    if (!move || !('from' in move) || !check.play(move) || check.history.at(-1)?.san !== san) return
   }
   practice.exercise = { title, line, ply: 0 }
   return practice
@@ -22,12 +22,12 @@ export function defence(game: Game) {
   for (const reply of moves(game.pos)) {
     const next = game.pos.clone()
     next.play(reply)
-    if (!mateInOne(next)) return
     const count = moves(next).filter((move) => {
       const q = next.clone()
       q.play(move)
       return q.isCheckmate()
     }).length
+    if (!count) return
     if (count < fewest) {
       fewest = count
       answer = reply

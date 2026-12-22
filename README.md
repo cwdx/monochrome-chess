@@ -123,14 +123,13 @@ Terminal data lives in `$XDG_DATA_HOME/chessduel64`, defaulting to `~/.local/sha
 
 ## Development
 
-[Stockfish.js 19 Lite, single-thread build](https://github.com/nmrugg/stockfish.js/tree/v19.0.2) is distributed under GPLv3. The build uses the unmodified JavaScript and WASM pair from `stockfish@19.0.2`. In the browser they load on demand in a separate worker. Run `node scripts/check-engine.mjs` after a production build to exercise real analysis and practice with a stubbed Eve answer. `node scripts/compose-puzzles.ts` rebuilds the generated positions from seeded legal games.
+[Stockfish.js 19 Lite, single-thread build](https://github.com/nmrugg/stockfish.js/tree/v19.0.2) is distributed under GPLv3. The build uses the unmodified JavaScript and WASM pair from `stockfish@19.0.2`. In the browser they load on demand in a separate worker. Run `node scripts/check-engine.mjs` after a production build to check WebMCP, local analysis and practice with a simulated Eve answer. `node scripts/compose-puzzles.ts` rebuilds the generated positions from seeded legal games.
 
 Both clients use chessops and the same move controller. Graphics terminals use Kitty images. Other terminals render the position directly into text cells. A browser worker sends the same image through Ghostty WASM and wterm. Open [the animation study](https://monochrome-chess.vercel.app/study.html#Knight/859/0) or local `/study.html` to isolate a piece, scrub a capture or share a frame.
 
 Vite mounts Eve at `/eve/v1/chess/ask`. For local chat, set `AI_GATEWAY_API_KEY` on the development server before starting Vite. Gateway and workflow usage can incur charges. Eve checks legal moves and variations with `study_position` and inspects earlier positions and tactical events with `review_game`. Supporting browsers expose `chess_position`, `chess_move`, `chess_view`, `chess_study` and `chess_ask` through WebMCP. A move requires the current FEN.
 
-- Run `npm test`, `npm run check` and `npm run build` for tests, TypeScript and the production build.
+- Use `npm test` for the fast offline checks and `npm run check` for TypeScript. Run `npm run build` before browser checks. The browser and Bun checks run separately.
 - Install Chromium with `npx playwright-core install chromium` or set `CHROMIUM` to its executable. Run `npm run shots` for rendering checks and screenshots in `shots/`. Run `node blitz-browser.ts` against the build for a simulated FICS session. Run `node fold-browser.ts` to check the mobile viewport and touch controls across folds and rotations.
-- With a site running, set `BASE_URL` to its URL and run `node scripts/check-eve.mjs` to test WebMCP and touch input with a stubbed answer.
 
 [Voice and identity](CONTENT.md) · [Design](DESIGN.md) · [Architecture](ARCHITECTURE.md) · [GPL-3.0-or-later](LICENSE)

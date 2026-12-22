@@ -54,8 +54,7 @@ const closed = 'FICS disconnected. Sign in again or play as a guest.'
 export function connectFicsSocket(
   game: FicsGame,
   update: (previous: FicsGame['history'][number] | undefined) => void,
-  login?: FicsLogin,
-  onAuthError?: (message: string) => void
+  login?: FicsLogin
 ) {
   const member = login !== undefined
   const handle = login?.handle
@@ -67,7 +66,6 @@ export function connectFicsSocket(
       game.needsLogin = true
       game.authError = message
       game.message = message
-      onAuthError?.(message)
     }
     update(game.history.at(-1))
   }
@@ -213,8 +211,7 @@ export function connectFicsSocket(
     }
     update(previous)
   }
-  ws.onerror = () => end(closed)
-  ws.onclose = () => end(closed)
+  ws.onerror = ws.onclose = () => end(closed)
   update(game.history.at(-1))
   return () => end()
 }

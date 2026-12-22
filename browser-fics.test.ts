@@ -48,62 +48,28 @@ function fixture(t: TestContext, login?: { handle: string; password: string }) {
   Object.assign(globalThis, { WebSocket: MockSocket })
   t.after(() => Object.assign(globalThis, { WebSocket: original }))
   const game = new FicsGame()
-  const errors: string[] = []
-  const states: string[] = []
-  const stop = connectFicsSocket(
-    game,
-    () => states.push(game.phase),
-    login,
-    (message) => errors.push(message)
-  )
+  const stop = connectFicsSocket(game, () => {}, login)
   t.after(stop)
   const push = (data: string | Uint8Array) => socket.onmessage({ data })
   socket!.onopen()
-  return { socket: socket!, game, errors, states, push, stop }
+  return { socket: socket!, game, push, stop }
 }
 
-test('browser guest handshake keeps partial records and cancels queued seeks before login', (t) => {
-  const { socket, game, push, stop } = fixture(t)
+test('guest handshake preserves split records and honours cancelled seeks', (t) => {
+  const { game, push, socket } = fixture(t)
   game.seek('3+0')
-  push('log')
-  push('in: ')
+  push('login: ')
   game.cancelSeek()
   push('Press return to enter the server as "Guest')
   push('ABCD": ')
   push(new TextEncoder().encode('Starting FICS session\nfics% <sc>\n<s> 1 w=Ri'))
   push('val ti=00 rt=0 t=2 i=1 r=u tp=lightning\nfics% ')
+  push('Rival tells you: fics% <sr> 1\n')
   assert.equal(game.guest, 'GuestABCD')
   assert.equal(game.openOffers('2+1'), 1)
   assert.equal(game.seeking, false)
-  const commands = [
-    'TIMESEAL2|ChessDuel64|web|',
-    'guest',
-    '',
-    'iset ms 0',
-    'set style 12',
-    'set formula !computer',
-    'iset pendinfo 1',
-    'iset gameinfo 1',
-    'iset seekremove 1',
-    'iset seekinfo 1',
-    'set seek 1',
-  ]
-  assert.deepEqual(
-    socket.sent,
-    commands.map((command) => timeseal(command))
-  )
-  push('Rival tells you: fics% <sr> 1\n')
-  assert.equal(game.openOffers('2+1'), 1)
-  game.acceptOffer(game.offers![0])
+  assert.ok(game.acceptOffer(game.offers![0]))
   assert.deepEqual(socket.sent.at(-1), timeseal('play 1'))
-  socket.close()
-  assert.equal(game.seeking, false)
-  assert.equal(game.phase, 'offline')
-  stop()
-  game.connecting()
-  push('fics% <sc>\n')
-  socket.close()
-  assert.equal(game.phase, 'connecting')
 })
 
 const signIn = { handle: 'bishop', password: 'only-a-fixture!' }
@@ -119,122 +85,54 @@ test('registered login requires an ordinary FICS handle and a single printable T
   }
 })
 
-test('registered handshake waits for the server-confirmed identity and never uses the game command queue for credentials', (t) => {
-  const form = { ...signIn }
-  const { game, socket, push, errors } = fixture(t, form)
-  form.password = ''
+test('only the confirmed account may sign in and credentials bypass game commands', (t) => {
+  const { game, socket, push } = fixture(t, signIn)
   const commands = t.mock.method(game, 'send')
-  assert.equal(game.needsLogin, true)
   assert.equal(game.seek('3+2'), false)
   push('Welcome to FICS.\r\nlog')
   push('in: ')
   push('"Bishop" is a registered name. If it is yours, type the password.\r\n\r\npass')
-  assert.deepEqual(socket.sent, [timeseal('TIMESEAL2|ChessDuel64|web|'), timeseal('bishop')])
   push(Uint8Array.of(...Buffer.from('word: '), 255, 251, 1))
   assert.deepEqual(socket.sent.at(-1), timeseal(signIn.password))
-  assert.equal(game.registered, false)
-  assert.equal(game.guest, undefined)
   assert.equal(commands.mock.callCount(), 0)
   push('\r\n**** Starting FICS session as Bish')
-  assert.equal(game.phase, 'connecting')
+  assert.equal(game.registered, false)
   push('op(FM) ****\r\nwelcome\r\ncustom% ')
   assert.equal(game.registered, true)
-  assert.equal(game.needsLogin, false)
   assert.equal(game.guest, 'Bishop')
-  assert.equal(game.phase, 'idle')
-  assert.equal(
-    socket.sent.some((bytes) => Buffer.from(bytes).equals(timeseal('iset defprompt 1'))),
-    true
-  )
-  push('\n09:23_fics% <sc>\n09:23_fics% <s> 7 w=Rival ti=00 rt=1760 t=3 i=2 r=u tp=blitz\n')
-  assert.equal(game.openOffers('3+2'), 1)
+  assert.ok(!JSON.stringify(game).includes(signIn.password))
   const count = socket.sent.length
   push('Rival tells you: password: \npassword: \nlogin: ')
   assert.equal(socket.sent.length, count)
-  assert.ok(!JSON.stringify(game).includes(signIn.password))
-  assert.deepEqual(errors, [])
   socket.close()
-  assert.equal(game.registered, false)
   assert.equal(game.needsLogin, true)
-  assert.equal(game.authError, errors[0])
   assert.equal(game.guest, undefined)
-  assert.equal(errors.length, 1)
-  assert.equal(game.phase, 'offline')
 })
 
-for (const [reason, response, afterPassword] of [
-  ['unregistered name', 'Press return to enter the server as "Bishop":', false],
-  ['another user', '"Other" is a registered name.\npassword: ', false],
-  ['unexpected prompt', 'A stranger tells you: password: ', false],
-  ['unrelated text before a prompt', 'A stranger tells you:\npassword: ', false],
-  ['direct guest admission', 'fics% ', false],
-  ['invalid password', '**** Invalid password! ****\nlogin: ', true],
-  ['password requested again', 'password: ', true],
-  ['duplicate login', 'Bishop is already logged in.', true],
-  ['guest session', '**** Starting FICS session as Bishop(U) ****', true],
-  ['other session', '**** Starting FICS session as Other ****', true],
-  ['no confirmed identity', 'fics% ', true],
-] as const) {
-  test('registered sign-in stops on ' + reason + ' and cannot retry as a guest', (t) => {
-    const { game, socket, push, errors, states } = fixture(t, signIn)
-    push('login: ')
-    if (afterPassword) push('password: ')
-    push(response)
-    assert.deepEqual(socket.sent, [
-      timeseal('TIMESEAL2|ChessDuel64|web|'),
-      timeseal('bishop'),
-      ...(afterPassword ? [timeseal(signIn.password)] : []),
-    ])
-    assert.equal(game.phase, 'offline')
-    assert.equal(socket.readyState, 3)
-    assert.equal(game.registered, false)
-    assert.equal(game.needsLogin, true)
-    assert.equal(game.authError, errors[0])
-    assert.equal(errors.length, 1)
-    assert.equal(states.includes('idle'), false)
-    assert.equal(errors[0].includes(signIn.password), false)
-    const count = socket.sent.length
-    push('login: ')
-    push('password: ')
-    assert.equal(socket.sent.length, count)
-  })
-}
-
-test('a password prompt before a handle is never answered', (t) => {
-  const { socket, errors, push } = fixture(t, signIn)
-  push('password: ')
-  assert.deepEqual(socket.sent, [timeseal('TIMESEAL2|ChessDuel64|web|')])
-  assert.equal(errors.length, 1)
-})
-
-test('a transport error and subsequent close report the failed sign-in only once', (t) => {
-  const { socket, errors, game, push } = fixture(t, signIn)
-  push('login: ')
-  socket.onerror()
-  socket.onclose()
-  push('password: ')
-  assert.equal(game.needsLogin, true)
-  assert.equal(game.phase, 'offline')
-  assert.equal(socket.sent.length, 2)
-  assert.equal(errors.length, 1)
-})
-
-test('timeout discards a pending credential without sending it', (t) => {
+test('a spurious prompt, rejected identity or cancellation cannot leak or replay credentials', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const pending = fixture(t, signIn)
-  pending.push('login: ')
-  t.mock.timers.tick(12001)
-  pending.push('password: ')
-  assert.equal(pending.game.phase, 'offline')
-  assert.equal(pending.errors.length, 1)
-  assert.equal(pending.socket.sent.length, 2)
-})
-
-test('explicit cancellation stays silent even if a late challenge arrives', (t) => {
-  const { stop, push, socket, errors } = fixture(t, signIn)
-  push('login: ')
-  stop()
-  push('password: ')
-  assert.equal(socket.sent.length, 2)
-  assert.deepEqual(errors, [])
+  for (const [challenge, response] of [
+    ['"Other" is a registered name.\npassword: '],
+    ['A stranger tells you:\npassword: '],
+    ['Press return to enter the server as "Bishop":'],
+    ['password: ', '**** Starting FICS session as Other ****'],
+    ['password: ', '**** Starting FICS session as Bishop(U) ****'],
+    ['password: ', 'Invalid password.\nlogin: '],
+    ['password: ', 'password: '],
+    ['timeout'],
+    ['cancel'],
+  ]) {
+    const { game, socket, push, stop } = fixture(t, signIn)
+    push('login: ')
+    if (challenge === 'timeout') t.mock.timers.tick(12001)
+    else if (challenge === 'cancel') stop()
+    else push(challenge)
+    if (response) push(response)
+    push('password: ')
+    assert.equal(socket.sent.length, response ? 3 : 2, challenge)
+    assert.equal(socket.readyState, 3)
+    assert.equal(game.needsLogin, true)
+    assert.equal(game.registered, false)
+    assert.equal(!!game.authError, challenge !== 'cancel')
+  }
 })

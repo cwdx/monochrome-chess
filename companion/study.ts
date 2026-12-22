@@ -191,7 +191,8 @@ export class Study {
   game = new Game()
   index = 0
   scores: number[] = []
-  kind: 'Review' | 'Variation' | 'Sicilian' | 'Puzzle'
+  kind: 'Review' | 'Variation' | 'Lesson' | 'Puzzle'
+  player?: 'white' | 'black'
   record: Game
   start = 0
   lesson = lessonsByOpening[0]
@@ -204,7 +205,7 @@ export class Study {
     this.kind = kind
     const g = (this.record = kind === 'Variation' || kind === 'Review' ? copyBoard(current) : new Game())
     g.mode = '2P'
-    if (kind === 'Sicilian') {
+    if (kind === 'Lesson') {
       this.lesson = lessonsByOpening[n % lessonsByOpening.length]
       playLine(g, this.lesson.moves.split(' '))
     }
@@ -257,7 +258,7 @@ export class Study {
       return this.solved ? 'Checkmate. Long live the king. Briefly.' : side + ' to play. Find mate in one.'
     const result = this.game.result()
     if (result) return result.title + '. ' + result.detail + '.'
-    if (this.kind === 'Sicilian' && this.index > 0) return this.lesson.notes[this.index - 1]
+    if (this.kind === 'Lesson' && this.index > 0) return this.lesson.notes[this.index - 1]
     if (this.mate) return side + ' has mate in one. ' + this.mate.san
     if (!this.index) return side + ' to move.'
     const score = balance(this.game, false)

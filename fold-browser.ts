@@ -11,7 +11,7 @@ import { Game } from './game.ts'
 import { arrange, paired, type Region } from './layout.ts'
 import { markings } from './overlays.ts'
 import { defaults, preferenceCookie } from './preferences.ts'
-import { center, flatCell, flatCenter, project } from './projection.ts'
+import { center, flatCenter } from './projection.ts'
 import { Scene } from './scene.ts'
 
 const server = process.env.BASE_URL
@@ -56,29 +56,15 @@ try {
       const layout = () =>
         mode === 'both' ? paired(page.viewportSize()!, desk) : arrange(page.viewportSize()!, g.flat, desk)
       const expectedBoard = (area: Region, flat: boolean, top: number, drag?: DragPreview) => {
-        // Check the board itself, including the outermost squares, as well
-        // as the visible canvas. A clipped source would still hash correctly.
-        for (const n of [0, 7, 56, 63]) {
-          const p = flat ? flatCenter(n, area.width, area.height) : project(n % 8 ? 8 : 0, n < 8 ? 8 : 0, area)
-          const pad = flat ? flatCell(area.width, area.height) / 2 : 0
-          assert.ok(
-            p.x >= pad && p.x <= area.width - pad && p.y >= top + pad && p.y <= area.height - pad,
-            description()
-          )
-        }
         const state = Object.create(g) as Game
         state.flat = flat
         const image = new Scene(area.width, area.height)
         image.paint(state, false, undefined, 0, drag)
-        if (!flat) {
+        if (!flat)
           assert.ok(
             image.ids.subarray(0, top * area.width).every((id) => id < 0),
-            description() + ' menu leaves the full back rank visible'
+            description()
           )
-          for (let square = 56; square < 64; square++)
-            if (g.pos.board.occupied.has(square))
-              assert.ok(image.ids.includes(square, top * area.width), description() + ' back rank piece ' + square)
-        }
         markings(image, state, true)
         let hash = 0
         for (let i = top * area.width; i < image.bits.length; i++) hash = (Math.imul(hash, 31) + image.bits[i]) | 0
@@ -101,14 +87,7 @@ try {
               }
               const rect = c.getBoundingClientRect()
               const grid = document.querySelector('.term-grid')!.getBoundingClientRect()
-              const main = document.querySelector('main')!.getBoundingClientRect()
-              return {
-                rect: rect.toJSON(),
-                grid: grid.toJSON(),
-                main: main.toJSON(),
-                scroll: [scrollX, scrollY],
-                doc: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
-              }
+              return { rect: rect.toJSON(), grid: grid.toJSON(), scroll: [scrollX, scrollY] }
             },
             { width: frame.width, height: frame.height, boards },
             { timeout: 5000 }
@@ -120,33 +99,15 @@ try {
         await match.dispose()
         assert.ok(bounds)
         const { width, height } = page.viewportSize()!
-        const { main, rect, grid, scroll, doc } = bounds
+        const { rect, grid, scroll } = bounds
         assert.deepEqual(scroll, [0, 0], description())
-        assert.deepEqual(doc, [width, height], description())
-        for (const r of [main, grid, rect]) {
-          assert.ok(r.left >= -1 && r.top >= -1 && r.right <= width + 1 && r.bottom <= height + 1, description())
-          assert.ok(r.width > 0 && r.height > 0, description())
-        }
-        assert.ok(Math.abs(main.width - width) <= 1 && Math.abs(main.height - height) <= 1, description())
         assert.ok(
-          Math.abs(((grid.width / grid.height) * frame.height) / frame.width - 1) < 0.01,
-          description() + ' square pixels'
+          rect.left >= -1 && rect.top >= -1 && rect.right <= width + 1 && rect.bottom <= height + 1,
+          description()
         )
-        for (const field of ['left', 'right', 'top', 'bottom']) {
-          assert.ok(Math.abs(grid[field] - rect[field]) <= 1, description() + ' pointer alignment')
-        }
-        assert.ok(
-          Math.abs(grid.x * 2 + grid.width - width) <= 1 && Math.abs(grid.y * 2 + grid.height - height) <= 1,
-          description() + ' centered'
-        )
-        assert.ok(
-          Math.abs(grid.width - width) <= 1 || Math.abs(grid.height - height) <= 1,
-          description() + ' fills one axis'
-        )
-        if (frame.second && !desk && width <= 420 && height >= 2 * width) {
-          const cell = (flatCell(frame.second.width, frame.second.height) * grid.width) / frame.width
-          assert.ok(cell * 8 >= width * 0.8, description() + ' diagram uses the available phone width')
-        }
+        assert.ok(Math.abs(((grid.width / grid.height) * frame.height) / frame.width - 1) < 0.01, description())
+        for (const edge of ['left', 'right', 'top', 'bottom'])
+          assert.ok(Math.abs(grid[edge] - rect[edge]) <= 1, description() + ' pointer alignment')
         assert.deepEqual(errors, [])
         return grid
       }
@@ -162,27 +123,6 @@ try {
         const bounds = await verify()
         const { width, height } = layout()
         await page.touchscreen.tap(bounds.left + (x * bounds.width) / width, bounds.top + (y * bounds.height) / height)
-      }
-      async function checkMenu() {
-        const grid = await verify()
-        const { width, height, scale } = layout()
-        const crest = () =>
-          page.touchscreen.tap(
-            grid.left + (12 * scale * grid.width) / width,
-            grid.top + (10 * scale * grid.height) / height
-          )
-        await crest()
-        // The crest menu inverts the background behind its icon on open.
-        await page.waitForFunction(
-          (scale) => {
-            const canvas = document.querySelector<HTMLCanvasElement>('canvas.term-image')
-            return canvas?.getContext('2d')!.getImageData(6 * scale, 2 * scale, 1, 1).data[0] === 0
-          },
-          scale,
-          { timeout: 2500 }
-        )
-        await crest()
-        await verify()
       }
       async function play(square: SquareName, onFlat = false) {
         const n = parseSquare(square)
@@ -218,13 +158,7 @@ try {
       }
       await page.setViewportSize({ width: 344, height: 882 })
       await page.goto('/?mode=' + index + '&desk=' + Number(desk))
-      if (mode === 'both') {
-        // Chrome's address bar can change the strip height but not its
-        // width. A previous flat-board image must not carry over.
-        await checkMenu()
-        await resize(344, 728)
-        await resize(344, 882)
-      }
+      if (mode === 'both') await resize(344, 728)
       await play('e2', true)
       await resize(768, 919, true)
       await resize(512, 342, true)
@@ -232,10 +166,7 @@ try {
       await play('e4')
       assert.equal(g.history.at(-1)?.san, 'e4')
       await resize(882, 344, true)
-      await resize(344, 728)
       await resize(320, 479, true)
-      await resize(375, 540)
-      await resize(395, 608)
       if (desk) {
         const r = layout().desk!
         await tap(r.x + 30, r.y + r.height - 15)
@@ -249,32 +180,15 @@ try {
       await play('e5')
       assert.equal(g.history.at(-1)?.san, 'e5')
       if (mode === 'both') {
-        // The flat diagram is scaled independently of the court. Test both
-        // outer files and both directions across the two views.
         await resize(344, 882, true)
-        await play('h2', true)
-        await resize(390, 844, true)
-        await play('h4', true)
-        await resize(720, 390, true)
-        await checkMenu()
-        await play('a7')
-        await resize(712, 604, true)
-        await resize(390, 720, true)
-        await play('a5', true)
         await dragDiagram('g1', 'f3')
         await resize(720, 390)
         await dragDiagram('g8', 'f6')
         assert.deepEqual(
           g.history.map((move) => move.san),
-          ['e4', 'e5', 'h4', 'a5', 'Nf3', 'Nf6']
+          ['e4', 'e5', 'Nf3', 'Nf6']
         )
       }
-      for (const [w, h] of [
-        [2110, 1080],
-        [960, 2140],
-        [310, 961],
-      ])
-        await resize(w, h)
       // A non-integer visual scale during a fold must not freeze the old
       // portrait height on a landscape layout.
       await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1.00001 })

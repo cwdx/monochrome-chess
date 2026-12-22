@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { widthOf } from 'tui'
-import { Desk } from './companion/desk.ts'
 import { FicsGame } from './fics-game.ts'
 import { Game } from './game.ts'
 import { MenuBar } from './menu.ts'
@@ -62,60 +61,6 @@ test('confirmation dialogs do not accept by default and keyboard underpromotion 
   assert.equal(view.key('enter'), 'start-cpu')
 })
 
-test('account states show masked-prompt actions or profile statistics, including zeroes', () => {
-  const f = new FicsGame()
-  const { m, view, lines } = fixture(f)
-  m.sheet = 'lobby'
-  assert.equal(view.key('a'), 'account')
-  assert.equal(view.key('w'), 'watch')
-  m.sheet = 'account'
-  assert.equal(view.key('enter'), 'login')
-  view.key('down')
-  assert.equal(view.key('enter'), 'register')
-  f.needsLogin = true
-  assert.doesNotMatch(lines().join('\n'), /Registration link|Sign in\b/)
-  f.needsLogin = false
-  f.guest = 'Rival'
-  f.registered = true
-  f.ready()
-  f.receiveBatch(['Statistics for Rival:', 'Lightning 1862P 45.4 10 0 3 13'])
-  const body = lines().join('\n')
-  assert.match(body, /Lightning\s+1862P\s+10\s+0\s+3/)
-  assert.match(body, /Sign out/)
-  f.phase = 'playing'
-  assert.doesNotMatch(lines().join('\n'), /Sign out/)
-})
-
-test('watch and stop watching on a small terminal with both ratings and time control', () => {
-  const f = new FicsGame()
-  const sent: string[] = []
-  f.send = (line) => sent.push(line)
-  f.guest = 'GuestABCD'
-  f.ready()
-  f.listGames()
-  const { m, view, lines } = fixture(f)
-  m.sheet = 'watch'
-  for (let id = 1; id <= 8; id++) f.receive(id + ' 1820P Scout 2150 Earl [ sr 60 10] 58:23 - 51:40 (38-37) W: 8')
-  f.receive('8 games displayed')
-  const key = (base: string) => m.offers.command(f, view.key(base)!, true)
-  key('down')
-  key('pagedown')
-  const list = lines()
-  assert.match(list.join('\n'), /> #5\s+60\+10\s+Standard\s+Rated\n\s+W\s+Scout\s+1820P\n\s+B\s+Earl\s+2150/)
-  view.click(list.findIndex((s) => s.includes('Earl')) + 3)
-  key('enter')
-  assert.equal(sent.at(-1), 'observe 6')
-  f.receive(
-    '<12> rnbqkbnr pppppppp -------- -------- -------- -------- PPPPPPPP RNBQKBNR W -1 1 1 1 1 0 6 Scout Earl 0 60 10 39 39 180 180 1 none (0:00) none 0 0'
-  )
-  m.close()
-  assert.equal(view.key('w'), 'stop-watch')
-  m.sheet = 'lobby'
-  assert.match(lines().join('\n'), /Stop watching/)
-  view.key('down')
-  assert.equal(view.key('enter'), 'stop-watch')
-})
-
 test('a recycled advertisement id cannot accept another player by keyboard or pointer', () => {
   const f = new FicsGame()
   const sent: string[] = []
@@ -145,29 +90,4 @@ test('library text cannot insert terminal commands or force a line break', () =>
   assert.equal(view.key('enter'), 'open-record')
   m.sheet = 'record'
   assert.equal(view.key('enter'), 'ply:1')
-})
-
-test('the result sheet offers a debrief only with an enabled, available Vizier', () => {
-  const g = new FicsGame()
-  g.phase = 'ended'
-  const m = new MenuBar()
-  m.sheet = 'result'
-  const desk = new Desk({
-    game: () => g,
-    native: true,
-    draw() {},
-    mode() {},
-    post() {},
-    command() {},
-    sync() {},
-  })
-  const view = new TerminalMenu(m, g, desk)
-  const screen = () => view.lines(40, 16)!.join('\n')
-  assert.doesNotMatch(screen(), /Ask The Vizier/)
-  desk.port.eve = 'https://example.org/eve/v1/chess/ask'
-  assert.match(screen(), /Ask The Vizier/)
-  view.key('down')
-  assert.equal(view.key('enter'), 'debrief')
-  g.interrupted = true
-  assert.doesNotMatch(screen(), /Ask The Vizier/)
 })

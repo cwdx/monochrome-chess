@@ -4,15 +4,14 @@ import { Desk } from './companion/desk.ts'
 import { isLive } from './companion/commands.ts'
 import { Table, canChangeAccount } from './table.ts'
 import { describe } from './vizier.ts'
-import { addEntry, importPGN, loadGame, parseLink, readEntries } from './library.ts'
+import { importPGN, parseLink, readEntries } from './library.ts'
 import { rowHeight } from './layout.ts'
 import { classic, type Extent } from './projection.ts'
 import type { AudioSettings } from './companion/panel.ts'
-import { Game } from './game.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
 import { connectFicsSocket, loginRejected, validLogin } from './fics-websocket.ts'
 import type { LoginAttempt } from './web-account.ts'
-import { defaults, type Preferences } from './preferences.ts'
+import type { Preferences } from './preferences.ts'
 import { captureBoard, restoreBoard, type Recovery } from './recovery.ts'
 
 let imageRows = classic.height / rowHeight
@@ -100,27 +99,14 @@ type Message =
 let viewport = classic
 let app: ReturnType<typeof import('./app.ts').start> | undefined
 let mount: typeof import('./app.ts').start
-let mode: 'otb' | 'fics' = 'otb'
 let switching = false
-const local = new Game()
-local.mode = '2P'
 let online: FicsGame | undefined
 let closeFics: (() => void) | undefined
-let control: BlitzControl = defaults.control
 const table = new Table()
+const { local } = table
 table.post = (action) => self.postMessage(action)
 let lastPreferences = ''
-let lastCheckpoint:
-  | {
-      local: Game['pos']
-      control?: string
-      result?: string
-      member: boolean
-      tail?: Game['history'][number]
-      live?: Game['pos']
-      flip?: boolean
-    }
-  | undefined
+let lastCheckpoint: unknown[] = []
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let attempts = 0
 let connectedAt = 0
@@ -129,75 +115,14 @@ let wasPlaying = false
 
 let desk: Desk
 let expanded = false
-let sounded: Game['history'][number] | undefined
-let lastMatch: number | undefined
-let lastResult = ''
-let lastTick = ''
-
-function sounds() {
-  const g = online ?? local
-  const tail = g.history.at(-1)
-  const result = g.result()?.title ?? ''
-  const sound = (name: string) => self.postMessage({ type: 'sound', name })
-  if (online?.phase === 'playing' && online.id !== lastMatch) sound('match')
-  if (tail && sounded !== tail && (!sounded || g.history.includes(sounded))) {
-    const san = tail.san
-    sound(
-      san.includes('#')
-        ? 'mate'
-        : san.includes('=')
-          ? 'promotion'
-          : san.startsWith('O-O')
-            ? 'castle'
-            : san.includes('x')
-              ? 'capture'
-              : 'move'
-    )
-    if (san.includes('+')) sound('check')
-  }
-  if (result && !lastResult && !tail?.san.endsWith('#')) sound('result')
-  sounded = tail
-  lastMatch = online?.id
-  lastResult = result
-}
-
-setInterval(() => {
-  const c = (online ?? local).clocks()
-  if (
-    !table.prefs.ticks ||
-    !c?.ticking ||
-    (online ? c.turn !== online.side : local.mode === 'CPU' && c.turn === local.cpuSide)
-  )
-    return
-  const clock = c[c.turn].split('.')[0]
-  if (clock !== lastTick && /^0:0[1-9]$/.test(clock)) self.postMessage({ type: 'sound', name: 'tick' })
-  lastTick = clock
-}, 250)
 
 function checkpoint() {
   // Remember the choice to require sign-in on reload, never credentials.
   const member = !!(online?.registered || online?.needsLogin)
   const live = online && (online.phase === 'playing' || online.interrupted) ? online : undefined
-  if (
-    lastCheckpoint &&
-    lastCheckpoint.member === member &&
-    lastCheckpoint.local === local.pos &&
-    lastCheckpoint.control === local.timeControl &&
-    lastCheckpoint.result === local.status() &&
-    lastCheckpoint.tail === local.history.at(-1) &&
-    lastCheckpoint.live === live?.pos &&
-    lastCheckpoint.flip === live?.flip
-  )
-    return
-  lastCheckpoint = {
-    member,
-    local: local.pos,
-    control: local.timeControl,
-    result: local.status(),
-    tail: local.history.at(-1),
-    live: live?.pos,
-    flip: live?.flip,
-  }
+  const state = [member, local.pos, local.timeControl, local.status(), local.history.at(-1), live?.pos, live?.flip]
+  if (state.every((value, i) => lastCheckpoint[i] === value)) return
+  lastCheckpoint = state
   const value: Recovery = {
     member,
     local: captureBoard(local),
@@ -210,28 +135,14 @@ function checkpoint() {
 
 function publish() {
   checkpoint()
-  sounds()
   desk?.changed()
   const playing = online?.phase === 'playing'
   if (playing !== wasPlaying) {
     wasPlaying = playing
     self.postMessage({ type: 'in-game', value: playing })
   }
-  if (online) control = online.control
-  const current = online ?? local
   self.postMessage({ type: 'status', value: describe(online?.rewound ?? desk.board) })
-  const value = table.prefs
-  Object.assign(value, {
-    mode,
-    control,
-    desk: desk.open,
-    flat: current.flat,
-    battle: current.battle,
-    cpuSide: local.cpuSide,
-    flip: local.flip,
-    depth: local.depth,
-    localMode: local.mode === 'CPU' ? 'CPU' : '2P',
-  })
+  const value = table.preferences(online, desk.open)
   const fingerprint = JSON.stringify(value)
   if (fingerprint !== lastPreferences) {
     lastPreferences = fingerprint
@@ -290,7 +201,7 @@ function makeOnline(saved?: Recovery['live']) {
   const game = new FicsGame()
   game.flat = local.flat
   game.battle = local.battle
-  game.control = control
+  game.control = table.prefs.control
   game.phase = 'offline'
   game.message = 'Connecting to FICS…'
   game.reconnect = () => {
@@ -306,31 +217,23 @@ function makeOnline(saved?: Recovery['live']) {
 }
 
 function showBoard() {
-  const game = online ?? local
-  sounded = game.history.at(-1)
-  lastResult = game.result()?.title ?? ''
-  app = mount(
-    game.flat,
-    (frame) => {
+  app = mount({
+    desk,
+    table,
+    initialView: viewport,
+    onChanges: publish,
+    onLayout(frame) {
       imageRows = frame.height / rowHeight
       self.postMessage({ type: 'layout', frame })
     },
-    game,
-    publish,
-    (next) => {
-      void changeMode(next).catch(reportError)
-    },
-    desk,
-    viewport,
-    table
-  )
+  })
   publish()
 }
 
-async function changeMode(next: typeof mode, seek?: BlitzControl, identity?: 'guest' | LoginAttempt) {
+async function changeMode(next: Preferences['mode'], seek?: BlitzControl, identity?: 'guest' | LoginAttempt) {
   if (!app || switching) return
-  if (seek) control = seek
-  if (next === mode && identity === undefined) {
+  if (seek) table.prefs.control = seek
+  if (next === table.prefs.mode && identity === undefined) {
     if (seek && online) {
       online.seek(seek)
       app.invoke('g')
@@ -352,7 +255,7 @@ async function changeMode(next: typeof mode, seek?: BlitzControl, identity?: 'gu
   attempts = connectedAt = 0
   app.stop()
   await app.done()
-  mode = next
+  table.prefs.mode = next
   online = next === 'fics' ? makeOnline() : undefined
   if (identity && online) {
     table.onConnect = identity === 'guest' ? undefined : 'account'
@@ -393,11 +296,8 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
       table.notice = 'Game and note saved.'
     } else {
       const item = importPGN(data.text)
-      const game = item && loadGame(item)
+      const game = table.import(item)
       if (game && item) {
-        addEntry(table.entries, item)
-        table.selected = 0
-        table.persist()
         desk.reviewAt(item.ply, game)
       } else table.notice = 'Could not open PGN. Choose a standard chess game.'
     }
@@ -472,7 +372,7 @@ async function run({
   hash,
   opening,
 }: Extract<Message, { type: 'start' }>) {
-  table.prefs = { ...saved }
+  table.configure({ ...saved, flat })
   table.entries = readEntries(entries)
   table.rivals.load(rivals)
   table.rivals.save = (data) => self.postMessage({ type: 'save-rivals', data })
@@ -494,24 +394,16 @@ async function run({
     clearImmediate: clearTimeout,
   })
   ;({ start: mount } = await import('./app.ts'))
-  local.flat = flat
-  local.battle = saved.battle
-  local.flip = saved.flip
-  local.depth = saved.depth
-  local.mode = saved.localMode
-  local.cpuSide = saved.cpuSide
-  mode = saved.mode
-  control = saved.control
   if (restoreBoard(local, recovery?.local)) {
     local.restoreClock(recovery?.clock)
-    if (recovery?.claim && recovery.claim === local.claimReason()) local.claimDraw()
+    local.restoreClaim(recovery?.claim)
   }
   if (link?.kind === 'invite') {
     table.invitation = link
-    control = link.control
-    mode = 'fics'
-  } else if (link?.kind === 'finish') mode = 'otb'
-  if (mode === 'fics') online = makeOnline(link ? undefined : recovery?.live)
+    table.prefs.control = link.control
+    table.prefs.mode = 'fics'
+  } else if (link?.kind === 'finish') table.prefs.mode = 'otb'
+  if (table.prefs.mode === 'fics') online = makeOnline(link ? undefined : recovery?.live)
   if (link || recovery?.live || (identity && !validLogin(identity.login))) identity = undefined
   if (online && !link && (recovery?.member === true || identity !== undefined)) {
     online.needsLogin = true
@@ -528,7 +420,6 @@ async function run({
       game: () => online ?? local,
       engine: new Engine(webEngine),
       table,
-      both: () => table.prefs.both,
       draw() {
         if (expanded !== desk.open) {
           expanded = desk.open
@@ -544,21 +435,6 @@ async function run({
       command: (key) => app?.invoke(key),
       mode: (next, seek) => {
         void changeMode(next, seek).catch(reportError)
-      },
-      playFromHere(board) {
-        if (local.history.length) table.save(local)
-        local.reset()
-        local.mode = '2P'
-        local.setClock()
-        local.pos = board.pos
-        local.history = board.history
-        local.flip = board.flip
-        local.cursor = board.cursor
-        if (online) void changeMode('otb').catch(reportError)
-        else {
-          app?.sync(local.history.at(-1), true)
-          publish()
-        }
       },
       post: (event) => self.postMessage(event),
     },

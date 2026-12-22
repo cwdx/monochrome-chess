@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "One-bit medieval chess for the terminal and browser",
   "scripts": {
-    "test": "node --test test.ts *.test.ts",
+    "test": "node --test --test-isolation=none *.test.ts",
     "start": "node cli.ts",
     "tui": "bun cli.ts",
     "build:bun": "bun scripts/build-terminal.mjs && bun build --compile --target=bun bin/chessduel64.mjs --outfile bin/chessduel64",
@@ -17,7 +17,6 @@
   "license": "GPL-3.0-or-later",
   "type": "module",
   "dependencies": {
-    "@json-render/core": "0.24.0",
     "@wterm/dom": "0.6.1",
     "@wterm/ghostty": "0.6.1",
     "ai": "7.1.5",

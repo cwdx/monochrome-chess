@@ -3,12 +3,11 @@ import { isLive } from './companion/commands.ts'
 import type { Desk } from './companion/desk.ts'
 import { blitzControls, FicsGame } from './fics-game.ts'
 import { promotions, type Game } from './game.ts'
-import { menus, type MenuBar } from './menu.ts'
+import { levels, menus, profileRows, type MenuBar } from './menu.ts'
 import { canChangeAccount } from './table.ts'
-import { courtTitles, verdict } from './vizier.ts'
+import { courtTitles } from './vizier.ts'
 
 type Choice = { key: string; label: string }
-const levels = ['Page', 'Squire', 'Knight']
 const plain = (s: string) =>
   s
     .replaceAll('…', '...')
@@ -64,17 +63,9 @@ export class TerminalMenu {
       if (!m.open) add('q', 'Quit  Q')
     } else if (s === 'prefs') {
       title = 'Preferences'
-      check('intro-pref', 'Opening title', p.intro)
-      check('music', 'Music', p.music)
-      check('sound', 'Sound effects', desk?.state.sounds ?? true)
-      check('ticks', 'Clock ticks', p.ticks)
-      check('motion', 'Motion', p.motion)
-      check('b', '3D battles', g.battle)
-      check('commentary', 'Commentary', p.commentary)
-      check('speech', 'Spoken replies', desk?.state.speech ?? false)
-      check('markers', 'Last move', p.markers)
-      check('info-pref', 'Game info', p.info)
+      for (const [label, key, on] of m.preferences(g, desk?.state)) check(key, label, on)
       add('quiet', 'Quiet mode')
+      add('audio-settings', 'Voice settings')
       if (!isLive(g)) add('intro', 'Replay intro')
       add('dismiss', 'Done')
     } else if (s === 'player') {
@@ -106,13 +97,8 @@ export class TerminalMenu {
       const change = canChangeAccount(f)
       if (f.registered) {
         info.push('Signed in as ' + f.guest, 'Class      Rating    Won   Lost   Drew')
-        for (const name of ['Lightning', 'Blitz', 'Standard']) {
-          const r = f.myRatings.find((row) => row.category === name)
-          info.push(
-            name.padEnd(10) +
-              [r?.rating, r?.wins, r?.losses, r?.draws].map((v) => String(v ?? '-').padStart(7)).join('')
-          )
-        }
+        for (const [name, ...values] of profileRows(f))
+          info.push(name.padEnd(10) + values.map((v) => v.padStart(7)).join(''))
         info.push(change ? 'Leaving Live Blitz signs you out.' : 'Finish or stop before signing out.')
         add('g', 'Back to lobby')
         if (change) {
@@ -248,9 +234,8 @@ export class TerminalMenu {
     } else if (s === 'result') {
       title = g.result()?.title ?? 'Game over'
       info.push(g.result()?.detail ?? '')
-      if (f?.interrupted) info.push(f.needsLogin ? 'Sign in to check Stored Games.' : 'Last position saved for review.')
-      else if (f) info.push(t.score || 'FICS  ' + f.matchControl)
-      else if (p.commentary) info.push(verdict(g))
+      const line = m.resultLine(g)
+      if (line) info.push(line)
       add('review', f?.interrupted ? 'Review locally' : 'Review')
       if (desk?.canAsk && !f?.interrupted) add('debrief', 'Ask The Vizier')
       if (g.history.length) add('replay', 'Replay finish')

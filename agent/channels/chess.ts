@@ -1,12 +1,17 @@
 import { defineChannel, POST, type ChannelSendOptions } from 'eve/channels'
 import { z } from 'zod'
 import { parseFen } from 'chessops/fen'
-import { panels } from '../../companion/intents.ts'
+import { panels, privateInput } from '../../companion/intents.ts'
 import { Chess } from 'chessops/chess'
 
 const input = z.strictObject({
   thread: z.uuid(),
-  question: z.string().trim().min(1).max(400),
+  question: z
+    .string()
+    .trim()
+    .min(1)
+    .max(400)
+    .refine((text) => !privateInput(text)),
   fen: z.string().max(120),
   record: z.array(z.string().max(12)).max(80),
   last: z
@@ -34,6 +39,7 @@ const input = z.strictObject({
 const output = z.strictObject({
   reply: z.string().min(1).max(400),
   panel: z.enum(panels),
+  lesson: z.string().max(40).optional(),
   index: z.number().int().min(-1).max(80).optional(),
   candidates: z.array(z.string().max(10)).max(3).optional(),
   san: z.string().max(10),

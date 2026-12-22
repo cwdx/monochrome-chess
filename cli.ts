@@ -4,11 +4,11 @@ import { start } from './app.ts'
 import { gameSheet } from './game-sheet.ts'
 import { film } from './film.ts'
 import { Desk } from './companion/desk.ts'
-import { Game } from './game.ts'
+import type { Game } from './game.ts'
 import { TerminalView } from './terminal-view.ts'
 import { connectFicsSocket } from './fics-websocket.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
-import { addEntry, exportPGN, finishLink, loadGame } from './library.ts'
+import { exportPGN, finishLink, loadGame } from './library.ts'
 import { clipboard, copyLink, NativeAudio, NativeStorage, readGame, usage } from './native.ts'
 import { nativeCredentials } from './native-credentials.ts'
 import { NativeSession } from './native-session.ts'
@@ -45,7 +45,7 @@ async function run(args: string[]) {
   const audio = new NativeAudio()
   const table = new Table()
   if (watch) table.onConnect = 'watch'
-  table.prefs = prefs
+  table.configure(prefs)
   table.entries = entries
   table.rivals.load(storage.rivals)
   table.rivals.save = (data) => {
@@ -57,13 +57,7 @@ async function run(args: string[]) {
   }
   if (prefs.intro && prefs.motion && !initial && prefs.mode === 'otb') table.opening = 'wait'
 
-  const local = new Game()
-  local.mode = prefs.localMode
-  local.cpuSide = prefs.cpuSide
-  local.depth = prefs.depth
-  local.flip = prefs.flip
-  local.flat = prefs.flat
-  local.battle = prefs.battle
+  const { local } = table
   let game: Game = prefs.mode === 'fics' ? new FicsGame() : local
   let imported = initial,
     exported = false
@@ -103,9 +97,6 @@ async function run(args: string[]) {
       }
       let app: ReturnType<typeof start> | undefined
       let next: Game | undefined
-      let previous = game.history.at(-1)
-      let result = game.result()?.title
-      let playing = false
       function switchMode(mode: 'otb' | 'fics', control?: BlitzControl) {
         if (next) return
         if (mode === 'fics' && online) {
@@ -127,7 +118,6 @@ async function run(args: string[]) {
           engine: new Engine(nativeEngine),
           table,
           eve,
-          both: () => prefs.both,
           game: () => game,
           mode: switchMode,
           draw: () => app?.invalidate(),
@@ -135,20 +125,6 @@ async function run(args: string[]) {
           sync: (before) => {
             app?.sync(before, true)
             changed()
-          },
-          playFromHere: (board) => {
-            if (local.history.length) table.save(local)
-            local.reset()
-            local.mode = '2P'
-            local.setClock()
-            local.pos = board.pos
-            local.history = board.history
-            local.flip = board.flip
-            if (online) switchMode('otb')
-            else {
-              app?.sync(local.history.at(-1), true)
-              changed()
-            }
           },
           post: (msg) => {
             const state = desk.state
@@ -178,39 +154,9 @@ async function run(args: string[]) {
       }
       function changed() {
         desk.changed()
-        const tail = game.history.at(-1)
-        const title = game.result()?.title
-        if (online?.phase === 'playing' && !playing) sound('match')
-        if (tail && previous !== tail && (!previous || game.history.includes(previous))) {
-          const san = tail.san
-          sound(
-            san.includes('#')
-              ? 'mate'
-              : san.includes('=')
-                ? 'promotion'
-                : san.startsWith('O-O')
-                  ? 'castle'
-                  : san.includes('x')
-                    ? 'capture'
-                    : 'move'
-          )
-          if (san.includes('+')) sound('check')
-        }
-        if (title && !result && !tail?.san.endsWith('#')) sound('result')
-        previous = tail
-        result = title
-        playing = online?.phase === 'playing'
+        table.preferences(online, desk.open)
         settings.sounds = desk.state.sounds
         settings.speech = desk.state.speech
-        prefs.mode = online ? 'fics' : 'otb'
-        if (online) prefs.control = online.control
-        prefs.desk = desk.open
-        prefs.flat = local.flat
-        prefs.battle = local.battle = game.battle
-        prefs.localMode = local.mode === 'CPU' ? 'CPU' : '2P'
-        prefs.depth = local.depth
-        prefs.flip = local.flip
-        prefs.cpuSide = local.cpuSide
         try {
           storage.save(prefs, settings)
         } catch {
@@ -218,12 +164,9 @@ async function run(args: string[]) {
         }
       }
       function review(item: ReturnType<typeof readGame>) {
-        const board = loadGame(item)
+        const board = table.import(item)
         if (!board) throw new Error('Invalid game')
-        addEntry(table.entries, item)
-        table.selected = 0
-        table.persist()
-        desk.reviewAt(undefined, board)
+        desk.reviewAt(item.ply, board)
       }
       table.post = (action) => {
         try {
@@ -301,7 +244,7 @@ async function run(args: string[]) {
           table.notice = 'Could not save the file.'
         }
       }
-      app = start(game.flat, undefined, game, changed, switchMode, desk, undefined, table)
+      app = start({ desk, table, onChanges: changed })
       if (imported) {
         review(imported)
         imported = undefined
@@ -309,20 +252,9 @@ async function run(args: string[]) {
       changed()
       let retry: ReturnType<typeof setTimeout> | undefined
       let attempts = 0
-      let lastTick = ''
-      const ticks = setInterval(() => {
-        const c = game.clocks()
-        if (!c?.ticking || (online ? c.turn !== online.side : game.mode === 'CPU' && c.turn === game.cpuSide)) {
-          lastTick = ''
-          return
-        }
-        const second = c[c.turn].split('.')[0]
-        if (second !== lastTick && /^0:0[1-9]$/.test(second)) sound('tick')
-        lastTick = second
-      }, 200)
       let close: (() => void) | undefined
       if (online) {
-        const redraw = () => {
+        const redraw = (previous: Game['history'][number] | undefined) => {
           clearTimeout(retry)
           if (member)
             session.update(online, (message) => {
@@ -355,7 +287,6 @@ async function run(args: string[]) {
         desk.stop()
         desk.port.engine?.close()
         clearTimeout(retry)
-        clearInterval(ticks)
         close?.()
         audio.close()
         await session.close()
