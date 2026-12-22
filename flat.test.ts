@@ -48,8 +48,8 @@ test('flat board picks entire cells and ignores all four margins', () => {
 test('switching views mid-move keeps the position and immediately accepts the next turn', () => {
   const { game, app, tap, drag } = session()
   assert.equal(game.flat, false)
-  tap(177, 10) // Settings
-  tap(198, 95) // 2D Board
+  tap(222, 10) // Board
+  tap(233, 30) // 2D Board
   assert.equal(game.flat, true)
   app.press('f')
   drag('e2', 'e4')
@@ -113,8 +113,10 @@ test('a 2D promotion slides the pawn and reveals the chosen piece on arrival', (
 
 test('the board shortcuts leave the selected playing level and battle preference alone', () => {
   const { game, app, tap } = session()
-  tap(245, 10)
-  tap(256, 74)
+  tap(130, 10) // Game
+  tap(145, 70) // Play The Vizier
+  tap(420, 245) // Knight
+  app.press('enter')
   assert.equal(game.depth, 3)
   app.press('b')
   app.press('2')

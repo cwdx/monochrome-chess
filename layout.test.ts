@@ -41,14 +41,53 @@ test('responsive regions tile the entire window and preserve board hit tests', (
   }
 })
 
-test('compact live menu separates Settings from the pair of clocks', () => {
+test('compact live menu keeps Board, both clocks and The Vizier independently clickable', () => {
   const g = new FicsGame()
-  for (const width of [320,418,640]) {
+  g.phase = 'playing'
+  const clocks = {white: '0:03.4', black: '0:08.3', ticking: true, turn: 'white'} as const
+  for (const [width, boardX] of [[320,78], [418,132], [640,215]]) {
     const menu = new MenuBar()
-    menu.draw(new Surface(width,320),g,new Date(),false,undefined,{open:true,study:false})
-    assert.equal(menu.pointer(g,165,9,'press'),'')
-    assert.equal(menu.open,3)
-    menu.close()
+    menu.draw(new Surface(width,320),g,new Date(),false,clocks,{open:true,study:false})
+    assert.equal(menu.pointer(g,boardX,9,'press'),'')
+    assert.equal(menu.pointer(g,boardX,29,'release'),'2')
+    assert.equal(menu.pointer(g,menu.deskLeft-76,9,'press'),'g')
     assert.equal(menu.pointer(g,menu.deskLeft-22,9,'press'),'g')
+    assert.equal(menu.pointer(g,menu.deskLeft+8,9,'press'),'desk')
   }
+})
+
+test('each live clock has room for its full label and tenths throughout every menu transition', () => {
+  const g = new FicsGame()
+  for (const phase of ['playing','watching'] as const) {
+    g.phase = phase
+    g.side = phase === 'playing' ? 'white' : undefined
+    const clocks = {white: '0:08.8', black: '0:08.8', ticking: true, turn: 'black'} as const
+    for (let width = 320; width <= 640; width++) {
+      const menu = new MenuBar()
+      menu.draw(new Surface(width,20),g,new Date(),false,clocks)
+      const right = menu.deskLeft - 2
+      const left = right - 2 * (10 * 7 + 6)
+      assert.equal(menu.pointer(g,left,9,'press'), 'g', phase + ' ' + width)
+      assert.equal(menu.pointer(g,right-1,9,'press'), 'g', phase + ' ' + width)
+      assert.equal(menu.pointer(g,right+4,9,'press'), 'desk', phase + ' ' + width)
+    }
+  }
+})
+
+test('the smallest live Game menu retains draw, resignation, and Stop Watching', () => {
+  const g = new FicsGame(), menu = new MenuBar()
+  const clocks = {white:'0:09.8', black:'3:02', turn:'white', ticking:true} as const
+  function pick(row: number) {
+    menu.draw(new Surface(320,320),g,new Date(),false,clocks)
+    menu.pointer(g,45,9,'press')
+    return menu.pointer(g,55,30 + 20 * row,'release')
+  }
+  g.phase = 'playing'
+  assert.equal(pick(0), 'local')
+  assert.equal(pick(1), 'g')
+  assert.equal(pick(2), 'h')
+  assert.equal(pick(3), 'draw')
+  assert.equal(pick(4), 'r')
+  g.phase = 'watching'
+  assert.equal(pick(3), 'stop-watch')
 })

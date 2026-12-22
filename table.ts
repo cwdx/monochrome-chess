@@ -1,0 +1,106 @@
+import type { Game } from './game.ts'
+import { addEntry, entry, findEntry, type Entry, resultCode } from './library.ts'
+import { defaults, type Preferences } from './preferences.ts'
+import { FicsGame, type BlitzControl } from './fics-game.ts'
+import { appointment, remark } from './vizier.ts'
+
+export type HostAction =
+  | { type: 'save-library'; entries: Entry[] }
+  | { type: 'share'; hash: string }
+  | { type: 'pgn'; text: string }
+  | { type: 'import' }
+  | { type: 'note'; text: string }
+  | { type: 'intro'; event: 'play' | 'skip' | 'done' | 'ready' }
+  | { type: 'sound'; name: string }
+  | { type: 'say'; text: string }
+  | { type: 'modal'; active:boolean }
+
+export class Table {
+  prefs: Preferences = { ...defaults }
+  entries: Entry[] = []
+  selected = 0
+  invitation?: { name: string; control: BlitzControl }
+  reviewAfterDisconnect?: Game
+  native = false
+  onConnect?: 'invite' | 'offers' | 'watch'
+  opening: 'wait' | 'play' | 'off' = 'off'
+  post = (_action: HostAction) => {}
+  notice = ''
+  private previous?: Game['history'][number]
+  private lastGame?: Game
+  private saved?: Game['history'][number]
+  private duel?: { opponent: string; games: number; you: number; them: number }
+  groom = false
+
+  itemFor(game: Game): Entry {
+    const item = entry(game)
+    const saved = findEntry(this.entries, item)
+    if (!saved) return item
+    return { ...saved, board: item.board, score: item.score === '*' ? saved.score : item.score }
+  }
+
+  private store(item: Entry) {
+    addEntry(this.entries, item)
+    this.selected = 0
+    this.persist()
+  }
+
+  save(game: Game) {
+    this.store(this.itemFor(game))
+  }
+
+  persist() {
+    this.post({ type: 'save-library', entries: this.entries })
+  }
+
+  annotation(game: Game, ply: number, note: string) {
+    const item = this.itemFor(game)
+    // Long games store their last 512 moves. Bookmarks are relative to that record.
+    const index = ply - (game.history.length - item.board.moves.length)
+    if (!Number.isInteger(index) || index < 0 || index > item.board.moves.length) return
+    this.store({ ...item, ply: index, note: note.trim().slice(0, 100) })
+  }
+
+  get score() {
+    const d = this.duel
+    return d ? 'You ' + d.you + '   ' + d.opponent + ' ' + d.them + '    ·    ' + d.games + '/5' : ''
+  }
+
+  follow(game: Game) {
+    const tail = game.history.at(-1)
+    const result = game.result()
+    if (game !== this.lastGame || tail !== this.previous) {
+      this.notice = ''
+      if (
+        game === this.lastGame &&
+        tail &&
+        this.prefs.commentary &&
+        (!this.previous || game.history.includes(this.previous))
+      ) {
+        this.notice = remark(game) ?? ''
+        if (this.notice) this.post({ type: 'say', text: this.notice })
+      }
+      this.lastGame = game
+      this.previous = tail
+    }
+    if (!tail || !result || this.saved === tail) return
+    this.saved = tail
+    this.save(game)
+    this.groom ||= appointment(game)
+    if (!(game instanceof FicsGame) || !game.side || resultCode(game) === '*') return
+    const opponent = game.side === 'white' ? game.black : game.white
+    if (!opponent) return
+    if (
+      !this.duel ||
+      this.duel.opponent !== opponent ||
+      this.duel.games >= 5 ||
+      this.duel.you > 2.5 ||
+      this.duel.them > 2.5
+    )
+      this.duel = { opponent, games: 0, you: 0, them: 0 }
+    this.duel.games++
+    const points = result.title === 'Draw' ? 0.5 : result.title === 'You won' ? 1 : 0
+    this.duel.you += points
+    this.duel.them += 1 - points
+  }
+}

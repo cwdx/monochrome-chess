@@ -271,8 +271,8 @@ test('a press and release on the e2 sprite over e3 selects only, then e4 works',
 test('settings, flipped drag and keyboard moves work with the same session', () => {
   const g = new Game()
   const { app, opts, tap } = terminal(g)
-  tap(177, 10)
-  tap(198, 54)
+  tap(130, 10)
+  tap(145, 50)
   assert.equal(g.mode, '2P')
   app.press('f')
   for (const [square, action] of [

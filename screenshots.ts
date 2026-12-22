@@ -6,11 +6,12 @@ import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { parseSquare as sq } from 'chessops/util'
 import { Game } from './game.ts'
+import { markings } from './overlays.ts'
 import { Scene } from './scene.ts'
 import { arrange } from './layout.ts'
 import { center, flatCenter, orient, W, H } from './projection.ts'
 
-const server = process.env.BASE_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 5195 } })
+const server = process.env.BASE_URL ? null : await preview({ configFile:false, preview: { host: '127.0.0.1', port: 5195 } })
 const baseURL = process.env.BASE_URL ?? server!.resolvedUrls!.local[0]
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM })
 try {
@@ -30,7 +31,9 @@ try {
     const {width, height, board, scale} = layout()
     const scene = new Scene(board.width, board.height)
     const top = 22 * scale
-    const bytes = scene.paint(g).bits
+    scene.paint(g)
+    markings(scene,g,true)
+    const bytes = scene.bits
     let expected = 0
     for (let i = board.width * top; i < bytes.length; i++) expected = (Math.imul(expected, 31) + bytes[i]) | 0
     // WTerm replaces the canvas between frames. Measure the displayed
@@ -74,7 +77,7 @@ try {
   await page.goto('/?view=3d')
   g.flat = false
   await verify('opening')
-  await tap(175, 10)
+  await tap(85, 10)
   await page.waitForTimeout(100)
   await shot('settings')
   await page.keyboard.press('Escape')
@@ -114,10 +117,10 @@ try {
     await touch(x, y)
     g.choose(square)
   }
-  await touch(175, 10)
+  await touch(125, 10)
   await page.waitForTimeout(180)
   await shot('touch')
-  await touch(190, 95)
+  await touch(140, 30)
   g.flat = true
   await verify('flat-midgame')
 
@@ -126,8 +129,8 @@ try {
   await touchSquare(sq('g8'))
   assert.equal(g.selected, sq('g8'))
   await verify('flat-selected')
-  await touch(175, 10)
-  await touch(190, 116)
+  await touch(125, 10)
+  await touch(140, 50)
   g.flat = false
   await verify('perspective-selected')
   await page.keyboard.press('2')

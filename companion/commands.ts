@@ -5,27 +5,111 @@ import { moves, promotes, promotions, type Game } from '../game.ts'
 import { FicsGame, isBlitzControl } from '../fics-game.ts'
 
 const numbers: Record<string, string> = {
-  one: '1', two: '2', three: '3', four: '4', for: '4', five: '5', six: '6', seven: '7', eight: '8', zero: '0',
+  one: '1',
+  two: '2',
+  three: '3',
+  four: '4',
+  for: '4',
+  five: '5',
+  six: '6',
+  seven: '7',
+  eight: '8',
+  zero: '0',
 }
 const files: Record<string, string> = {
-  alpha: 'a', ay: 'a', bee: 'b', be: 'b', bravo: 'b', see: 'c', sea: 'c', charlie: 'c',
-  dee: 'd', delta: 'd', ee: 'e', echo: 'e', eff: 'f', foxtrot: 'f', gee: 'g', golf: 'g', aitch: 'h', hotel: 'h',
+  alpha: 'a',
+  ay: 'a',
+  bee: 'b',
+  be: 'b',
+  bravo: 'b',
+  see: 'c',
+  sea: 'c',
+  charlie: 'c',
+  dee: 'd',
+  delta: 'd',
+  ee: 'e',
+  echo: 'e',
+  eff: 'f',
+  foxtrot: 'f',
+  gee: 'g',
+  golf: 'g',
+  aitch: 'h',
+  hotel: 'h',
 }
 export function clean(input: string) {
-  return input.toLowerCase().replace(/[,.!?]+/g, ' ').replace(/\b(please|(?:hey )?(?:chess desk|eve))\b/g, ' ')
-    .replace(/\b(night|nite)\b/g, 'knight').replace(/\b(captures?|take[s]?)\b/g, 'x')
-    .replace(/\bplus\b/g, '+').replace(/\b[a-z]+\b/g, word => Object.hasOwn(numbers, word) ? numbers[word] : word)
-    .replace(/\s+/g, ' ').trim()
+  return input
+    .toLowerCase()
+    .replace(/[,.!?]+/g, ' ')
+    .replace(/\b(please|(?:hey )?(?:the )?vizier)\b/g, ' ')
+    .replace(/\b(night|nite)\b/g, 'knight')
+    .replace(/\b(captures?|take[s]?)\b/g, 'x')
+    .replace(/\bplus\b/g, '+')
+    .replace(/\b[a-z]+\b/g, (word) => (Object.hasOwn(numbers, word) ? numbers[word] : word))
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 export function seekTime(input: string) {
-  const time = clean(input).match(/^(?:(?:find|play|start|seek|pair)(?: me)?(?: an?)? )?(?:live |blitz )*(\d) *\+ *(\d)(?: (?:game|blitz|match))*$/)
+  const valueText = clean(input).replace(/^seek (\d) (\d)$/, 'seek $1+$2')
+  const time = valueText.match(
+    /^(?:(?:find|play|start|seek|pair)(?: me)?(?: an?)? )?(?:live |blitz )*(\d) *\+ *(\d)(?: (?:game|blitz|match))*$/
+  )
   const value = time && time[1] + '+' + time[2]
   return value && isBlitzControl(value) ? value : undefined
 }
 
+const controls = [
+  'seek 2+1',
+  'seek 3+0',
+  'seek 3+2',
+  'seek 5+0',
+  'cancel search',
+  'cancel premove',
+  'flip board',
+  'lobby',
+  'moves',
+  'sound off',
+  'sound on',
+  'voice off',
+  'voice on',
+  '2D',
+  '3D',
+  'both boards',
+  'preferences',
+  'open games',
+  'watch',
+  'stop watching',
+]
+const local = [
+  'review',
+  'previous',
+  'next',
+  'variation',
+  'alternative',
+  'why',
+  'play from here',
+  'puzzle',
+  'daily',
+  'lesson',
+  'history',
+  'hint',
+  'opening',
+  'play The Vizier',
+  'two players',
+  'new game',
+  'undo',
+  'library',
+  'replay',
+  'save game',
+  'export pgn',
+]
+
+export function completions(prefix: string, live: boolean) {
+  return (live ? controls : controls.concat(local)).filter((cmd) => cmd.toLowerCase().startsWith(prefix.toLowerCase()))
+}
+
 export function isLive(g: Game) {
-  return g instanceof FicsGame && (g.phase !== 'ended' || g.interrupted)
+  return g instanceof FicsGame && (g.phase !== 'ended' || g.interrupted || g.watchingPending || g.seeking)
 }
 
 function candidates(g: Game) {
@@ -46,16 +130,21 @@ export type Choice = { move: NormalMove; label: string }
 // Only resolve the words the player gave us. In particular, an omitted origin
 // or promotion is a question if more than one legal move matches.
 export function resolveMove(g: Game, input: string): Choice[] | undefined {
-  let value = clean(input).replace(/^(?:play |move |premove |go |the )+/, '')
-    .replace(/^light (to |takes |x )(?=[a-h])/, "knight $1")
+  let value = clean(input)
+    .replace(/^(?:play |move |premove |go |the )+/, '')
+    .replace(/^light (to |takes |x )(?=[a-h])/, 'knight $1')
     .replace(/\b(knight|rook|queen|bishop|king|pawn) 2 (?=[a-h])/, '$1 to ')
-    .replace(/\b([a-z]+) (?=[1-8])/g, (_, w) => Object.hasOwn(files, w) ? files[w] : w + ' ')
+    .replace(/\b([a-z]+) (?=[1-8])/g, (_, w) => (Object.hasOwn(files, w) ? files[w] : w + ' '))
     .replace(/\b([a-h]) (?:to|too)$/, '$12')
     .replace(/\b(?:from|to|on|the|at|promotes?|promotion|into|checkmate|check)\b/g, '')
-    .replace(/[\s=+#-]/g, '').replace(/0/g, 'o')
-  const castle = /^(?:castle(?:kingside|short)?|shortcastle|oo)$/.test(value) ? 1 :
-    /^(?:castle(?:queenside|long)|longcastle|ooo)$/.test(value) ? -1 : 0
-  value = value.replace(/knight|queen|rook|bishop|king|pawn/g, word => roleToChar(word as Role))
+    .replace(/[\s=+#-]/g, '')
+    .replace(/0/g, 'o')
+  const castle = /^(?:castle(?:kingside|short)?|shortcastle|oo)$/.test(value)
+    ? 1
+    : /^(?:castle(?:queenside|long)|longcastle|ooo)$/.test(value)
+      ? -1
+      : 0
+  value = value.replace(/knight|queen|rook|bishop|king|pawn/g, (word) => roleToChar(word as Role))
   // A square at the start of a coordinate pair is always an origin (B1 C3).
   if (/^[a-h][1-8]x?[a-h][1-8]/.test(value)) value = '@' + value
   const match = value.match(/^(@|[kqrnbp])?([a-h][1-8]|[a-h1-8])?(x)?([a-h][1-8])([qrbn])?$/)
@@ -65,8 +154,7 @@ export function resolveMove(g: Game, input: string): Choice[] | undefined {
   for (const move of candidates(g)) {
     const piece = g.pos.board.get(move.from)!
     const from = makeSquare(move.from)
-    const isCastle = piece.role === 'king' && Math.abs(move.to - move.from) >= 2 &&
-      (move.from >> 3) === (move.to >> 3)
+    const isCastle = piece.role === 'king' && Math.abs(move.to - move.from) >= 2 && move.from >> 3 === move.to >> 3
     const final = isCastle ? (move.to < move.from ? 'c' : 'g') + from[1] : makeSquare(move.to)
     const san = waiting ? makeUci(move) : makeSan(g.pos, move)
     if (castle) {
@@ -85,7 +173,7 @@ export function resolveMove(g: Game, input: string): Choice[] | undefined {
       if (promotion && (!move.promotion || roleToChar(move.promotion) !== promotion)) continue
       if (takes && !waiting && !san.includes('x')) continue
     }
-    if (!choices.some(c => c.move.from === move.from && c.move.promotion === move.promotion))
+    if (!choices.some((c) => c.move.from === move.from && c.move.promotion === move.promotion))
       choices.push({ move, label: san })
   }
   return choices

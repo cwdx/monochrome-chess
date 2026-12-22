@@ -1,17 +1,31 @@
 import { defineChannel, POST, type ChannelSendOptions } from 'eve/channels'
 import { z } from 'zod'
 import { parseFen } from 'chessops/fen'
+import { panels } from '../../companion/intents.ts'
 import { Chess } from 'chessops/chess'
 
 const input = z.strictObject({
-  thread: z.uuid(), question: z.string().trim().min(1).max(400),
-  fen: z.string().max(120), record: z.array(z.string().max(12)).max(80),
-  last: z.strictObject({ fen: z.string().max(120), move: z.string().max(12), suggestion: z.string().max(12) }).optional(),
+  thread: z.uuid(),
+  question: z.string().trim().min(1).max(400),
+  fen: z.string().max(120),
+  record: z.array(z.string().max(12)).max(80),
+  last: z
+    .strictObject({ fen: z.string().max(120), move: z.string().max(12), suggestion: z.string().max(12) })
+    .optional(),
   mode: z.enum(['CPU', '2P', 'finished']),
+  commentary: z.boolean().optional(),
+  startFen: z.string().max(120).optional(),
+  study: z.enum(['Puzzle', 'Review', 'Sicilian', 'Variation']).optional(),
+  player: z.enum(['white', 'black']).optional(),
+  view: z.enum(['2D', '3D', 'both']).optional(),
+  result: z.string().max(100).optional(),
+  level: z.enum(['Page', 'Squire', 'Knight']).optional(),
 })
 const output = z.strictObject({
   reply: z.string().min(1).max(400),
-  panel: z.enum(['none', 'move', 'hint', 'review', 'opening', 'puzzle', 'lesson', 'settings']),
+  panel: z.enum(panels),
+  index: z.number().int().min(-1).max(80).optional(),
+  candidates: z.array(z.string().max(10)).max(3).optional(),
   san: z.string().max(10),
   line: z.array(z.string().max(10)).max(6).default([]),
 })
@@ -35,12 +49,16 @@ export default defineChannel({
     POST('/eve/v1/chess/ask', async (request, { from, requestIp }) => {
       const headers = request.headers
       const site = headers.get('sec-fetch-site')
-      if ((site && site !== 'same-origin') || headers.get('content-type') !== 'application/json' ||
-          headers.get('x-rook-crown') !== '1') return new Response(null, { status: 403 })
+      if (
+        (site && site !== 'same-origin') ||
+        headers.get('content-type') !== 'application/json' ||
+        headers.get('x-chessduel') !== '1'
+      )
+        return new Response(null, { status: 403 })
       if (Number(headers.get('content-length')) > 4096) return new Response(null, { status: 413 })
       if (!admit(requestIp ?? 'local')) return new Response(null, { status: 429 })
       const body = input.safeParse(await request.json().catch(() => null))
-      if (!body.success || parseFen(body.data.fen).chain(setup => Chess.fromSetup(setup)).isErr)
+      if (!body.success || parseFen(body.data.fen).chain((setup) => Chess.fromSetup(setup)).isErr)
         return new Response(null, { status: 400 })
       const { thread, question, ...snapshot } = body.data
       const turn = await from(thread).send(question, {
@@ -57,7 +75,9 @@ export default defineChannel({
       }
       if (!headers.get('accept')?.includes('application/x-ndjson')) {
         const data = await result(timeout)
-        return data ? Response.json(data, { headers: { 'cache-control': 'no-store' } }) : new Response(null, { status: 503 })
+        return data
+          ? Response.json(data, { headers: { 'cache-control': 'no-store' } })
+          : new Response(null, { status: 503 })
       }
 
       // Never forward the event stream itself. Only expose the state of our
@@ -70,34 +90,34 @@ export default defineChannel({
           const emit = (event: object) => {
             if (!stop.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'))
           }
-          const checkedLine = z.object({
-            fen: z.literal(snapshot.fen),
-            line: z.array(z.string().regex(/^[a-hKQRBN0-8Ox=+#-]{2,10}$/)).min(1).max(6),
-          })
-          const calls = new Map<string, string[] | undefined>()
-          let variation: string[] | undefined
+          // An exploratory line might be the very solution the player
+          // asked us to hide. Only the final answer can offer a variation.
+          const calls = new Set<string>()
           try {
             emit({ stage: 'accepted' })
             for await (const event of turn.stream({ signal })) {
               if (event.type === 'model.started') emit({ stage: 'thinking' })
-              if (event.type === 'call.requested' && event.data.capability.kind === 'tool' &&
-                  event.data.capability.name === 'study_position') {
-                calls.set(event.data.callId, checkedLine.safeParse(event.data.input).data?.line)
+              if (
+                event.type === 'call.requested' &&
+                event.data.capability.kind === 'tool' &&
+                ['study_position', 'review_game'].includes(event.data.capability.name)
+              ) {
+                calls.add(event.data.callId)
               }
               if (event.type === 'call.started' && calls.has(event.data.callId)) emit({ stage: 'study' })
               if (event.type === 'call.settled' && calls.has(event.data.callId)) {
                 const value = event.data.output
-                const legal = value && typeof value === 'object' && 'legal' in value && Array.isArray(value.legal)
-                  ? value.legal.length : undefined
-                const ok = event.data.outcome === 'completed' && !(value && typeof value === 'object' && 'error' in value)
-                const line = calls.get(event.data.callId)
-                if (ok && line) variation = line
+                const legal =
+                  value && typeof value === 'object' && 'legal' in value && Array.isArray(value.legal)
+                    ? value.legal.length
+                    : undefined
+                const ok =
+                  event.data.outcome === 'completed' && !(value && typeof value === 'object' && 'error' in value)
                 calls.delete(event.data.callId)
                 emit({ stage: ok ? 'checked' : 'failed', legal })
               }
             }
             const data = await result(signal)
-            if (data && !data.line.length && variation) data.line = variation
             emit(data ? { result: data } : { error: true })
           } catch {
             emit({ error: true })
@@ -105,11 +125,16 @@ export default defineChannel({
             if (!stop.signal.aborted) controller.close()
           }
         },
-        cancel() { stop.abort() },
+        cancel() {
+          stop.abort()
+        },
       })
-      return new Response(stream, { headers: {
-        'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store, no-transform',
-      } })
+      return new Response(stream, {
+        headers: {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'cache-control': 'no-store, no-transform',
+        },
+      })
     }),
   ],
 })

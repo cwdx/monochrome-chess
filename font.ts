@@ -238,3 +238,32 @@ export function label(surface: Surface, x: number, y: number, text: string, colo
     x += rows[0].length + 1
   }
 }
+
+// Seven pixels per column. Preserve stems when narrowing a wide glyph.
+export function monoWidth(text: string) { return text.length * 7 }
+
+export function mono(surface: Surface, x: number, y: number, text: string, color = 0) {
+  for (const ch of text) {
+    const { top, rows } = glyph(ch)
+    const span = rows[0].length
+    const left = x + Math.max(0, (6 - span) >> 1)
+    rows.forEach((row, j) => {
+      for (let i = 0; i < span; i++) {
+        if (row[i] === '#') surface.dot(left + Math.floor(i * Math.min(1, 6 / span)), y + top + j, color)
+      }
+    })
+    x += 7
+  }
+}
+
+draw('<>',1,`
+....## ##....
+...##. .##...
+..##.. ..##..
+.##... ...##.
+##.... ....##
+.##... ...##.
+..##.. ..##..
+...##. .##...
+....## ##....
+`)

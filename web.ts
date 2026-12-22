@@ -8,6 +8,8 @@ import { preferenceCookie, readPreferences } from './preferences.ts'
 import type { Recovery } from './recovery.ts'
 
 import { registerChessTools } from './companion/webmcp.ts'
+import { gameFiles } from './web-files.ts'
+import { prepareIntroAudio, playIntroAudio } from './intro-audio.ts'
 import { GameAudio } from './companion/audio.ts'
 import { editorLine } from './companion/editor.ts'
 import { Voice } from './companion/voice.ts'
@@ -21,34 +23,54 @@ async function play() {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
   const audio = new GameAudio()
   const voice = new Voice(worker, audio)
+  const files = gameFiles(worker)
+  let stopIntro: (() => void) | undefined
+  let opening = false
+  let modal = false
+  let focusWhenOpen = false
+  let previewing = false
+  const release = () => {
+    if (previewing) send('release')
+    previewing = false
+  }
   const toggle = document.querySelector<HTMLButtonElement>('#eve-toggle')!
   const access = document.querySelector<HTMLElement>('#eve-access section')!
   const entry = document.querySelector<HTMLInputElement>('#eve-input')!
   const actions = document.querySelector<HTMLElement>('#eve-actions')!
-  const send = (key: string, value?: string) => worker.postMessage({type:'desk',key,value})
+  const send = (key: string, value?: string) => worker.postMessage({ type: 'desk', key, value })
   toggle.onclick = () => send('toggle')
-  access.onclick = event => {
+  access.onclick = (event) => {
     const action = (event.target as HTMLElement).dataset.command
-    if (action) send('action',action)
+    if (action) send('action', action)
   }
   // The hidden native editor handles IME, selection, clipboard and mobile
   // keyboard input. The terminal worker paints the actual field and caret.
-  const editor = () => worker.postMessage({
-    type:'editor', draft:entry.value, focused:document.activeElement === entry && document.hasFocus(),
-    start:entry.selectionStart ?? 0, end:entry.selectionEnd ?? 0, backward:entry.selectionDirection === 'backward',
-  })
-  entry.oninput = () => { audio.interrupt(); editor() }
+  const editor = () =>
+    worker.postMessage({
+      type: 'editor',
+      draft: entry.value,
+      focused: document.activeElement === entry && document.hasFocus(),
+      start: entry.selectionStart ?? 0,
+      end: entry.selectionEnd ?? 0,
+      backward: entry.selectionDirection === 'backward',
+    })
+  entry.oninput = () => {
+    audio.interrupt()
+    editor()
+  }
   entry.onfocus = entry.onblur = editor
   entry.addEventListener('selectionchange', editor)
   entry.onselect = editor
   window.addEventListener('focus', editor)
   window.addEventListener('blur', editor)
-  entry.onkeydown = event => {
+  entry.onkeydown = (event) => {
     if (event.isComposing) return
-    if (['Escape','Enter','Tab','PageDown','ArrowUp','ArrowDown'].includes(event.key) ||
-        (!entry.value && ['ArrowRight','ArrowLeft'].includes(event.key))) {
+    if (
+      ['Escape', 'Enter', 'Tab', 'PageDown', 'ArrowUp', 'ArrowDown'].includes(event.key) ||
+      (!entry.value && ['ArrowRight', 'ArrowLeft'].includes(event.key))
+    ) {
       event.preventDefault()
-      send(event.key === 'Tab' && event.shiftKey ? 'left' : event.key.toLowerCase().replace('arrow',''))
+      send(event.key === 'Tab' && event.shiftKey ? 'left' : event.key.toLowerCase().replace('arrow', ''))
     }
   }
   const host = document.querySelector<HTMLElement>('#terminal')!
@@ -70,57 +92,134 @@ async function play() {
   await term.init()
   host.querySelector('textarea')!.inputMode = 'none'
   term.focus()
-  const focus = () => entry.focus({preventScroll:true})
-  window.addEventListener('keydown', e => {
-    if (e.isComposing) return
-    if (!e.repeat) audio.unlock()
-    if (e.code === 'Space' && e.ctrlKey) {
-      e.stopPropagation()
-      e.preventDefault()
-      if (!e.repeat) {
-        if (access.hidden) send('toggle')
-        void voice.start(false,true)
-      }
-    } else if (e.target !== entry && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      if (e.key === '/' || (e.key.toLowerCase() === 'e' && access.hidden)) {
+  const focus = () => entry.focus({ preventScroll: true })
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (files.dialog.open || e.isComposing) return
+      if (!e.repeat) audio.unlock()
+      if (opening) {
         e.preventDefault()
         e.stopPropagation()
-        if (access.hidden) send('toggle')
-        else focus()
+        if (!e.repeat && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key))
+          worker.postMessage({ type: 'data', data: e.key === 'Escape' ? '\x1b' : ' ' })
+        return
       }
+      if (modal) return
+      if (e.code === 'Space' && e.altKey && !access.hidden) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!e.repeat) {
+          previewing = true
+          send('preview')
+        }
+        return
+      }
+      if (e.code === 'Space' && e.ctrlKey) {
+        e.stopPropagation()
+        e.preventDefault()
+        if (!e.repeat) {
+          if (access.hidden) send('toggle')
+          void voice.start(false, true)
+        }
+      } else if (e.target !== entry && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.key === '/' || (e.key.toLowerCase() === 'e' && access.hidden)) {
+          e.preventDefault()
+          e.stopPropagation()
+          if (access.hidden) {
+            focusWhenOpen = true
+            send('toggle')
+          } else focus()
+        }
+      }
+    },
+    true
+  )
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') {
+      voice.release()
+      release()
     }
-  }, true)
-  window.addEventListener('keyup', e => { if (e.code === 'Space') voice.release() })
-  window.addEventListener('pagehide', () => { voice.stop(); audio.interrupt() })
+  })
+  window.addEventListener('blur', release)
+  const silence = () => {
+    voice.stop()
+    audio.interrupt()
+    stopIntro?.()
+    release()
+  }
+  window.addEventListener('pagehide', silence)
   const saved = readPreferences(document.cookie)
+  if (
+    matchMedia('(prefers-reduced-motion: reduce)').matches &&
+    !/(?:^|; *)rook-crown=.*?%22motion%22/i.test(document.cookie)
+  ) {
+    saved.motion = false
+  }
   const status = document.querySelector<HTMLOutputElement>('#live-status')!
   const storageKey = 'rook-crown-board-v1'
   let recovery: Recovery | undefined
-  try { recovery = JSON.parse(sessionStorage.getItem(storageKey) || 'null') ?? undefined } catch {}
+  try {
+    recovery = JSON.parse(sessionStorage.getItem(storageKey) || 'null') ?? undefined
+  } catch {}
   const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
     event.preventDefault()
     event.returnValue = ''
   }
   worker.onmessage = ({ data }) => {
     if (data.type === 'ready') {
-      void registerChessTools(worker).catch(error => console.warn('WebMCP unavailable', error))
-    } else if (data.type === 'expanded') {
+      void registerChessTools(worker).catch((error) => console.warn('WebMCP unavailable', error))
+    } else if (data.type === 'modal') {
+      modal = data.active
+      if (modal) term.focus()
+    } else if (data.type === 'intro') {
+      const mix = { music: saved.music, sounds: audio.settings.sounds }
+      opening = data.event === 'ready' || data.event === 'play'
+      if (data.event === 'ready') {
+        status.textContent = 'ChessDuel 64. Press any key to start or Escape to skip.'
+        setTimeout(() => {
+          if (opening) prepareIntroAudio(mix)
+        }, 0)
+      } else if (data.event === 'play') {
+        stopIntro?.()
+        term.focus()
+        status.textContent = 'Press any key to skip the introduction.'
+        const ctx = !document.hidden && (mix.music || mix.sounds) && audio.unlock()
+        if (ctx) stopIntro = playIntroAudio(ctx, 0, mix)
+      } else {
+        if (data.event === 'skip') stopIntro?.()
+        status.textContent = 'ChessDuel 64. Use the arrow keys and Enter to move. Press / for The Vizier.'
+      }
+    } else if (data.type === 'share') files.share(data.hash)
+    else if (data.type === 'pgn') files.export(data.text)
+    else if (data.type === 'import') files.import()
+    else if (data.type === 'note') files.note(data.text)
+    else if (data.type === 'save-library') files.save(data.entries)
+    else if (data.type === 'say') audio.say(data.text)
+    else if (data.type === 'link-error')
+      worker.postMessage({ type: 'notice', text: 'This link is invalid. Ask for a new one.' })
+    else if (data.type === 'expanded') {
       toggle.setAttribute('aria-expanded', String(data.value))
       access.hidden = !data.value
       screen.style.cursor = ''
       if (data.value) voice.warm()
-      if (data.value && matchMedia('(pointer:fine)').matches) focus()
+      if (data.value && (focusWhenOpen || matchMedia('(pointer:fine)').matches)) focus()
+      focusWhenOpen = false
     } else if (data.type === 'announce') {
       access.querySelector('output')!.textContent = data.text
-      actions.replaceChildren(...data.actions.map(([label, command]: string[]) => {
-        const button = document.createElement('button')
-        button.textContent = label
-        button.dataset.command = command
-        return button
-      }))
+      actions.replaceChildren(
+        ...data.actions.map(([label, command]: string[]) => {
+          const button = document.createElement('button')
+          button.textContent = label
+          button.dataset.command = command
+          return button
+        })
+      )
       if (data.speak) audio.say(data.text)
-    } else if (data.type === 'audio') audio.configure(data)
-    else if (data.type === 'sound') audio.play(data.name)
+    } else if (data.type === 'audio') {
+      if (!data.sounds) stopIntro?.()
+      audio.configure(data)
+    } else if (data.type === 'sound') audio.play(data.name)
     else if (data.type === 'download') voice.download(data.cpu)
     else if (data.type === 'stop-mic') voice.stop()
     else if (data.type === 'microphone') void voice.start(data.continuous)
@@ -129,22 +228,29 @@ async function play() {
       entry.value = data.text
       focus()
       editor()
-    } else if (data.type === 'clear-input') { entry.value = ''; editor() }
-    else if (data.type === 'close-input') {
+    } else if (data.type === 'clear-input') {
+      entry.value = ''
+      editor()
+    } else if (data.type === 'close-input') {
       entry.value = ''
       voice.stop()
       audio.interrupt()
       term.focus()
     } else if (data.type === 'layout') frame = data.frame
-    else if (data.type === 'preferences') document.cookie = preferenceCookie(data.value) + (location.protocol === 'https:' ? '; Secure' : '')
-    else if (data.type === 'checkpoint') {
+    else if (data.type === 'preferences') {
+      if (saved.music && !data.value.music) stopIntro?.()
+      Object.assign(saved, data.value)
+      document.cookie = preferenceCookie(data.value) + (location.protocol === 'https:' ? '; Secure' : '')
+    } else if (data.type === 'checkpoint') {
       voice.changed()
-      try { sessionStorage.setItem(storageKey, JSON.stringify(data.value)) } catch {}
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(data.value))
+      } catch {}
     } else if (data.type === 'in-game') {
       if (data.value) window.addEventListener('beforeunload', warnBeforeLeaving)
       else window.removeEventListener('beforeunload', warnBeforeLeaving)
     } else if (data.type === 'status') {
-      if (status.textContent !== data.value) status.textContent = data.value
+      if (!opening && status.textContent !== data.value) status.textContent = data.value
     } else if (typeof data === 'string' || data instanceof Uint8Array) term.write(data)
   }
   worker.onerror = fail
@@ -161,8 +267,20 @@ async function play() {
     saved.flat = view === '2d'
     url.searchParams.delete('view')
   }
+  const hash = /^#(challenge|finish)=/.test(url.hash) ? url.hash : ''
+  if (hash) url.hash = ''
+  opening =
+    !hash &&
+    !view &&
+    desk === null &&
+    !saved.desk &&
+    !recovery &&
+    saved.mode === 'otb' &&
+    saved.intro &&
+    saved.motion &&
+    url.searchParams.get('intro') !== '0'
   if (url.href !== location.href) history.replaceState(history.state, '', url)
-  const measure = () => ({width: screen.clientWidth, height: screen.clientHeight})
+  const measure = () => ({ width: screen.clientWidth, height: screen.clientHeight })
   const keyboard = () => {
     if (!window.visualViewport || window.visualViewport.scale !== 1) return
     screen.style.height = window.visualViewport.height + 'px'
@@ -171,7 +289,19 @@ async function play() {
   keyboard()
   window.visualViewport?.addEventListener('resize', keyboard)
   window.visualViewport?.addEventListener('scroll', keyboard)
-  worker.postMessage({ type: 'start', columns: term.cols, rows: term.rows, flat: saved.flat, viewport: measure(), saved, recovery, audio: audio.settings })
+  worker.postMessage({
+    type: 'start',
+    columns: term.cols,
+    rows: term.rows,
+    flat: saved.flat,
+    viewport: measure(),
+    saved,
+    recovery,
+    audio: audio.settings,
+    hash,
+    opening,
+    entries: files.read(),
+  })
   new ResizeObserver(() => {
     const value = measure()
     if (value.width > 0 && value.height > 0) worker.postMessage({ type: 'viewport', value })
@@ -181,7 +311,7 @@ async function play() {
   window.addEventListener('offline', checkNetwork)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkNetwork()
-    else { voice.stop(); audio.interrupt() }
+    else silence()
   })
 
   // A click on a character needs more precision than a terminal cell.
@@ -198,15 +328,19 @@ async function play() {
     const x = Math.floor(((event.clientX - rect.left) * frame.width) / rect.width)
     const y = Math.floor(((event.clientY - rect.top) * frame.height) / rect.height)
     const r = frame.desk
-    const inDesk = contains(r,x,y)
+    const inDesk = contains(r, x, y)
     const field = inDesk ? editorBounds(logical(r, frame.scale)) : undefined
-    const inField = inDesk && contains(field,(x-r.x)/frame.scale,(y-r.y)/frame.scale)
-    const cursor = inField ? 'text' : (inDesk ? y-r.y < 22*frame.scale || y-r.y >= r.height-99*frame.scale : y < 21) ? 'pointer' : ''
+    const inField = inDesk && contains(field, (x - r.x) / frame.scale, (y - r.y) / frame.scale)
+    const cursor = inField
+      ? 'text'
+      : (inDesk ? y - r.y < 22 * frame.scale || y - r.y >= r.height - 99 * frame.scale : y < 21)
+        ? 'pointer'
+        : ''
     if (screen.style.cursor !== cursor) screen.style.cursor = cursor
     if (action === 'press') {
-      if (inField) {
+      if (inField && !opening && !modal) {
         const pos = entry.selectionDirection === 'backward' ? entry.selectionStart : entry.selectionEnd
-        const index = editorLine(entry.value, pos ?? 0, field.width).caretAt((x-r.x)/frame.scale)
+        const index = editorLine(entry.value, pos ?? 0, field.width).caretAt((x - r.x) / frame.scale)
         focus()
         entry.setSelectionRange(index, index)
         editor()

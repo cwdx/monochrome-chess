@@ -1,6 +1,13 @@
 export type Phase = 'connecting' | 'accepted' | 'thinking' | 'study' | 'checked' | 'failed'
 export type Activity = { stage: Phase; legal?: number }
-export type Answer = { reply: string; panel: string; san: string; line?: string[] }
+export type Answer = {
+  reply: string
+  panel: string
+  san: string
+  line?: string[]
+  candidates?: string[]
+  index?: number
+}
 
 export async function receive(response: Response, progress: (event: Activity) => void): Promise<Answer> {
   if (!response.headers.get('content-type')?.startsWith('application/x-ndjson')) return response.json()
@@ -9,7 +16,7 @@ export async function receive(response: Response, progress: (event: Activity) =>
   let pending = ''
   try {
     for (;;) {
-      const {done, value} = await reader.read()
+      const { done, value } = await reader.read()
       if (done) throw new Error('Incomplete turn')
       pending += value
       const rows = pending.split('\n')
@@ -19,7 +26,7 @@ export async function receive(response: Response, progress: (event: Activity) =>
         const event = JSON.parse(row)
         if (event.result) return event.result
         if (event.error) throw new Error('No reply')
-        if (['accepted','thinking','study','checked','failed'].includes(event.stage)) progress(event)
+        if (['accepted', 'thinking', 'study', 'checked', 'failed'].includes(event.stage)) progress(event)
       }
     }
   } finally {

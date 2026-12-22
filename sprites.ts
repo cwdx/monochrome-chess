@@ -1,8 +1,8 @@
 import { tower } from './keep.ts'
 import { rider } from './cavalry.ts'
-import { tone, orb, limb } from './model.ts'
+import { tone, orb, limb, stipple } from './model.ts'
 import type { Role } from 'chessops/types'
-import { Surface, K, P } from './ink.ts'
+import { Surface, K, P, CLEAR } from './ink.ts'
 
 // Original cels, drawn from the boots up. All register on (40,100).
 // Front and back are separate from livery so either army can face the viewer.
@@ -13,6 +13,9 @@ export interface Pose {
   strike: number
   awake?: number
   profile?: boolean
+  // The title sequence uses the pawn's full stride and a separately moving crown.
+  walk?: number
+  bare?: boolean
 }
 
 // The pole turns in the hand. Its haft and leaf share a local coordinate system.
@@ -147,15 +150,24 @@ function soldier(s: Surface, pose: Pose) {
 
 // A separate three-quarter pose for the instant the soldiers face off.
 // Bend the forward knee under the visor, and let the plume trail behind.
-function guard(s: Surface, { black, step, strike: q }: Pose) {
+function guard(s: Surface, { black, step, strike: q, walk }: Pose) {
   const x = 39 + Math.round(q * 8),
     y = 32 + Math.round(q * 7)
   const c = black ? K : P,
     t = 1 - c
   for (const d of [-1, 1]) {
-    const shoe = 40 + d * (11 + 5 * q) + step * 3
-    const knee = shoe + 4
-    const z = 99 + d - Math.max(0, 6 * step * d)
+    let shoe = 40 + d * (11 + 5 * q) + step * 3
+    let knee = shoe + 4
+    let z = 99 + d - Math.max(0, 6 * step * d)
+    if (walk !== undefined) {
+      // Swing on the first half of the cycle. Plant the heel for the second.
+      const beat = (walk + (d < 0 ? 1 : 0)) % 2
+      const stride = beat < 1 ? beat * beat * (3 - 2 * beat) * 2 - 1 : 3 - beat * 2
+      const lift = beat < 1 ? Math.sin(beat * Math.PI) : 0
+      shoe = 39 + stride * 7.84 + d * 2
+      knee = 41 + (shoe - 40) * 0.57 + 5 * lift
+      z = 99 + d - 6 * lift
+    }
     limb(s, 40 + d * 4, 71, 5, knee, 82, 4, true)
     limb(s, knee, 82, 4, shoe, z - 4, 4, false)
     orb(s, knee, 82, 5, 4, black)
@@ -335,7 +347,7 @@ function bishopFace(s: Surface) {
   s.line(P, 29, 27, 28, 31, 29, 35, 32, 36)
 }
 
-function crown(s: Surface, king: boolean, silver: boolean) {
+export function crown(s: Surface, king: boolean, silver: boolean) {
   if (king) {
     s.oval(40, 16, 16, 10, K)
     for (const d of [-1, 1]) {
@@ -458,7 +470,7 @@ function king(s: Surface, p: Pose) {
       s.line(K, x - 2, y, x + 2, y + d)
     }
   }
-  crown(s, true, !black)
+  if (!p.bare) crown(s, true, !black)
 }
 
 function queen(s: Surface, p: Pose) {
@@ -517,7 +529,7 @@ function queen(s: Surface, p: Pose) {
   } else {
     orb(s, 40, 46, 3, 4, false)
   }
-  crown(s, false, !black)
+  if (!p.bare) crown(s, false, !black)
 }
 
 export function crozier(strike: number) {
@@ -639,4 +651,45 @@ export function sprite(role: Role, pose: Pose) {
   const s = new Surface(96, 104)
   cels[role](s, pose)
   return s
+}
+
+// Paint a larger cel or a detached crown, using its foot or circlet as the pivot.
+export function portrait(
+  dst: Surface,
+  cel: Surface,
+  x: number,
+  y: number,
+  scale: number,
+  flip = false,
+  tilt = 0,
+  anchor = 100
+) {
+  const cos = Math.cos(tilt),
+    sin = Math.sin(tilt)
+  const left = Math.round(x),
+    base = Math.round(y)
+  const { width, height, bits } = cel
+  const at = (u: number, v: number) => (u < 0 || u >= width || v < 0 || v >= height ? CLEAR : bits[v * width + u])
+  const side = Math.max(40, width - 40)
+  const reach = Math.ceil((side + Math.abs(sin) * height) * scale) + 2
+  const padding = Math.ceil(Math.abs(sin) * side) + 2
+  for (let j = -Math.ceil((anchor + padding) * scale); j <= (height - anchor + padding) * scale; j++) {
+    for (let i = -reach; i <= reach; i++) {
+      const u = Math.round(((cos * i + sin * j) * (flip ? -1 : 1)) / scale) + 40
+      const v = Math.round((cos * j - sin * i) / scale) + anchor
+      const pixel = at(u, v)
+      if (pixel !== CLEAR) dst.dot(left + i, base + j, stipple(pixel, u, v))
+      else if (
+        at(u - 1, v) !== CLEAR ||
+        at(u + 1, v) !== CLEAR ||
+        at(u, v - 1) !== CLEAR ||
+        at(u, v + 1) !== CLEAR ||
+        at(u - 1, v - 1) !== CLEAR ||
+        at(u + 1, v - 1) !== CLEAR ||
+        at(u - 1, v + 1) !== CLEAR ||
+        at(u + 1, v + 1) !== CLEAR
+      )
+        dst.dot(left + i, base + j, P)
+    }
+  }
 }

@@ -1,4 +1,4 @@
-import type { FicsGame } from './fics-game.ts'
+import { bindSender, type FicsGame } from './fics-game.ts'
 
 // FICS's own public WebSocket port uses Timeseal binary packets.
 // Protocol reference: https://github.com/freechessclub/freechessclub-app/blob/master/src/js/session.ts
@@ -30,22 +30,11 @@ export function connectBrowserFics(game: FicsGame, update: (previous: FicsGame['
   let stopped = false
   let step: 'login' | 'guest' | 'prompt' | 'ready' = 'login'
   let buffer = ''
-  let seekTimeout: ReturnType<typeof setTimeout> | undefined
   const timer = setTimeout(() => ws.close(), 12000)
   const send = (cmd: string) => { if (ws.readyState === WebSocket.OPEN) ws.send(timeseal(cmd)) }
-  game.phase = 'connecting'
-  game.message = 'Connecting to FICS…'
-  game.send = (cmd) => {
-    send(cmd)
-    clearTimeout(seekTimeout)
-    if (cmd.startsWith('seek ')) seekTimeout = setTimeout(() => {
-      if (game.phase !== 'seeking') return
-      game.cancelSeek()
-      game.message = 'No opponent yet · try another clock'
-      update(game.history.at(-1))
-    }, 45000)
-  }
-  ws.onopen = () => send('TIMESEAL2|RookAndCrown|web|')
+  game.connecting()
+  const dispose = bindSender(game, send, () => update(game.history.at(-1)))
+  ws.onopen = () => { if (!stopped) send('TIMESEAL2|ChessDuel64|web|') }
   ws.onmessage = ({ data }) => {
     if (stopped) return
     const text = typeof data === 'string' ? data : new TextDecoder().decode(data)
@@ -59,7 +48,7 @@ export function connectBrowserFics(game: FicsGame, update: (previous: FicsGame['
       send('guest')
     }
     if (step === 'guest' && /Press return to enter the server as/i.test(buffer)) {
-      const guest = /Press return to enter the server as ["']?(Guest[A-Za-z]+)["']?\s*:/i.exec(buffer)
+      const guest = /Press return to enter the server as ["']?(Guest[A-Za-z0-9]+)["']?\s*:/i.exec(buffer)
       if (guest) {
         game.guest = guest[1]
         step = 'prompt'
@@ -71,23 +60,18 @@ export function connectBrowserFics(game: FicsGame, update: (previous: FicsGame['
       clearTimeout(timer)
       step = 'ready'
       buffer = buffer.slice(buffer.toLowerCase().indexOf('fics%') + 5)
-      game.phase = 'idle'
-      game.message = 'Connected as a guest'
       // Use seconds consistently with the CLI transport.
       send('iset ms 0')
-      send('set style 12')
-      send('set formula !computer')
-      game.enableSeekFeed()
+      game.ready()
     }
     if (step === 'ready') {
-      const lines = buffer.replace(/fics%\s*/gi, '\n').split('\n')
+      const lines = buffer.split('\n')
       buffer = lines.pop()!
-      game.receiveBatch(lines.map((line) => line.replaceAll('\0', '').trim()))
-      if (game.phase === 'playing') clearTimeout(seekTimeout)
+      game.receiveBatch(lines.map((line) => line.replaceAll('\0', '').replace(/^(?:\s*fics%\s*)+/i, '').trim()))
     }
     update(previous)
   }
-  const cleanup = () => { clearTimeout(timer); clearTimeout(seekTimeout) }
+  const cleanup = () => { clearTimeout(timer); dispose() }
   ws.onclose = () => {
     cleanup()
     if (stopped) return
