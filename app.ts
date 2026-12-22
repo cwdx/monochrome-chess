@@ -1,4 +1,4 @@
-import { Table } from './table.ts'
+import { Table, canChangeAccount } from './table.ts'
 import { exportPGN, finishLink, loadGame } from './library.ts'
 import { skipIntroAt, introDuration, introTick, paintIntroRGBA } from './intro.ts'
 import { Replay } from './replay.ts'
@@ -62,7 +62,7 @@ export function options(
   let transition = false
   let transient = 0
   let secondPress = false
-  let playingBlitz = false
+  let livePhase: FicsGame['phase'] | undefined
   if (fics && onMode && !fics.interrupted) {
     menu.sheet = table.invitation ? 'incoming' : (table.onConnect ?? 'lobby')
     table.onConnect = undefined
@@ -276,6 +276,23 @@ export function options(
       if (k === 'enter') menu.close()
       return
     }
+    if (k === 'a' || k === 'account') {
+      if (study) desk?.action('home')
+      menu.close()
+      if (fics) menu.sheet = 'account'
+      else {
+        table.onConnect = 'account'
+        onMode?.('fics')
+      }
+      return
+    }
+    if (fics && (menu.sheet === 'account' || (menu.sheet === 'lobby' && k === 'login'))) {
+      const change = canChangeAccount(fics)
+      if (k === 'enter') k = !fics.registered && change ? 'login' : 'g'
+      if (k === 'g' && !fics.needsLogin) menu.sheet = 'lobby'
+      if (change && (k === 'register' || k === 'login' || k === 'logout')) table.post({ type: 'account', action: k })
+      return
+    }
     if (k === 'local' && fics) {
       menu.close()
       if (fics.phase === 'playing') menu.sheet = 'leave'
@@ -313,6 +330,7 @@ export function options(
       menu.close()
       if (fics) {
         menu.sheet = k === 'g' || fics.phase === 'playing' || fics.phase === 'watching' ? 'lobby' : k
+        if (fics.needsLogin) menu.sheet = 'account'
         if (menu.sheet === 'watch') fics.listGames()
       } else {
         table.onConnect = k === 'g' ? undefined : k
@@ -321,9 +339,14 @@ export function options(
       return
     }
     if (fics && (menu.sheet === 'lobby' || k === 'o')) {
+      if (fics.needsLogin) {
+        menu.sheet = 'account'
+        return
+      }
+      if (k === 'rated' && fics.registered && canChangeAccount(fics)) fics.rated = !fics.rated
       if (k === 'left' || k === 'right')
         k = blitzControls[(blitzControls.indexOf(fics.control) + (k === 'left' ? 3 : 1)) % 4]
-      if (isBlitzControl(k) && !fics.seeking && fics.phase !== 'playing') fics.control = k
+      if (isBlitzControl(k) && !fics.seeking && fics.phase !== 'playing' && fics.phase !== 'watching') fics.control = k
       if (k === 'o' || k === 'enter') {
         if (fics.seeking) fics.cancelSeek()
         else if (fics.phase === 'playing' || fics.phase === 'watching') menu.close()
@@ -335,7 +358,8 @@ export function options(
       menu.close()
       if (fics) {
         menu.sheet = 'lobby'
-        if (fics.side && !fics.interrupted) fics.seek()
+        if (fics.needsLogin) menu.sheet = 'account'
+        else if (fics.side && !fics.interrupted) fics.seek()
       } else {
         g.reset()
         motion = cpuAt = undefined
@@ -991,14 +1015,16 @@ export function options(
         menu.close()
       }
       if (fics?.phase === 'playing' || fics?.phase === 'watching') {
-        if (['lobby', 'watch', 'offers', 'incoming', 'invite', 'result'].includes(menu.sheet ?? '')) menu.close()
-        if (fics.phase === 'playing' && !playingBlitz) {
-          g.flat = true
-          playingBlitz = true
+        if (livePhase !== fics.phase) {
+          if (['lobby', 'account', 'watch', 'offers', 'incoming', 'invite', 'result'].includes(menu.sheet ?? ''))
+            menu.close()
+          if (fics.phase === 'playing') g.flat = true
+          livePhase = fics.phase
         }
         replay = undefined
       } else {
-        playingBlitz = false
+        livePhase = undefined
+        if (fics?.needsLogin && !fics.interrupted && fics.phase === 'offline') menu.sheet = 'account'
         if (fics?.challenger && menu.sheet !== 'incoming') menu.sheet = 'incoming'
         if (menu.sheet === 'incoming' && !fics?.challenger && !table.invitation) menu.sheet = 'lobby'
       }

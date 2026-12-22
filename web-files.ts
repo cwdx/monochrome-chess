@@ -4,6 +4,7 @@ export function gameFiles(worker: Worker) {
   const library = 'chessduel64-library-v1'
   const notice = (text: string) => worker.postMessage({ type: 'notice', text })
   const dialog = document.querySelector<HTMLDialogElement>('#transfer')!
+  dialog.querySelector<HTMLButtonElement>('.close-box')!.onclick = () => dialog.close('cancel')
   const label = dialog.querySelector('label')!
   const field = dialog.querySelector('input')!
   const submit = dialog.querySelector<HTMLButtonElement>('button[value="ok"]')!

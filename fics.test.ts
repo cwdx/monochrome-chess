@@ -130,7 +130,7 @@ test('guest TCP handshake, cancel, 3+2, acknowledged move, and disconnect', { ti
     await until(() => game.phase === 'playing')
     assert.ok(game.play(move('e2e4')))
     await until(() => game.history.length === 1)
-    assert.deepEqual(received, ['guest', '', 'set style 12', 'set formula !computer', 'iset pendinfo 1', 'iset seekremove 1', 'iset seekinfo 1', 'set seek 1', 'seek 3 2 unrated formula', 'unseek', 'seek 3 2 unrated formula', 'e2e4'])
+    assert.deepEqual(received, ['guest', '', 'set style 12', 'set formula !computer', 'iset pendinfo 1', 'iset gameinfo 1', 'iset seekremove 1', 'iset seekinfo 1', 'set seek 1', 'seek 3 2 unrated formula', 'unseek', 'seek 3 2 unrated formula', 'e2e4'])
     peer.destroy()
     await until(() => game.phase === 'offline')
     assert.match(game.status()!, /disconnected/)
@@ -386,12 +386,12 @@ test('reused offer numbers cannot redirect a press or a selection to another pla
   assert.match(game.message, /taken/)
 })
 
-test('direct invitations are restricted to other guests with supported, unrated controls', () => {
+test('direct invitations require a different handle and supported, unrated controls', () => {
   const {game, wire} = lobby()
-  for (const name of ['GuestABCD', 'Rival', 'GuestABCD\nseek 3 2 unrated', 'Guest']) assert.equal(game.challenge(name, '3+2'), false)
+  for (const name of ['GuestABCD', 'x', 'GuestABCD\nseek 3 2 unrated', 'Guest']) assert.equal(game.challenge(name, '3+2'), false)
   assert.equal(game.challenge('GuestEFGH', '1+0' as '3+2'), false)
   game.receiveBatch([invite.replace('unrated', 'rated'), invite.replace('GuestABCD', 'GuestIJKL'),
-    invite.replace('3 2', '1 0'), invite.replaceAll('GuestEFGH', 'Registered')])
+    invite.replace('3 2', '1 0'), invite.replaceAll('GuestEFGH', 'A_1')])
   assert.equal(game.challenger, undefined)
   game.receive(invite)
   assert.equal(game.challenger, 'GuestEFGH')
@@ -443,7 +443,8 @@ test('observing verifies both players, filters unsupported games and stays read-
   const watch = (pos = Chess.default(), san = 'none') => frame(pos, san, 0).replace('GuestABCD Rival', 'Foo Bar')
   game.listGames()
   game.receiveBatch([row.replace('42', '43').replace(' bu', 'pbu'), row.replace('42', '44').replace(' bu', ' wu'), row, '1 game displayed'])
-  assert.deepEqual(game.games, [{ id: 42, white: 'Foo', black: 'Bar', control: '2+8' }])
+  assert.deepEqual(game.games, [{ id: 42, white: 'Foo', black: 'Bar', control: '2+8', whiteRating: '1832',
+    blackRating: 'Guest', rated: false, category: 'Blitz' }])
   const game42 = game.games![0]
   assert.ok(game.watch(game42))
   assert.equal(game.watchingPending, true)

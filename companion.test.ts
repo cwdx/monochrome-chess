@@ -501,3 +501,16 @@ test('the position tool reports blocked castling, en passant and actual mate',()
   assert.equal(mate.mate,true)
   assert.deepEqual(mate.legal,[])
 })
+
+test('the Vizier opens account controls without putting login commands in chat or history', async () => {
+  const { desk, events } = fixture()
+  const text = 'login Baron sample-only'
+  desk.submit(text)
+  assert.deepEqual(events.at(-1), { key:'account' })
+  desk.key('up')
+  assert.equal(desk.state.draft,'')
+  assert.ok('error' in await desk.askFromTool(text))
+  assert.ok(!JSON.stringify(events).includes('sample-only'))
+  desk.submit('ratings')
+  assert.deepEqual(events.at(-1), { key:'account' })
+})

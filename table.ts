@@ -4,7 +4,17 @@ import { defaults, type Preferences } from './preferences.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
 import { appointment, remark } from './vizier.ts'
 
+export function canChangeAccount(game: FicsGame) {
+  return (
+    !game.seeking &&
+    !game.watchingPending &&
+    !game.challenger &&
+    (['idle', 'ended', 'offline'].includes(game.phase) || (game.phase === 'connecting' && !game.needsLogin))
+  )
+}
+
 export type HostAction =
+  | { type: 'account'; action: 'login' | 'logout' | 'register' }
   | { type: 'save-library'; entries: Entry[] }
   | { type: 'share'; hash: string }
   | { type: 'pgn'; text: string }
@@ -13,7 +23,7 @@ export type HostAction =
   | { type: 'intro'; event: 'play' | 'skip' | 'done' | 'ready' }
   | { type: 'sound'; name: string }
   | { type: 'say'; text: string }
-  | { type: 'modal'; active:boolean }
+  | { type: 'modal'; active: boolean }
 
 export class Table {
   prefs: Preferences = { ...defaults }
@@ -22,7 +32,8 @@ export class Table {
   invitation?: { name: string; control: BlitzControl }
   reviewAfterDisconnect?: Game
   native = false
-  onConnect?: 'invite' | 'offers' | 'watch'
+  touch = false
+  onConnect?: 'account' | 'invite' | 'offers' | 'watch'
   opening: 'wait' | 'play' | 'off' = 'off'
   post = (_action: HostAction) => {}
   notice = ''

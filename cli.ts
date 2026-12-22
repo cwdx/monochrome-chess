@@ -2,15 +2,18 @@ import { start } from './app.ts'
 import { Desk } from './companion/desk.ts'
 import { Game } from './game.ts'
 import { connectFics, FicsGame } from './fics.ts'
+import { connectBrowserFics } from './fics-browser.ts'
 import type { BlitzControl } from './fics-game.ts'
 import { addEntry, exportPGN, loadGame } from './library.ts'
 import { clipboard, copyLink, NativeAudio, NativeStorage, readGame, usage } from './native.ts'
-import { Table } from './table.ts'
+import { promptFicsLogin } from './native-login.ts'
+import { canChangeAccount, Table } from './table.ts'
 
 async function run(args: string[]) {
   if (args.includes('--help') || args.includes('-h')) return console.log(usage)
   const storage = new NativeStorage()
-  const { prefs, settings, entries, source, destination } = storage.load(args)
+  const { prefs, settings, entries, source, destination, login } = storage.load(args)
+  let requestLogin = login
   const initial = source ? readGame(source) : undefined
   const audio = new NativeAudio()
   const table = new Table()
@@ -33,7 +36,18 @@ async function run(args: string[]) {
   try {
     while (true) {
       const online = game instanceof FicsGame ? game : undefined
+      const member = requestLogin
+      requestLogin = false
+      let credentials = member ? await promptFicsLogin() : undefined
       if (online) {
+        if (member) {
+          table.onConnect = 'account'
+          if (!credentials) {
+            online.disconnect()
+            online.needsLogin = true
+            online.authError = online.message = 'Sign-in cancelled.'
+          }
+        }
         online.flat = prefs.flat
         online.battle = prefs.battle
         online.control = prefs.control
@@ -160,6 +174,18 @@ async function run(args: string[]) {
       table.post = (action) => {
         try {
           switch (action.type) {
+            case 'account': {
+              if (action.action === 'register') {
+                const url = 'https://www.freechess.org/Register/index.html'
+                table.notice = copyLink(url) ? 'Registration link copied.' : url
+                break
+              }
+              if (!online || next || !canChangeAccount(online)) break
+              requestLogin = action.action === 'login'
+              next = new FicsGame()
+              app?.stop()
+              break
+            }
             case 'intro':
               if (action.event === 'play') audio.intro(desk.state.sounds, prefs.music)
               // The last chord decays for a second after the title closes.
@@ -233,15 +259,23 @@ async function run(args: string[]) {
           if (second !== lastTick && /^0:0[1-9]$/.test(second)) sound('tick')
           lastTick = second
         }, 200)
-      const close =
-        online &&
-        connectFics(online, () => {
+      let close: (() => void) | undefined
+      if (online) {
+        const redraw = () => {
           clearTimeout(retry)
           if (online.phase === 'playing') attempts = 0
-          if (online.phase === 'offline' && attempts < 3) retry = setTimeout(online.reconnect, 1000 * 2 ** attempts++)
+          if (!member && online.phase === 'offline' && attempts < 3)
+            retry = setTimeout(online.reconnect, 1000 * 2 ** attempts++)
           app?.sync(previous)
           changed()
-        })
+        }
+        if (member) {
+          // No guest fallback, credential storage or automatic password retries.
+          online.reconnect = () => app?.invoke('account')
+          if (credentials) close = connectBrowserFics(online, redraw, credentials)
+          credentials = undefined
+        } else close = connectFics(online, redraw)
+      }
       try {
         await app.done()
       } finally {

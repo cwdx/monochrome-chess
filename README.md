@@ -47,13 +47,17 @@ After checkmate, **Share Finish** creates a link that opens one move before mate
 
 ### Live Blitz
 
-Connect as a guest to the Free Internet Chess Server (FICS). Choose **2+1**, **3+0**, **3+2** or **5+0** and **Find opponent**, or type `seek 3 2` for three minutes plus two seconds per move. Games are unrated.
+Choose **Network → FICS Account** or press **A**. You can play and watch as a guest, sign in to your existing account or [register with FICS](https://www.freechess.org/Register/index.html) and activate it by email. On the terminal, use `npm start -- --login` and enter your password at the masked prompt. Never paste it into The Vizier.
 
-- **Open Games** lists offers. Choose **Accept** for an instant offer or **Request** when the other player must confirm. **Watch** opens public games.
-- **Invite a Friend** creates a challenge link tied to your current guest name. Keep the session open. **Rematch** requests the same opponent with colours reversed. The client tracks a best-of-five score. **Another 3+2** starts a fresh search.
+The account window shows Lightning, Blitz and Standard ratings and win, loss and draw counts. A dash means no rating was supplied. Leaving Live Blitz signs you out. To switch accounts, finish your game, stop watching or cancel your search first.
+
+Choose **2+1**, **3+0**, **3+2** or **5+0** and **Find opponent**, or type `seek 3 2` for three minutes plus two seconds per move. Searches start unrated. Members can tick **Rated game** to post or accept rated offers.
+
+- **Open Games** lists offers. Choose **Accept** for an instant offer or **Request** when the other player must confirm. **Watch** lists public games with both players, ratings, time control and rated status. Tap either player during a game or open **Game Information** for details. The library and PGN exports keep numeric ratings supplied for the game.
+- **Invite a Friend** creates a challenge link tied to your current FICS handle. Keep the session open. **Rematch** requests the same opponent with colours reversed. The client tracks a best-of-five score. **Another 3+2** starts a fresh search.
 - Queue one premove on the opponent's turn. **Esc** cancels a premove or search. FICS confirms every move. The **Network** menu handles draw offers and the return to local play.
 
-Coaching and WebMCP pause during live play and observation. The browser connects over the FICS Timeseal WebSocket. The terminal uses TCP to `freechess.org:5000`. Reconnecting restores lobby access. An interrupted guest match cannot resume from a saved board.
+Coaching and WebMCP pause during live play and observation. Sign-in connects directly to FICS over the secure Timeseal WebSocket. ChessDuel never saves the password. The terminal uses TCP to `freechess.org:5000` for guests only. ChessDuel sets FICS board style 12 and enables seek notifications, which may carry over to other clients. After a connection loss, sign in again or choose guest play. An interrupted match can be reviewed locally.
 
 ### Optional browser services
 
@@ -85,7 +89,7 @@ Both clients use chessops and the same one-bit renderer. The terminal displays K
 Vite mounts Eve at `/eve/v1/chess/ask`. For local chat, set `AI_GATEWAY_API_KEY` on the development server before starting Vite. Gateway and workflow usage can incur charges. Eve checks legal moves and variations with `study_position` and inspects earlier positions and tactical events with `review_game`. Supporting browsers expose `chess_position`, `chess_move`, `chess_view`, `chess_study` and `chess_ask` through WebMCP. A move requires the current FEN.
 
 - Run `npm test`, `npm run check` and `npm run build` for tests, TypeScript and the production build.
-- Install Chromium with `npx playwright-core install chromium` or set `CHROMIUM` to its executable. Run `npm run shots` for rendering checks and screenshots in `shots/`. Run `node blitz-browser.ts` against the build for a simulated FICS session.
+- Install Chromium with `npx playwright-core install chromium` or set `CHROMIUM` to its executable. Run `npm run shots` for rendering checks and screenshots in `shots/`. Run `node blitz-browser.ts` against the build for a simulated FICS session. Run `node fold-browser.ts` to check the mobile viewport and touch controls across folds and rotations.
 - With a site running, set `BASE_URL` to its URL and run `node scripts/check-eve.mjs` to test WebMCP and touch input with a stubbed answer.
 
 [Voice and identity](CONTENT.md) · [Design](DESIGN.md) · [Architecture](ARCHITECTURE.md) · [GPL-3.0-or-later](LICENSE)

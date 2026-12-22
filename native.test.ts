@@ -2,10 +2,74 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import test from 'node:test'
 import { introRate } from './intro-audio.ts'
 import { exportPGN } from './library.ts'
 import { effect, NativeStorage, options, readGame, wave } from './native.ts'
+import { promptFicsLogin } from './native-login.ts'
+
+test('native login takes no credentials in arguments or saved preferences', () => {
+  const member = options(['--login', '--control', '3+2'])
+  assert.equal(member.prefs.mode, 'fics')
+  assert.equal(member.login, true)
+  assert.equal(options(['--fics']).login, false)
+  assert.ok(!('login' in member.prefs))
+  for (const args of [
+    ['--login', 'example-only'],
+    ['--login=example-only'],
+    ['--password', 'example-only'],
+    ['--password=example-only'],
+    ['--login', '--local'],
+    ['--login', '--import', 'game.pgn'],
+  ]) {
+    assert.throws(() => options(args), (error: Error) => !error.message.includes('example-only'))
+  }
+})
+
+function terminal() {
+  class Input extends PassThrough {
+    isTTY = true
+    isRaw = false
+    setRawMode(on: boolean) {
+      this.isRaw = on
+    }
+  }
+  const input = new Input()
+  const output = Object.assign(new PassThrough(), { isTTY: true })
+  let screen = ''
+  output.on('data', (chunk) => (screen += chunk))
+  return { input, output, screen: () => screen }
+}
+
+test('terminal masks password editing and restores the keyboard before returning', async () => {
+  const { input, output, screen } = terminal()
+  const pending = promptFicsLogin(input, output)
+  assert.equal(input.isRaw, true)
+  input.write('Bishop\r')
+  input.write('discard\x15example-only?\x7f!\r')
+  assert.deepEqual(await pending, { handle: 'Bishop', password: 'example-only!' })
+  assert.match(screen(), /Handle: Bishop\r\nPassword: \*+/)
+  assert.doesNotMatch(screen(), /discard|example-only/)
+  assert.equal(input.isRaw, false)
+  assert.equal(input.listenerCount('data'), 0)
+})
+
+test('terminal sign-in refuses redirected input and clears cancelled passwords', async () => {
+  const { input, output, screen } = terminal()
+  input.isTTY = false
+  await assert.rejects(promptFicsLogin(input, output), /interactive terminal/)
+  assert.equal(screen(), '')
+  input.isTTY = true
+  for (const key of ['\x1b', '\x03', '\x04']) {
+    const pending = promptFicsLogin(input, output)
+    input.write('Bishop\rfixture' + key)
+    assert.equal(await pending, undefined)
+    assert.equal(input.isRaw, false)
+    assert.equal(input.listenerCount('data'), 0)
+    assert.doesNotMatch(screen(), /fixture/)
+  }
+})
 
 test('native controls can mute individual cues or the entire mix before launch', () => {
   const {prefs, settings} = options(['--2d','--desk','--no-intro','--no-motion','--no-commentary',
@@ -32,7 +96,7 @@ test('native settings, archive and legal PGN survive a restart without replacing
   const imported = readGame(path)
   store.write('games.json', JSON.stringify([imported]))
   const restored = new NativeStorage(folder).load([])
-  assert.deepEqual(restored, {prefs, settings, entries:[imported], source:undefined, destination:undefined})
+  assert.deepEqual(restored, {prefs, settings, entries:[imported], source:undefined, destination:undefined, login:false})
   const dest = store.export(exportPGN(imported))
   assert.deepEqual(readGame(dest).board, imported.board)
   assert.throws(() => store.export('wrong',dest))

@@ -91,3 +91,44 @@ test('the smallest live Game menu retains draw, resignation, and Stop Watching',
   g.phase = 'watching'
   assert.equal(pick(3), 'stop-watch')
 })
+
+test('a lifted finger on the extra touch area does not select the first menu item', () => {
+  for (const y of [10, 22, 31]) {
+    const g = new FicsGame()
+    g.phase = 'idle'
+    const menu = new MenuBar()
+    const screen = new Surface(320, 322)
+    menu.table.touch = true
+    const draw = () => menu.draw(screen,g,new Date(),false)
+    draw()
+    menu.pointer(g,45,y,'press')
+    draw()
+    assert.equal(menu.pointer(g,45,y,'release'), '')
+    assert.ok(menu.open >= 0)
+    menu.pointer(g,45,31,'press')
+    assert.equal(menu.pointer(g,45,31,'release'), 'local')
+  }
+})
+
+test('short portrait courts magnify controls and keep sheets and the editor usable', () => {
+  for (const [width,height,open] of [[320,479,false],[375,540,false],[395,608,true],[420,590,true]] as const) {
+    const {board,desk,scale} = arrange({width,height},false,open)
+    assert.equal(scale,2)
+    assert.ok(board.height / scale >= 280)
+    if (desk) assert.ok(desk.height / scale >= 160)
+    const menu = new MenuBar()
+    const game = new FicsGame()
+    const screen = new Surface(board.width / scale,board.height / scale)
+    for (const sheet of ['prefs','account','lobby','invite','info','result','library','resign','new','player','promote','record','help'] as const) {
+      menu.sheet = sheet
+      menu.draw(screen,game,new Date(),false)
+      const x = Math.max(6, (screen.width-354)>>1)+15
+      let found = false
+      for (let y = 20; y < screen.height/2; y++) {
+        menu.pointer(game,x,y,'press')
+        if (menu.pointer(game,x,y,'release') === 'escape') { found = true; break }
+      }
+      assert.ok(found,sheet)
+    }
+  }
+})

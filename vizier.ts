@@ -37,8 +37,28 @@ export function describe(g: Game) {
   const result = g.result()
   if (result) return result.title + '. ' + result.detail
   const message = g.status()
-  if (g instanceof FicsGame) lines.push(g.premove ? 'Premove queued. Escape to cancel.' : (message ?? 'Your move.'))
-  else lines.push(turn + (g.pos.isCheck() ? ' in check.' : ' to move.'))
+  if (g instanceof FicsGame) {
+    lines.push(g.premove ? 'Premove queued. Escape to cancel.' : (message ?? 'Your move.'))
+    if (g.phase === 'watching' || g.phase === 'playing') {
+      lines.push(
+        [
+          'White',
+          g.white,
+          g.whiteRating,
+          'Black',
+          g.black,
+          g.blackRating,
+          g.matchControl,
+          g.matchType,
+          g.matchRated === undefined ? '' : g.matchRated ? 'Rated' : 'Unrated',
+        ]
+          .filter(Boolean)
+          .join(' ') + '.'
+      )
+    } else if (g.registered) {
+      for (const row of g.myRatings) lines.push(row.category + ' ' + row.rating + '.')
+    }
+  } else lines.push(turn + (g.pos.isCheck() ? ' in check.' : ' to move.'))
   if (g.promotion) lines.push('Promote. Q queen, R rook, B bishop, N knight. Escape cancels.')
   else {
     const sq = g.selected ?? g.cursor

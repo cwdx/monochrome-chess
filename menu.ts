@@ -6,7 +6,7 @@ import { promotions, type Game } from './game.ts'
 import { FicsGame, blitzControls } from './fics-game.ts'
 import { stamp } from './staunton.ts'
 import { OpenGames } from './open-games.ts'
-import { Table } from './table.ts'
+import { canChangeAccount, Table } from './table.ts'
 import { verdict } from './vizier.ts'
 import { isLive } from './companion/commands.ts'
 import { makeSquare } from 'chessops/util'
@@ -22,6 +22,7 @@ export type Sheet =
   | 'resign'
   | 'leave'
   | 'lobby'
+  | 'account'
   | 'result'
   | 'player'
   | 'prefs'
@@ -33,7 +34,6 @@ export type Sheet =
   | 'info'
   | 'opponent'
 const bar = 20,
-  row = 20,
   menuWidth = 192
 // Reserve both ten-character clocks, including the fractional second, before
 // choosing which headings to fold into other menus.
@@ -71,6 +71,7 @@ function menus(g: Game, w: number, table: Table, study: boolean, source: Game = 
     ['Note on Move…', 'note', false, locked || !source.history.length],
     ['Preferences…', 'prefs'],
   ]
+  const account: Item = ['FICS Account…', 'a']
   const network: Item[] = [
     ['Live Blitz…', 'g'],
     ['Open Games…', 'offers', false, playing || watching],
@@ -79,6 +80,7 @@ function menus(g: Game, w: number, table: Table, study: boolean, source: Game = 
     [f?.drawOffered ? 'Accept Draw' : 'Offer Draw', 'draw', false, !playing],
     ['Resign…', 'r', false, !playing],
     ['Over the Board', 'local', false, !f],
+    account,
   ]
   const win: Item[] = [
     ['Game Information', 'info', p.info],
@@ -130,7 +132,7 @@ function menus(g: Game, w: number, table: Table, study: boolean, source: Game = 
   if (smallNet) {
     // The compact Game menu keeps every available live action, including
     // Stop Watching. Omit disabled commands so the last row stays on screen.
-    const items = [...play, ...move.slice(1), ...network.slice(2, 6)]
+    const items = [...play, ...move.slice(1), ...network.slice(2, 6), account]
     add(
       'Game',
       items.filter((item) => !item[3])
@@ -162,6 +164,8 @@ export class MenuBar {
   private buttons: Button[] = []
   private pressed?: Button
   private tracking = false
+  private fromHeading = false
+  private rowHeight = 20
   private headings?: ReturnType<typeof menus>
   private clockStart = Infinity
   private recordOffset = 0
@@ -175,7 +179,7 @@ export class MenuBar {
   close() {
     this.open = this.hover = -1
     this.sheet = this.pressed = undefined
-    this.tracking = this.pressedOver = false
+    this.tracking = this.fromHeading = this.pressedOver = false
     this.recordOffset = 0
     this.buttons = []
   }
@@ -191,7 +195,10 @@ export class MenuBar {
       return this.pressedOver ? hit!.key : ''
     }
     const { built, end } = this.headings ?? menus(g, this.width, this.table, false)
-    if (y >= 0 && y < bar && x >= 0 && (action === 'press' || this.open >= 0)) {
+    // Extend touch targets into the coordinate strip above the first rank.
+    if (action === 'press') this.fromHeading = this.open < 0
+    const barHit = this.table.touch && this.fromHeading ? 33 : bar
+    if (y >= 0 && y < barHit && x >= 0 && (action === 'press' || this.open >= 0)) {
       if (x >= this.deskLeft && action === 'press') {
         this.close()
         return 'desk'
@@ -203,7 +210,7 @@ export class MenuBar {
       const i = built.findIndex((m, i) => x >= m.x && x < (built[i + 1]?.x ?? end))
       if (i !== -1) {
         if (action === 'release') {
-          this.tracking = false
+          this.fromHeading = this.tracking = false
           return ''
         }
         if (action === 'press' && this.open === i) {
@@ -218,7 +225,7 @@ export class MenuBar {
     }
     const menu = built[this.open]
     if (!menu) return
-    const i = Math.floor((y - bar) / row)
+    const i = Math.floor((y - bar) / this.rowHeight)
     const left = Math.min(menu.x, this.width - menuWidth - 1)
     const hit = x > left && x < left + menuWidth && menu.items[i] && !menu.items[i][3]
     this.hover = hit ? i : -1
@@ -331,15 +338,17 @@ export class MenuBar {
     const list = built[this.open]
     if (list) {
       const x = Math.min(list.x, w - menuWidth - 1)
+      const row = (this.rowHeight = this.table.touch ? Math.min(36, Math.floor((h - bar - 4) / list.items.length)) : 20)
       box(s, x, bar - 1, menuWidth, list.items.length * row + 3)
       list.items.forEach(([title, key, on, disabled], i) => {
         const y = bar + i * row,
           selected = !disabled && i === this.hover,
           ink = selected ? P : K
         if (selected) s.rect(x + 1, y, menuWidth - 2, row)
-        if (on) label(s, x + 5, y + 5, '✓', ink)
-        label(s, x + 20, y + 5, title, ink)
-        if (/^[a-z23]$/.test(key)) label(s, x + menuWidth - 19, y + 5, key.toUpperCase(), ink)
+        const textY = y + Math.floor((row - 10) / 2)
+        if (on) label(s, x + 5, textY, '✓', ink)
+        label(s, x + 20, textY, title, ink)
+        if (/^[a-z23]$/.test(key)) label(s, x + menuWidth - 19, textY, key.toUpperCase(), ink)
         if (disabled)
           for (let j = y; j < y + row; j++)
             for (let k = x + 1; k < x + menuWidth - 1; k++) if ((j + k) % 2) s.dot(k, j, P)
@@ -361,12 +370,13 @@ export class MenuBar {
       help: 224,
       result: 201,
       lobby: 248,
+      account: 248,
       player: 211,
       new: 110,
       leave: 110,
       resign: 110,
       opponent: 136,
-      info: 154,
+      info: f?.matchType ? 218 : 154,
       invite: 156,
       incoming: 129,
       promote: 174,
@@ -383,6 +393,7 @@ export class MenuBar {
       record: 'Move Record',
       library: 'Game Library',
       lobby: 'Live Blitz',
+      account: 'FICS Account',
       player: 'Play The Vizier',
       new: 'Start a new game?',
       resign: 'Resign this game?',
@@ -398,7 +409,7 @@ export class MenuBar {
     }
     box(s, x, y, bw, bh)
     box(s, x + 3, y + 3, bw - 6, bh - 6, false)
-    titleBar(s, x + 3, y + 3, bw - 6, names[which])
+    titleBar(s, x + 3, y + 3, bw - 6, names[which], true)
     const centered = (text: string, dy: number) => {
       const line = fit(text, bw - 24)
       label(s, (w - width(line)) >> 1, y + dy, line)
@@ -411,11 +422,29 @@ export class MenuBar {
       const slot = Math.floor((bw - 20) / items.length)
       items.forEach(([title, key], i) => {
         const left = x + 10 + slot * i
-        const down = control(left, y + dy - 5, slot, 30, key)
+        const down = control(left, y + dy - 6, slot, 32, key)
         button(s, left + 6, y + dy, slot - 12, fit(title, slot - 19), key === primary, down)
       })
     }
+    // The close box always takes the same path as Escape, including
+    // cancelling a promotion or declining an incoming challenge.
+    if (control(x, y, 36, 31, 'escape')) s.rect(x + 14, y + 10, 8, 8)
     const bottom = bh - 34
+    const matchDetails = (game: FicsGame) => {
+      const state = game.phase === 'watching' ? 'Watching' : 'Game'
+      const kind = game.matchRated === undefined ? '' : game.matchRated ? 'Rated' : 'Unrated'
+      centered([state + ' #' + game.id, game.matchControl, game.matchType, kind].filter(Boolean).join('   ·   '), 39)
+      for (const [i, side] of (['white', 'black'] as const).entries()) {
+        const top = y + 66 + 23 * i
+        const rating = side === 'white' ? game.whiteRating : game.blackRating
+        label(s, x + 18, top, i ? 'Black' : 'White')
+        const right = x + bw - 19
+        const clock = clocks?.[side] ?? ''
+        const details = [rating, clock].filter(Boolean).join('    ')
+        label(s, x + 71, top, fit(game[side] ?? '…', bw - 100 - width(details)))
+        label(s, right - width(details), top, details)
+      }
+    }
     const ok = () => buttons(bottom, [['Close', 'dismiss']], 'dismiss')
     if (which === 'promote' && g.promotion) {
       promotions.forEach((role, i) => {
@@ -430,16 +459,78 @@ export class MenuBar {
         label(s, left + ((slot - width(text)) >> 1), top + 58, text, active ? P : K)
       })
       buttons(bottom, [['Cancel', 'escape']])
+    } else if (which === 'account' && f) {
+      const change = canChangeAccount(f)
+      const pending = f.needsLogin && f.phase === 'connecting'
+      if (f.registered) {
+        centered('Signed in as ' + f.guest, 37)
+        const columns = [0, 0.39, 0.61, 0.81, 1]
+        const row = (dy: number, values: string[]) => {
+          values.forEach((value, i) => {
+            const left = x + 17 + Math.round((bw - 34) * columns[i])
+            const text = fit(value, (bw - 34) * (i ? 0.18 : 0.32))
+            label(s, left - (i ? width(text) : 0), y + dy, text)
+          })
+        }
+        row(61, ['Class', 'Rating', 'Won', 'Lost', 'Drew'])
+        s.rect(x + 16, y + 78, bw - 32, 1)
+        ;['Lightning', 'Blitz', 'Standard'].forEach((name, i) => {
+          const r = f.myRatings.find((item) => item.category === name)
+          row(85 + i * 20, [
+            name,
+            r?.rating ?? '—',
+            String(r?.wins ?? '—'),
+            String(r?.losses ?? '—'),
+            String(r?.draws ?? '—'),
+          ])
+        })
+        centered(change ? 'Leaving Live Blitz signs you out.' : 'Finish or stop before signing out.', 152)
+        if (change)
+          buttons(
+            bottom,
+            [
+              ['Sign out', 'logout'],
+              ['Back to lobby', 'g'],
+            ],
+            'g'
+          )
+        else buttons(bottom, [['Back', 'g']], 'g')
+      } else {
+        centered(pending ? 'Signing in…' : f.needsLogin ? 'Sign in to FICS' : 'Free Internet Chess Server', 39)
+        const message = f.authError || (f.guest ? 'Playing as ' + f.guest : 'Guests can play and watch for free.')
+        let split = message.length
+        while (split > 0 && width(message.slice(0, split)) > bw - 28) split = message.lastIndexOf(' ', split - 1)
+        centered(message.slice(0, split), 65)
+        if (split < message.length) centered(message.slice(split + 1), 83)
+        centered('Sign in for ratings and rated games.', 108)
+        centered(t.native && t.notice ? t.notice : 'Register with FICS, then activate by email.', 132)
+        if (change)
+          buttons(
+            179,
+            [
+              [t.native ? 'Copy sign-up link' : 'Register…', 'register'],
+              ['Sign in…', 'login'],
+            ],
+            'login'
+          )
+        else if (!pending) centered('Stop the game or search to sign in.', 179)
+        if (f.needsLogin && !pending)
+          buttons(bottom, [
+            ['Close', 'escape'],
+            ['Continue as guest', 'logout'],
+          ])
+        else buttons(bottom, [pending ? ['Close', 'dismiss'] : [change ? 'Back to lobby' : 'Back', 'g']])
+      }
     } else if (which === 'lobby' && f) {
       const live = f.phase === 'playing' || f.phase === 'watching'
-      centered(
-        live ? (f.phase === 'watching' ? 'Watching ' + f.white + ' and ' + f.black : 'Game in progress') : f.message,
-        38
-      )
       if (live) {
-        centered(f.drawOffered ? 'Your opponent offers a draw.' : f.control + '   ·   Unrated', 68)
+        matchDetails(f)
+        centered(
+          f.drawOffered ? 'Your opponent offers a draw.' : (g.pos.turn === 'white' ? 'White' : 'Black') + ' to move',
+          118
+        )
         buttons(
-          106,
+          158,
           f.phase === 'watching'
             ? [['Stop watching', 'stop-watch']]
             : [
@@ -447,8 +538,16 @@ export class MenuBar {
                 ['Resign…', 'r'],
               ]
         )
-        buttons(bottom, [['Resume', 'dismiss']], 'dismiss')
+        buttons(
+          bottom,
+          [
+            ['Account…', 'account'],
+            ['Resume', 'dismiss'],
+          ],
+          'dismiss'
+        )
       } else {
+        centered(f.registered && f.myRating && f.phase === 'idle' ? f.message + '   ·   ' + f.myRating : f.message, 38)
         blitzControls.forEach((c, i) => {
           const slot = Math.floor((bw - 22) / 4),
             left = x + 11 + i * slot,
@@ -461,7 +560,18 @@ export class MenuBar {
           const text = count === undefined ? '…' : count === 0 ? 'None' : count + ' open'
           label(s, left + ((slot - width(text)) >> 1), top + 24, text)
         })
-        centered('Unrated games   ·   FICS guest', 117)
+        if (f.registered && !f.seeking) {
+          const left = x + 16
+          const down = control(left - 6, y + 107, (bw >> 1) - 10, 30, 'account')
+          button(s, left, y + 112, (bw >> 1) - 22, 'Account…', false, down)
+          const toggling = control(x + (bw >> 1), y + 107, (bw >> 1) - 10, 30, 'rated')
+          checkbox(s, x + (bw >> 1) + 16, y + 116, 'Rated game', toggling ? !f.rated : f.rated)
+        } else if (!f.seeking) {
+          const left = x + (bw >> 1) + 6
+          label(s, x + 20, y + 117, 'Unrated games')
+          const down = control(left - 6, y + 107, (bw >> 1) - 10, 30, t.native ? 'account' : 'login')
+          button(s, left, y + 112, (bw >> 1) - 22, 'Sign in / Register', false, down)
+        } else centered(f.rated ? 'Rated search' : 'Unrated search', 117)
         if (!f.seeking) {
           buttons(144, [
             ['Open Games', 'offers'],
@@ -469,14 +579,14 @@ export class MenuBar {
           ])
           buttons(178, [
             ['Invite a Friend', 'invite'],
-            ['Close', 'escape'],
+            ['Over the Board', 'local'],
           ])
         }
         buttons(
           bottom,
           [
-            ['Over the Board', 'local'],
-            [f.seeking ? 'Cancel search' : f.phase === 'offline' ? 'Reconnect & play' : 'Find opponent', 'o'],
+            f.seeking ? ['Cancel search', 'o'] : ['Close', 'escape'],
+            f.seeking ? ['Hide', 'dismiss'] : [f.phase === 'offline' ? 'Reconnect & play' : 'Find opponent', 'o'],
           ],
           'o'
         )
@@ -489,7 +599,7 @@ export class MenuBar {
           ' unrated',
         39
       )
-      centered(t.invitation ? 'Send this guest a challenge?' : 'Accept this challenge?', 64)
+      centered(t.invitation ? 'Send this player a challenge?' : 'Accept this challenge?', 64)
       buttons(
         bottom,
         [
@@ -499,8 +609,8 @@ export class MenuBar {
         'decline'
       )
     } else if (which === 'invite' && f) {
-      centered('Invite a guest to play ' + f.control + '.', 40)
-      centered(f.guest ? 'You are ' + f.guest + '. Keep this tab open.' : 'Waiting for a FICS guest name…', 64)
+      centered('Invite a friend to play ' + f.control + ' unrated.', 40)
+      centered(f.guest ? 'You are ' + f.guest + '. Keep this tab open.' : 'Waiting for a FICS handle…', 64)
       centered('Rematch to swap sides. Best of five.', 87)
       buttons(
         bottom,
@@ -547,9 +657,10 @@ export class MenuBar {
       ])
     } else if (which === 'prefs') {
       const check = (i: number, text: string, key: string, on: boolean) => {
+        const step = Math.min(33, Math.floor((bh - 110) / 5))
         const left = x + 18 + (i % 2) * Math.floor((bw - 18) / 2),
-          top = y + 42 + Math.floor(i / 2) * 33
-        const down = control(left - 5, top - 8, Math.floor((bw - 26) / 2), 30, key)
+          top = y + 40 + Math.floor(i / 2) * step
+        const down = control(left - 5, top - 8, Math.floor((bw - 26) / 2), Math.min(step, 30), key)
         checkbox(s, left, top, text, down ? !on : on)
       }
       check(0, 'Opening title', 'intro-pref', p.intro)
@@ -562,7 +673,7 @@ export class MenuBar {
       check(7, 'Spoken replies', 'speech', desk?.speech ?? false)
       check(8, 'Last move', 'markers', p.markers)
       check(9, 'Game info', 'info-pref', p.info)
-      buttons(205, [
+      buttons(bottom - 36, [
         ['Voice settings…', 'audio-settings'],
         ['Quiet mode', 'quiet'],
       ])
@@ -579,8 +690,8 @@ export class MenuBar {
       centered(
         f
           ? f.interrupted
-            ? 'Review only. Guest games cannot resume.'
-            : t.score || 'FICS   ·   ' + f.control
+            ? 'Review only. Cannot resume here.'
+            : t.score || 'FICS   ·   ' + f.matchControl
           : p.commentary
             ? verdict(g)
             : '',
@@ -591,16 +702,12 @@ export class MenuBar {
           ['Review locally', 'review'],
           ['Export PGN', 'export'],
         ])
-        if (g.history.length)
-          buttons(128, [
-            ['Replay', 'replay'],
-            ['Close', 'dismiss'],
-          ])
+        buttons(128, [...(g.history.length ? [['Replay', 'replay']] : []), ['Over the Board', 'local']])
         buttons(
           bottom,
           [
-            ['Over the Board', 'local'],
-            ['Back to lobby', 'again'],
+            ['Close', 'dismiss'],
+            [f.needsLogin ? 'FICS Account…' : 'Back to lobby', 'again'],
           ],
           'again'
         )
@@ -622,13 +729,13 @@ export class MenuBar {
       const next = f && f.side && !f.interrupted
       buttons(128, [
         [g.pos.isCheckmate() ? 'Share Finish' : 'Export PGN', g.pos.isCheckmate() ? 'share' : 'export'],
-        [next ? 'Rematch' : 'Close', next ? 'rematch' : 'dismiss'],
+        [next ? 'Rematch' : 'Game Library', next ? 'rematch' : 'library'],
       ])
       buttons(
         bottom,
         [
-          [next ? 'Lobby' : 'Game Library', next ? 'g' : 'library'],
-          [f ? (next ? 'Another ' + f.control : 'Back to lobby') : 'New Game', 'again'],
+          [next ? 'Lobby' : 'Close', next ? 'g' : 'dismiss'],
+          [f ? (next ? (f.rated ? 'Rated ' : 'Another ') + f.control : 'Back to lobby') : 'New Game', 'again'],
         ],
         'again'
       )
@@ -673,7 +780,7 @@ export class MenuBar {
       if (!e) centered('Your finished games will appear here.', 60)
       else {
         centered(e.date + '    ' + (t.selected + 1) + ' of ' + t.entries.length, 41)
-        centered(e.white + '   ' + e.score + '   ' + e.black, 65)
+        centered([e.white, e.whiteElo, '  ' + e.score + '  ', e.black, e.blackElo].filter(Boolean).join(' '), 65)
         centered(
           e.note ? 'Move ' + Math.ceil((e.ply ?? 1) / 2) + '   ' + e.note : e.board.moves.length + ' half-moves',
           89
@@ -693,6 +800,24 @@ export class MenuBar {
         ['Open PGN…', 'import'],
         ['Close', 'dismiss'],
       ])
+    } else if (which === 'info' && f?.matchType) {
+      matchDetails(f)
+      centered(g.result()?.title || (g.pos.turn === 'white' ? 'White to move' : 'Black to move'), 120)
+      centered(
+        g.history
+          .slice(-5)
+          .map((e) => e.san)
+          .join('   '),
+        145
+      )
+      buttons(
+        bottom,
+        [
+          ['Account…', 'account'],
+          ['Close', 'dismiss'],
+        ],
+        'dismiss'
+      )
     } else if (which === 'info') {
       centered(f?.message ?? (g.mode === 'CPU' ? 'The Vizier    ·    ' + level[g.depth - 1] : 'Two Players'), 38)
       centered(t.notice || g.result()?.title || (g.pos.turn === 'white' ? 'White to move' : 'Black to move'), 65)

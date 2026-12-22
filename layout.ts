@@ -6,6 +6,17 @@ export const minDeskHeight = 160
 export const maxExtent = 2048
 const even = (n: number) => 2 * Math.round(n / 2)
 
+// A 2048px terminal texture cannot fill every possible split-screen aspect.
+// Preserve the whole image at those extremes. At ordinary sizes a spare
+// pixel or two comes from rounding the terminal layout to whole rows.
+export function fitImage(view: Extent, frame: Extent): Region {
+  if (Math.abs(view.width * frame.height / view.height - frame.width) <= 3)
+    return { x: 0, y: 0, width: view.width, height: view.height }
+  const scale = Math.min(view.width/frame.width, view.height/frame.height)
+  const width = frame.width * scale, height = frame.height * scale
+  return {width, height, x: (view.width-width)/2, y: (view.height-height)/2}
+}
+
 // Kitty places images in whole rows. Fit both dimensions to the same
 // scale so Ghostty never has to resample the one-bit backing store.
 export const rowHeight = 16
@@ -20,7 +31,9 @@ export function arrange(view: Extent, flat: boolean, open: boolean): Layout {
   // WTerm rounds up fractional destination widths. Avoid an extra pixel
   // when it multiplies the source aspect back by the placement height.
   while (width < maxExtent && (width / height) * height > width) width += 2
-  const scale = !flat && view.width < 600 && height >= 992 ? 2 : 1
+  // Magnify the menus independently of the perspective board. Keep enough
+  // room for the tallest sheet and the command field after a fold.
+  const scale = !flat && view.width < 600 && !side && height >= (open ? 560 + 2*minDeskHeight : 612) ? 2 : 1
   const board = { width, height: Math.min(flat ? H : 644, height - minHeight + H) }
   const frame: Layout = { width, height, board, scale }
   if (side) {
@@ -33,7 +46,7 @@ export function arrange(view: Extent, flat: boolean, open: boolean): Layout {
     frame.record = { x: W, y: 0, width: width - W, height: board.height }
   }
   if (open && !side) {
-    if (scale === 2) board.height = Math.min(board.height, height - 430)
+    if (scale === 2) board.height = Math.min(board.height, Math.max(560, height - 430))
     frame.desk = { x: 0, y: board.height, width, height: height - board.height }
   } else if (height > board.height) {
     frame.record = { x: 0, y: board.height, width: board.width, height: height - board.height }

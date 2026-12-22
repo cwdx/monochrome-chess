@@ -8,12 +8,13 @@ import { preferenceCookie, readPreferences } from './preferences.ts'
 import type { Recovery } from './recovery.ts'
 
 import { registerChessTools } from './companion/webmcp.ts'
+import { accountDialog } from './web-account.ts'
 import { gameFiles } from './web-files.ts'
 import { prepareIntroAudio, playIntroAudio } from './intro-audio.ts'
 import { GameAudio } from './companion/audio.ts'
 import { editorLine } from './companion/editor.ts'
 import { Voice } from './companion/voice.ts'
-import { editorBounds, contains, logical, maxExtent, rowHeight, type Layout } from './layout.ts'
+import { editorBounds, contains, logical, maxExtent, rowHeight, fitImage, type Layout } from './layout.ts'
 
 let frame: Layout = { ...classic, board: classic, scale: 1 }
 const screen = document.querySelector('main')!
@@ -24,6 +25,7 @@ async function play() {
   const audio = new GameAudio()
   const voice = new Voice(worker, audio)
   const files = gameFiles(worker)
+  const account = accountDialog(worker, () => term.focus())
   let stopIntro: (() => void) | undefined
   let opening = false
   let modal = false
@@ -87,16 +89,25 @@ async function play() {
     maxImageWidth: maxExtent,
     maxImageHeight: maxExtent,
     cursorBlink: false,
-    onData: (data) => worker.postMessage({ type: 'data', data }),
+    onData: (data) => {
+      if (!account.dialog.open && !files.dialog.open) worker.postMessage({ type: 'data', data })
+    },
   })
   await term.init()
   host.querySelector('textarea')!.inputMode = 'none'
   term.focus()
+  const grid = host.querySelector<HTMLElement>('.term-grid')!
+  function fitBoard() {
+    const area = fitImage(screen.getBoundingClientRect(), frame)
+    for (const [name, value] of Object.entries(area)) {
+      grid.style.setProperty('--play-' + name, value + 'px')
+    }
+  }
   const focus = () => entry.focus({ preventScroll: true })
   window.addEventListener(
     'keydown',
     (e) => {
-      if (files.dialog.open || e.isComposing) return
+      if (account.dialog.open || files.dialog.open || e.isComposing) return
       if (!e.repeat) audio.unlock()
       if (opening) {
         e.preventDefault()
@@ -169,9 +180,13 @@ async function play() {
   worker.onmessage = ({ data }) => {
     if (data.type === 'ready') {
       void registerChessTools(worker).catch((error) => console.warn('WebMCP unavailable', error))
+    } else if (data.type === 'account') {
+      silence()
+      if (data.action === 'logout') worker.postMessage({ type: 'logout' })
+      else account.open(data.action === 'register')
     } else if (data.type === 'modal') {
       modal = data.active
-      if (modal) term.focus()
+      if (modal && !account.dialog.open) term.focus()
     } else if (data.type === 'intro') {
       const mix = { music: saved.music, sounds: audio.settings.sounds }
       opening = data.event === 'ready' || data.event === 'play'
@@ -236,8 +251,10 @@ async function play() {
       voice.stop()
       audio.interrupt()
       term.focus()
-    } else if (data.type === 'layout') frame = data.frame
-    else if (data.type === 'preferences') {
+    } else if (data.type === 'layout') {
+      frame = data.frame
+      fitBoard()
+    } else if (data.type === 'preferences') {
       if (saved.music && !data.value.music) stopIntro?.()
       Object.assign(saved, data.value)
       document.cookie = preferenceCookie(data.value) + (location.protocol === 'https:' ? '; Secure' : '')
@@ -280,17 +297,33 @@ async function play() {
     saved.motion &&
     url.searchParams.get('intro') !== '0'
   if (url.href !== location.href) history.replaceState(history.state, '', url)
-  const measure = () => ({ width: screen.clientWidth, height: screen.clientHeight })
-  const keyboard = () => {
-    if (!window.visualViewport || window.visualViewport.scale !== 1) return
-    screen.style.height = window.visualViewport.height + 'px'
-    screen.style.top = window.visualViewport.offsetTop + 'px'
+  const measure = () => ({
+    width: Math.max(1, screen.clientWidth),
+    height: Math.max(1, screen.clientHeight),
+  })
+  const resize = () => {
+    const view = window.visualViewport
+    // Folding or rotating can report a non-unit scale long after the old
+    // viewport disappeared. Clear old dimensions on every resize.
+    // Keep deliberate pinch zoom under the browser's control.
+    if (view && Math.abs(view.scale - 1) < 0.02 && view.width > 0 && view.height > 0) {
+      screen.style.height = Math.min(view.height, window.innerHeight) + 'px'
+      screen.style.width = Math.min(view.width, window.innerWidth) + 'px'
+      screen.style.top = view.offsetTop + 'px'
+      screen.style.left = view.offsetLeft + 'px'
+    } else {
+      for (const name of ['height', 'width', 'top', 'left']) screen.style.removeProperty(name)
+    }
+    fitBoard()
   }
-  keyboard()
-  window.visualViewport?.addEventListener('resize', keyboard)
-  window.visualViewport?.addEventListener('scroll', keyboard)
+  resize()
+  window.addEventListener('resize', resize)
+  window.addEventListener('pageshow', resize)
+  window.visualViewport?.addEventListener('resize', resize)
+  window.visualViewport?.addEventListener('scroll', resize)
   worker.postMessage({
     type: 'start',
+    touch: matchMedia('(any-pointer: coarse)').matches,
     columns: term.cols,
     rows: term.rows,
     flat: saved.flat,
@@ -303,6 +336,7 @@ async function play() {
     entries: files.read(),
   })
   new ResizeObserver(() => {
+    fitBoard()
     const value = measure()
     if (value.width > 0 && value.height > 0) worker.postMessage({ type: 'viewport', value })
   }).observe(screen)
@@ -315,6 +349,7 @@ async function play() {
   })
 
   // A click on a character needs more precision than a terminal cell.
+  let finger: { x: number; y: number } | undefined
   function pointer(event: PointerEvent, action: 'press' | 'move' | 'release') {
     if (!event.isPrimary || (action !== 'move' && event.button !== 0)) return
     if (action === 'press') {
@@ -324,9 +359,21 @@ async function play() {
       audio.interrupt()
       if (access.hidden) term.focus()
     }
-    const rect = screen.getBoundingClientRect()
-    const x = Math.floor(((event.clientX - rect.left) * frame.width) / rect.width)
-    const y = Math.floor(((event.clientY - rect.top) * frame.height) / rect.height)
+    // Measure the same rectangle the player sees. A small wobble on lift
+    // should still hit the original control, even on a downscaled court.
+    const rect = grid.getBoundingClientRect()
+    let { clientX, clientY } = event
+    if (action === 'press') finger = event.pointerType === 'touch' ? { x: clientX, y: clientY } : undefined
+    else if (finger) {
+      if (Math.hypot(clientX - finger.x, clientY - finger.y) < 8) {
+        if (action === 'move') return
+        clientX = finger.x
+        clientY = finger.y
+      }
+      finger = undefined
+    }
+    const x = Math.floor(((clientX - rect.left) * frame.width) / rect.width)
+    const y = Math.floor(((clientY - rect.top) * frame.height) / rect.height)
     const r = frame.desk
     const inDesk = contains(r, x, y)
     const field = inDesk ? editorBounds(logical(r, frame.scale)) : undefined
@@ -354,7 +401,9 @@ async function play() {
   screen.onpointermove = (event) => pointer(event, 'move')
   screen.onpointerup = (event) => pointer(event, 'release')
   screen.onpointercancel = (event) => {
-    if (event.isPrimary) worker.postMessage({ type: 'pointer', action: 'release', x: -1, y: -1 })
+    if (!event.isPrimary) return
+    finger = undefined
+    worker.postMessage({ type: 'pointer', action: 'release', x: -1, y: -1 })
   }
 }
 

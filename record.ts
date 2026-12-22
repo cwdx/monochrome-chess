@@ -79,10 +79,26 @@ export class RecordPanel extends Surface {
     this.rect(0, h - 1, w, 1)
     const live = g instanceof FicsGame ? g : undefined
     const opening = !live && !study && !g.history.length
-    const title = study ? 'Review' : live ? 'Live Blitz' : g.mode === 'CPU' ? 'The Vizier' : 'Two Players'
+    const title = study ? 'Review' : live ? 'FICS' : g.mode === 'CPU' ? 'The Vizier' : 'Two Players'
+    const match = live?.white && live.black && ['playing', 'watching', 'ended'].includes(live.phase) ? live : undefined
+    const details = match
+      ? [
+          match.phase === 'watching' ? 'Watching' : '',
+          [match.matchType, match.matchControl].filter(Boolean).join(' '),
+          match.matchRated === undefined ? '' : match.matchRated ? 'Rated' : 'Unrated',
+        ].filter(Boolean)
+      : []
     if (h < 74) {
       if (h < 20) this.rect(1, 1, w - 2, h - 2, LIGHT)
-      else
+      else if (match) {
+        const players = [match.white, match.whiteRating, '·', match.black, match.blackRating].filter(Boolean).join(' ')
+        const caption = details.join(' · ')
+        if (h >= 36 && caption) {
+          line(players, (h >> 1) - 14)
+          line(caption, (h >> 1) + 2)
+        } else line([players, caption].filter(Boolean).join(' · '), (h - 10) >> 1)
+        if (active) this.buttons.push({ x: 0, y: 0, w, h, key: 'info' })
+      } else
         line(
           title +
             '   ' +
@@ -162,22 +178,55 @@ export class RecordPanel extends Surface {
     }
     let top = 29,
       end = h - 6
-    if (live && live.clocks() && h >= 126) {
-      const clocks = live.clocks()!
-      const l = w >> 1
-      ;(['white', 'black'] as const).forEach((c, i) => {
-        const active = c === clocks.turn
-        this.rect(i * l, 22, l, 42, active ? K : P)
-        center(i * l + (l >> 1), 28, live.side === c ? 'You' : (live[c] ?? c).slice(0, 9), active ? P : K)
-        mono(this, i * l + ((l - clocks[c].length * 7) >> 1), 46, clocks[c], active ? P : K)
-      })
-      top = 72
-      if (live.drawOffered && h > 163) {
+    if (match) {
+      const clocks = match.clocks()
+      // Paired clocks in a wide record, stacked in a thin side window.
+      const stacked = narrow && h >= 160
+      const slot = stacked ? w : cx
+      const height = stacked ? 84 : 42
+      this.rect(1, 22, w - 2, height, P)
+      for (const side of ['white', 'black'] as const) {
+        const x = side === 'white' || stacked ? 0 : slot
+        const y = side === 'black' && stacked ? 64 : 22
+        const turn = clocks?.turn === side
+        const ink = turn ? P : K
+        if (turn) this.rect(x, y, slot, 42)
+        const name = match[side]!
+        const own = 'You · ' + name
+        const handle = match.side === side && width(own) <= slot - 22 ? own : name
+        const count = Math.floor((slot - 22) / 7)
+        const fit = width(handle) <= slot - 22
+        const text = fit || handle.length <= count ? handle : handle.slice(0, count - 1) + '…'
+        const left = x + ((slot - (fit ? width(text) : text.length * 7) - 14) >> 1)
+        this.rect(left, y + 7, 9, 9, ink)
+        this.rect(left + 1, y + 8, 7, 7, side === 'white' ? P : K)
+        ;(fit ? label : mono)(this, left + 14, y + 6, text, ink)
+        const rating = side === 'white' ? match.whiteRating : match.blackRating
+        const times = [rating, clocks?.[side]].filter(Boolean).join(' · ') || '—'
+        mono(this, x + ((slot - times.length * 7) >> 1), y + 24, times, ink)
+      }
+      this.rect(0, 21 + height, w, 1)
+      if (active) this.buttons.push({ x: 0, y: 22, w, h: height, key: 'info' })
+      top = 30 + height
+      const caption = details.join(' · ')
+      if (caption && top + 15 < end) {
+        if (width(caption) <= w - 2 * this.margin - 8) {
+          center(cx, top, caption)
+          top += 19
+        } else {
+          for (const part of details) {
+            if (top + 15 >= end) break
+            center(cx, top, part)
+            top += 16
+          }
+        }
+      }
+      if (match.drawOffered && h > 163) {
         row(top, [['Accept Draw', 'draw']])
         top += 32
       }
-      if (live.awaitingMove || live.premove || live.phase === 'watching') {
-        line(live.premove ? 'Premove queued' : (live.status() ?? ''), top)
+      if (match.awaitingMove || match.premove) {
+        line(match.premove ? 'Premove queued' : (match.status() ?? ''), top)
         top += 19
       }
     }
