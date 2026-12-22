@@ -22,9 +22,9 @@ export function targets(pos: Chess, from: Square): Square[] {
   return result
 }
 
-export function moves(pos: Chess): NormalMove[] {
+export function moves(pos: Chess, destinations: Iterable<[Square, Iterable<Square>]> = pos.allDests()): NormalMove[] {
   const result: NormalMove[] = []
-  for (const [from, dests] of pos.allDests()) {
+  for (const [from, dests] of destinations) {
     for (const to of dests) {
       if (promotes(pos, from, to)) {
         for (const promotion of promotions) result.push({ from, to, promotion })
@@ -32,6 +32,15 @@ export function moves(pos: Chess): NormalMove[] {
     }
   }
   return result
+}
+
+// Hints stop at the first mate. Puzzles and game review can examine every one.
+export function* matingMoves(pos: Chess) {
+  for (const move of moves(pos)) {
+    const next = pos.clone()
+    next.play(move)
+    if (next.isCheckmate()) yield { move, next }
+  }
 }
 
 const values: Record<Role, number> = { pawn: 100, knight: 320, bishop: 330, rook: 500, queen: 900, king: 0 }

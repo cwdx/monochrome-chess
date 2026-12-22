@@ -1,4 +1,4 @@
-import type { FicsLogin } from './fics-websocket.ts'
+import type { FicsLogin } from './fics-profile.ts'
 
 type TerminalInput = NodeJS.ReadableStream & {
   isTTY?: boolean

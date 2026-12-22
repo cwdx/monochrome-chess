@@ -23,7 +23,7 @@ export function sequence({ pos, move }: Game['history'][number], battles: boolea
   const unfold = !flat && (rook || piece.role === 'rook') ? 200 : 0
   const travel = flat ? 150 : 270 + Math.round(distance * 100) + 2 * unfold
   const duel = !flat && battles && victim !== undefined
-  return { actor, rook, victim, flat, travel, unfold, duel, duration: travel + (duel ? 1050 : 0) }
+  return { actor, rook, victim, travel, unfold, duel, duration: travel + (duel ? 1050 : 0) }
 }
 
 export type Sequence = ReturnType<typeof sequence>
@@ -40,7 +40,7 @@ export function sample(seq: Sequence, elapsed: number) {
   // (including castling) reserves that time at the end of the walk.
   const walking = seq.travel - (seq.duel ? 1 : 2) * seq.unfold
   const path = part(elapsed - seq.unfold, walking)
-  const progress = seq.flat ? path : path * path * (3 - 2 * path)
+  const progress = path * path * (3 - 2 * path)
   const awake = seq.unfold ? Math.round(4 * part(Math.min(elapsed, seq.duration - elapsed), seq.unfold)) / 4 : 0
   const phase =
     t < 0

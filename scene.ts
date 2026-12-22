@@ -10,7 +10,7 @@ import { courtyard } from './court.ts'
 import type { Game } from './game.ts'
 import { sample, type Sequence, type Motion } from './animation.ts'
 
-const ground = courtyard()
+const OUTLINE = 2
 const cache = new Map<string, Surface>()
 
 type Figure = {
@@ -94,6 +94,7 @@ function march(f: Figure, to: Square, flip: boolean, m: Motion, area: Extent) {
   if (f.piece.role === 'rook') f.awake = m.awake
   f.lift = m.leap * 37 + (f.piece.role === 'rook' ? 0 : Math.abs(m.step) * 2)
   if (f.piece.role === 'knight' && end.u !== start.u) f.sign = Math.sign(end.u - start.u)
+  return dest
 }
 
 function duel(actor: Figure, victim: Figure, m: Motion, flip: boolean, destination: Figure, width: number) {
@@ -296,78 +297,78 @@ function dust(s: Surface, x: number, y: number, t: number) {
 
 function highlight(s: Surface, sq: Square, inset: number) {
   for (let j = 0; j < 3; j++) {
-    const d = inset + j * 0.04
-    const points = [
-      [d, d],
-      [1 - d, d],
-      [1 - d, 1 - d],
-      [d, 1 - d],
-      [d, d],
-    ].flatMap(([u, v]) => {
-      const p = project(file(sq) + u, row(sq) + v, s)
-      return [p.x, p.y]
-    })
-    s.line(j === 1 ? P : K, ...points)
+    const corners = projectedCorners(sq, inset + j * 0.04, s)
+    corners.push(corners[0])
+    s.line(j === 1 ? P : K, ...corners.flatMap(({ x, y }) => [x, y]))
   }
 }
 
-export function projectedCorners(sq: Square, inset = 0.075, area: Extent = classic) {
-  const far = 1 - inset
-  return [[inset, inset], [far, inset], [far, far], [inset, far]]
-    .map(([u, v]) => project(file(sq) + u, row(sq) + v, area))
+export function projectedCorners(sq: Square, x = 0.075, area: Extent = classic, y = x) {
+  const left = file(sq) + x, right = file(sq) + (1 - x)
+  const top = row(sq) + y, bottom = row(sq) + (1 - y)
+  return [project(left, top, area), project(right, top, area), project(right, bottom, area), project(left, bottom, area)]
+}
+
+// Project once per pose. The outer white line is ink on the page but
+// belongs to the square behind the piece for hit testing.
+function raster(f: Figure, pitch: number) {
+  const top = Math.ceil(-101 * pitch)
+  const start = Math.ceil(-39 * f.scale), end = Math.ceil(54 * f.scale)
+  const { bits: pixels, width } = cel(f)
+  const stamp = new Uint8Array((end - start) * (3 - top)).fill(CLEAR)
+  for (let y = top, n = 0; y < 3; y++) {
+    const j = Math.round(y / pitch)
+    const offset = (100 + j) * width + 40
+    const index = (i: number) => offset + Math.round(i / f.scale)
+    for (let i = start; i < end; i++, n++) {
+      const l = index(i - 1), r = index(i + 1), at = index(i)
+      const color = pixels[at] ?? CLEAR
+      if (color !== CLEAR) {
+        const inner = pixels[l] < CLEAR && pixels[r] < CLEAR && pixels[at - width] < CLEAR && pixels[at + width] < CLEAR
+        stamp[n] = inner ? stipple(color, i, j) : K
+      } else if (
+        pixels[l] < CLEAR || pixels[r] < CLEAR || pixels[at - width] < CLEAR || pixels[at + width] < CLEAR ||
+        pixels[l - width] < CLEAR || pixels[r - width] < CLEAR || pixels[l + width] < CLEAR || pixels[r + width] < CLEAR
+      ) stamp[n] = OUTLINE
+    }
+  }
+  return { stamp, start, end, top }
 }
 
 export class Scene extends Surface {
   ids: Int16Array
   private ground?: Surface
+  private standing = new Map<string, ReturnType<typeof raster>>()
   constructor(width = W, height = H) {
     super(width, height)
     this.ids = new Int16Array(width * height)
   }
 
-  // Save a second buffer for picking. A click on a plume can be two ranks
-  // above the soldier's feet. The white keyline is outside its hit area.
   private draw(f: Figure, pickable = true) {
     if (f.fall === 1) return
-    const art = cel(f)
-    const width = art.width,
-      pixels = art.bits
-    if (f.spin) {
-      this.tumble(f, art)
-      return
-    }
-    // Keep hatching on the figure. On compact screens sample the cel at
-    // its projected pitch and rebuild the one-pixel edge at that size.
+    if (f.spin) return this.tumble(f, cel(f))
+    // Each standing pose has a fixed pitch per rank. Never retain
+    // intermediate scales or poses from a walk or a battle.
     const pitch = courtScale(this)
-    const top = baseline(f)
-    const left = Math.round(f.x)
-    const dx = (i: number) => Math.round(i / f.scale)
-    for (let y0 = Math.ceil(-101 * pitch); y0 < 3; y0++) {
-      const j = Math.round(y0 / pitch)
-      const offset = (100 + j) * width + 40
-      const above = (99 + j) * width + 40
-      const below = (101 + j) * width + 40
-      for (let i = Math.ceil(-39 * f.scale); i < 54 * f.scale; i++) {
-        const col = dx(i),
-          x = left + i * f.sign,
-          y = top + y0 - (j < -60 ? Math.round(f.parapet ?? 0) : 0)
-        if (x < 0 || x >= this.width || y < 22 || y >= this.height) continue
-        // Enchantment eats away at the sprite from the ground up.
+    const key = f.piece.color + f.piece.role + f.back + '/' + f.scale
+    const saved = !f.active && this.standing.get(key)
+    const art = saved || raster(f, pitch)
+    if (!f.active && !saved) this.standing.set(key, art)
+    const { stamp, start, end, top } = art
+    const base = baseline(f), left = Math.round(f.x)
+    for (let row = top, n = 0; row < 3; row++, n += end - start) {
+      const j = Math.round(row / pitch)
+      const y = base + row - (j < -60 ? Math.round(f.parapet ?? 0) : 0)
+      if (y < 22 || y >= this.height) continue
+      for (let i = start; i < end; i++) {
+        const color = stamp[n + i - start]
+        if (color === CLEAR) continue
+        const x = left + i * f.sign
+        if (x < 0 || x >= this.width) continue
         if (f.fall && -j + ((x * 7 + y * 3) & 15) < f.fall * 116) continue
-        const color = pixels[offset + col] ?? CLEAR,
-          dest = y * this.width + x
-        const l = pixels[offset + dx(i - 1)] ?? CLEAR,
-          r = pixels[offset + dx(i + 1)] ?? CLEAR
-        const a = pixels[above + col] ?? CLEAR,
-          b = pixels[below + col] ?? CLEAR
-        if (color !== CLEAR) {
-          this.bits[dest] = l === CLEAR || r === CLEAR || a === CLEAR || b === CLEAR ? K : stipple(color, i, j)
-          if (pickable) this.ids[dest] = f.sq
-        } else if (
-          l !== CLEAR || r !== CLEAR || a !== CLEAR || b !== CLEAR ||
-          pixels[above + dx(i - 1)] < CLEAR || pixels[above + dx(i + 1)] < CLEAR ||
-          pixels[below + dx(i - 1)] < CLEAR || pixels[below + dx(i + 1)] < CLEAR
-        ) this.bits[dest] = P
+        const dest = y * this.width + x
+        this.bits[dest] = color === OUTLINE ? P : color
+        if (pickable && color !== OUTLINE) this.ids[dest] = f.sq
       }
     }
   }
@@ -403,13 +404,13 @@ export class Scene extends Surface {
     }
   }
 
-  paint(game: Game, cursor = false, seq?: Sequence, elapsed = 0, drag?: DragPreview) {
+  paint(game: Game, cursor = false, seq?: Sequence, elapsed = 0, drag?: DragPreview, flat = game.flat) {
     this.ids.fill(-1)
-    if (game.flat) {
+    if (flat) {
       drawFlat(this, game, cursor, seq, elapsed, drag)
       return this
     }
-    this.ground ??= this.width === W && this.height === H ? ground : courtyard(this.width, this.height)
+    this.ground ??= courtyard(this.width, this.height)
     this.bits.set(this.ground.bits)
     const m = seq && sample(seq, elapsed)
     const moving = seq && m && m.phase !== 'done'
@@ -419,11 +420,11 @@ export class Scene extends Surface {
     if (moving) {
       const find = (sq: Square) => men.find((f) => f.sq === sq)!
       actor = find(seq.actor.from)
-      march(actor, seq.actor.to, game.flip, m, this)
+      const destination = march(actor, seq.actor.to, game.flip, m, this)
       if (seq.rook) march(find(seq.rook.from), seq.rook.to, game.flip, m, this)
       if (seq.duel) {
         victim = find(seq.victim!)
-        duel(actor, victim, m, game.flip, stand(seq.actor.to, actor.piece, game.flip, this), this.width)
+        duel(actor, victim, m, game.flip, destination, this.width)
       }
     }
     // Keep the striking hand visible as it crosses the defender.

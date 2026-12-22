@@ -2,7 +2,8 @@ import { type Node, defaultGame, extend, makePgn, parsePgn, setStartingPosition,
 import { parseSan } from 'chessops/san'
 import { INITIAL_FEN } from 'chessops/fen'
 import { captureBoard, restoreBoard } from './recovery.ts'
-import { FicsGame, isBlitzControl, isFicsHandle } from './fics-game.ts'
+import type { FicsGame } from './fics-game.ts'
+import { isBlitzControl, isFicsHandle } from './fics-profile.ts'
 import { Game } from './game.ts'
 
 export type Entry = {
@@ -23,18 +24,22 @@ export type Entry = {
   variations?: string
 }
 
+function online(game: Game): game is FicsGame {
+  return game.mode === 'FICS'
+}
+
 export function resultCode(game: Game) {
   const result = game.result()?.title
   if (result === 'White wins') return '1-0'
   if (result === 'Black wins') return '0-1'
   if (result === 'Draw') return '1/2-1/2'
-  if (game instanceof FicsGame && (result === 'You won' || result === 'You lost'))
+  if (online(game) && (result === 'You won' || result === 'You lost'))
     return (game.side === 'white') === (result === 'You won') ? '1-0' : '0-1'
   return '*'
 }
 
 function player(g: Game, color: 'white' | 'black') {
-  if (g instanceof FicsGame) return g[color] ?? '?'
+  if (online(g)) return g[color] ?? '?'
   if (g.mode === 'CPU') return g.cpuSide === color ? 'The Vizier' : 'You'
   return color === 'white' ? 'White' : 'Black'
 }
@@ -66,7 +71,7 @@ export function entry(g: Game): Entry {
     board,
     white: player(g, 'white'),
     black: player(g, 'black'),
-    ...(g instanceof FicsGame && {
+    ...(online(g) && {
       whiteElo: elo(g.whiteRating),
       blackElo: elo(g.blackRating),
     }),
@@ -101,25 +106,32 @@ export function notesFor(item: Entry): Record<number, string> {
   return { ...(item.note && item.ply !== undefined ? { [item.ply]: item.note } : {}), ...item.notes }
 }
 
-function legalTree(root: Node<PgnNodeData>, g: Game) {
-  const pending = [{ node: root, position: g.pos, depth: 0 }]
+function playTree(root: Node<PgnNodeData>, game: Game) {
+  const pending = [{ node: root, position: game.pos, depth: 0 }]
+  const notes: Record<number, string> = {}
   let count = 0,
     branching = false
   while (pending.length) {
     const { node, position, depth } = pending.pop()!
     if (node.children.length > 1) branching = true
-    for (const child of node.children) {
+    // Fork alternatives first. The first child can then advance its parent
+    // in place, recording the main line directly in the game.
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const child = node.children[i]
       if (++count > 2048 || depth >= 512) return
       const move = parseSan(position, child.data.san)
       if (!move || !('from' in move)) return
       if (child.data.nags?.length || child.data.startingComments?.length || (child.data.comments?.length ?? 0) > 1)
         branching = true
-      const next = position.clone()
-      next.play(move)
+      const next = i ? position.clone() : position
+      if (next === game.pos) {
+        if (!game.play(move, true)) return
+        if (child.data.comments?.length) notes[depth + 1] = clean(child.data.comments[0])
+      } else next.play(move)
       pending.push({ node: child, position: next, depth: depth + 1 })
     }
   }
-  return { branching }
+  return { branching, notes }
 }
 
 function treeFor(item: Entry, game: Game) {
@@ -154,10 +166,11 @@ export function saveVariation(item: Entry, index: number, line: string[]): Entry
     node,
     line.map((san) => ({ san }))
   )
-  const start = new Game()
-  start.pos = game.history[0].pos
-  if (!legalTree(record.moves, start)) return
-  setStartingPosition(record.headers, start.pos)
+  const start = game.history[0].pos
+  const replay = new Game()
+  replay.pos = start.clone()
+  if (!playTree(record.moves, replay)) return
+  setStartingPosition(record.headers, start)
   const variations = makePgn(record)
   if (variations.length <= 200000) return { ...item, variations }
 }
@@ -194,16 +207,10 @@ export function importPGN(text: string): Entry | undefined {
   const g = new Game()
   g.mode = '2P'
   if (!restoreBoard(g, { fen: parsed.headers.get('FEN') ?? INITIAL_FEN, moves: [] })) return
-  const tree = legalTree(parsed.moves, g)
-  if (!tree) return
-  const notes: Record<number, string> = {}
+  const tree = playTree(parsed.moves, g)
+  if (!tree || !g.history.length) return
+  const { notes } = tree
   if (parsed.comments?.length) notes[0] = clean(parsed.comments[0])
-  for (const node of parsed.moves.mainline()) {
-    const move = parseSan(g.pos, node.san)
-    if (g.history.length >= 512 || !move || !('from' in move) || !g.play(move, true)) return
-    if (node.comments?.length) notes[g.history.length] = clean(node.comments[0])
-  }
-  if (!g.history.length) return
   const item = entry(g)
   const tag = (key: string) => clean(parsed.headers.get(key) ?? '').slice(0, 22)
   item.white = tag('White') || item.white

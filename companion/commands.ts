@@ -2,7 +2,7 @@ import { controls } from './intents.ts'
 import { makeSan } from 'chessops/san'
 import type { NormalMove, Role } from 'chessops/types'
 import { makeSquare, makeUci, roleToChar } from 'chessops/util'
-import { moves, promotes, promotions, type Game } from '../game.ts'
+import { moves, type Game } from '../game.ts'
 import { FicsGame, isBlitzControl } from '../fics-game.ts'
 
 const numbers: Record<string, string> = {
@@ -118,15 +118,10 @@ export function isLive(g: Game) {
 
 function candidates(g: Game) {
   if (!(g instanceof FicsGame) || !g.side || g.pos.turn === g.side) return moves(g.pos)
-  const options: NormalMove[] = []
-  for (const from of g.pos.board[g.side]) {
-    for (const to of g.destinations(from)) {
-      if (promotes(g.pos, from, to)) {
-        for (const promotion of promotions) options.push({ from, to, promotion })
-      } else options.push({ from, to })
-    }
-  }
-  return options
+  return moves(
+    g.pos,
+    [...g.pos.board[g.side]].map((from) => [from, g.destinations(from)])
+  )
 }
 
 export type Choice = { move: NormalMove; label: string }
@@ -160,7 +155,6 @@ export function resolveMove(g: Game, input: string): Choice[] | undefined {
     const from = makeSquare(move.from)
     const isCastle = piece.role === 'king' && Math.abs(move.to - move.from) >= 2 && move.from >> 3 === move.to >> 3
     const final = isCastle ? (move.to < move.from ? 'c' : 'g') + from[1] : makeSquare(move.to)
-    const san = waiting ? makeUci(move) : makeSan(g.pos, move)
     if (castle) {
       if (!isCastle || Math.sign(move.to - move.from) !== castle) continue
     } else if (match) {
@@ -175,10 +169,10 @@ export function resolveMove(g: Game, input: string): Choice[] | undefined {
       if (origin && !from.includes(origin)) continue
       if (role ? roleToChar(piece.role) !== role : origin?.length !== 2 && piece.role !== 'pawn') continue
       if (promotion && (!move.promotion || roleToChar(move.promotion) !== promotion)) continue
-      if (takes && !waiting && !san.includes('x')) continue
+      if (takes && !waiting && !g.isCapture(move.from, move.to)) continue
     }
     if (!choices.some((c) => c.move.from === move.from && c.move.promotion === move.promotion))
-      choices.push({ move, label: san })
+      choices.push({ move, label: waiting ? makeUci(move) : makeSan(g.pos, move) })
   }
   return choices
 }

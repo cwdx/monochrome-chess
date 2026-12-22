@@ -1,27 +1,21 @@
 import type { Game } from './game.ts'
 import { Surface, K, P } from './ink.ts'
-import { cell, flatCell, center, orient, flatCenter, project } from './projection.ts'
+import { cell, flatCell, center, orient, flatCenter } from './projection.ts'
 import { sequence } from './animation.ts'
+import { projectedCorners } from './scene.ts'
 import { flatCorners } from './flat.ts'
 import { brackets } from './board-input.ts'
 import { label, width } from './font.ts'
 
-export function markings(s: Surface, g: Game, markers: boolean, arrows: { from: number; to: number }[] = []) {
+export function markings(s: Surface, g: Game, markers: boolean, arrows: { from: number; to: number }[] = [], flat = g.flat) {
   const corner = (sq: number) => {
     const index = orient(sq, g.flip)
-    if (g.flat) return flatCorners(index, 3, s.width, s.height)
-    const u = index % 8,
-      v = 7 - (index >> 3)
-    return [
-      [0.05, 0.08],
-      [0.95, 0.08],
-      [0.95, 0.92],
-      [0.05, 0.92],
-    ].map(([i, j]) => project(u + i, v + j, s))
+    if (flat) return flatCorners(index, 3, s.width, s.height)
+    return projectedCorners(index, 0.05, s, 0.08)
   }
   const point = (sq: number) =>
-    g.flat ? flatCenter(orient(sq, g.flip), s.width, s.height) : center(orient(sq, g.flip), s)
-  const scale = g.flat ? flatCell(s.width, s.height) / cell : 1
+    flat ? flatCenter(orient(sq, g.flip), s.width, s.height) : center(orient(sq, g.flip), s)
+  const scale = flat ? flatCell(s.width, s.height) / cell : 1
   const last = g.history.at(-1)
   if (markers && last && !g.premove) {
     const { actor } = sequence(last, false)
@@ -38,8 +32,9 @@ export function markings(s: Surface, g: Game, markers: boolean, arrows: { from: 
   }
   const king = g.pos.board.kingOf(g.pos.turn)
   if (king !== undefined && g.pos.isCheck()) {
-    brackets(s, corner(king), 0.45)
-    const { x, y } = corner(king)[1]
+    const bounds = corner(king)
+    brackets(s, bounds, 0.45)
+    const { x, y } = bounds[1]
     s.oval(x - 3, y + 5, 6, 7, K, P)
     label(s, Math.round(x) - 4, Math.round(y), '!', P)
   }

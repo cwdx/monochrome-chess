@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { timeseal, connectFicsSocket, validLogin, ficsWebSocket } from './fics-websocket.ts'
+import { timeseal, connectFicsSocket, ficsWebSocket } from './fics-websocket.ts'
+import { validLogin } from './fics-profile.ts'
 import { FicsGame } from './fics-game.ts'
 import { defaults, preferenceCookie, readPreferences } from './preferences.ts'
 

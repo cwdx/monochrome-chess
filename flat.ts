@@ -37,7 +37,7 @@ function board(width: number, height: number) {
     for (let i = 0; i < 8; i++) s.rect(left + i * cell, top + j * cell, cell, cell, (i + j) & 1 ? MID : P)
   return { s, cell, left, top, size }
 }
-let paper = board(W, H)
+let paper: ReturnType<typeof board> | undefined
 
 function border(s: Surface, x: number, y: number, r: number, c: number) {
   s.line(c, x - r, y - r, x + r - 1, y - r, x + r - 1, y + r - 1, x - r, y + r - 1, x - r, y - r)
@@ -51,7 +51,7 @@ export function flatCorners(square: Square, inset = 3, width = W, height = H) {
 }
 
 export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, elapsed = 0, drag?: DragPreview) {
-  if (paper.s.width !== s.width || paper.s.height !== s.height) paper = board(s.width, s.height)
+  if (paper?.s.width !== s.width || paper.s.height !== s.height) paper = board(s.width, s.height)
   s.bits.set(paper.s.bits)
   const { cell, left, top, size } = paper
   const half = cell / 2
@@ -74,8 +74,7 @@ export function drawFlat(s: Surface, g: Game, cursor: boolean, seq?: Sequence, e
     stamp(s, piece, x, y, cell)
   }
   if (sliding) {
-    const p = move.progress
-    const t = p * p * (3 - 2 * p)
+    const t = move.progress
     for (const leg of [seq.rook, seq.actor]) {
       if (!leg) continue
       const a = at(leg.from),

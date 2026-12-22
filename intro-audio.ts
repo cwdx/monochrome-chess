@@ -1,5 +1,19 @@
 // A single 22 kHz channel. The score and the sound effects share a clock,
 // but the footsteps, crown and shutter noises can play without the music.
+// The browser and terminal play the same pitches with different synthesizers.
+export const effectNotes: Record<string, number[]> = {
+  move: [720],
+  castle: [720, 515],
+  capture: [410, 1260],
+  tick: [1180],
+  check: [1318, 2636],
+  mic: [880],
+  match: [659, 988],
+  promotion: [523, 659, 784, 1046],
+  mate: [392, 523, 659, 784, 1046],
+  result: [784, 659, 523],
+}
+
 export const introRate = 22050
 const tau = 2 * Math.PI
 const hz = (key: number) => 440 * 2 ** ((key - 69) / 12)

@@ -20,36 +20,18 @@ export class Surface {
     this.bits = new Uint8Array(width * height).fill(CLEAR)
   }
 
-  rgba(out: Uint8Array | Uint8ClampedArray, stride = this.width, x = 0, y = 0) {
-    for (let row = 0, i = 0; row < this.height; row++) {
-      let j = ((y + row) * stride + x) * 4
-      for (let col = 0; col < this.width; col++, i++, j += 4) {
-        out[j] = out[j + 1] = out[j + 2] = this.bits[i] * 255
-        out[j + 3] = 255
-      }
-    }
-  }
-
-  // Window menus can cross the edge of an undocked desk.
-  overlayInto(out: Uint8Array, stride: number) {
-    const pixels = new Uint32Array(out.buffer, out.byteOffset, out.byteLength / 4)
-    for (let row = 0, i = 0; row < this.height; row++)
-      for (let col = 0; col < this.width; col++, i++) {
-        const bit = this.bits[i]
-        if (bit !== CLEAR) pixels[row * stride + col] = bit ? 0xffffffff : 0xff000000
-      }
-  }
-
-  // On a small screen the controls use twice the pixel pitch of the
-  // perspective board. Keep their edges hard and their cutouts transparent.
-  doubleInto(out: Uint8Array, stride: number, x = 0, y = 0) {
+  // The court uses native pixels. Compact menus can use a double pitch
+  // over the same buffer. In both cases clear areas reveal the layer below.
+  rgba(out: Uint8Array | Uint8ClampedArray, stride = this.width, x = 0, y = 0, scale: 1 | 2 = 1) {
     const pixels = new Uint32Array(out.buffer, out.byteOffset, out.byteLength / 4)
     for (let row = 0, i = 0; row < this.height; row++) {
-      let j = (row*2 + y)*stride + x
-      for (let col = 0; col < this.width; col++, i++, j+=2) {
+      let j = (row * scale + y) * stride + x
+      for (let col = 0; col < this.width; col++, i++, j += scale) {
         const bit = this.bits[i]
         if (bit === CLEAR) continue
-        pixels[j] = pixels[j+1] = pixels[j+stride] = pixels[j+stride+1] = bit ? 0xffffffff : 0xff000000
+        const color = 0xff000000 + bit * 0xffffff
+        pixels[j] = color
+        if (scale === 2) pixels[j + 1] = pixels[j + stride] = pixels[j + stride + 1] = color
       }
     }
   }

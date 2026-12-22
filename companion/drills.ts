@@ -1,32 +1,25 @@
 import { parseSan } from 'chessops/san'
-import { moves, type Game } from '../game.ts'
-import { copyBoard, Study } from './study.ts'
+import { matingMoves, moves, type Game } from '../game.ts'
+import { copyBoard, playLine, Study } from './study.ts'
 
 export function drill(source: Game, ply: number, line: string[], title: string) {
   if (ply < 0 || ply > source.history.length || !line.length) return
   const check = copyBoard(source, ply)
   const practice = new Study('Puzzle', check, -1)
-  for (const san of line) {
-    const move = parseSan(check.pos, san)
-    if (!move || !('from' in move) || !check.play(move) || check.history.at(-1)?.san !== san) return
-  }
+  if (!playLine(check, line, true)) return
   practice.exercise = { title, line, ply: 0 }
   return practice
 }
 
 // The longest defence still loses. Prefer a reply with the fewest
 // available mates so the last move is worth finding.
-export function defence(game: Game) {
+function defence(game: Game) {
   let answer
   let fewest = Infinity
   for (const reply of moves(game.pos)) {
     const next = game.pos.clone()
     next.play(reply)
-    const count = moves(next).filter((move) => {
-      const q = next.clone()
-      q.play(move)
-      return q.isCheckmate()
-    }).length
+    const count = Array.from(matingMoves(next)).length
     if (!count) return
     if (count < fewest) {
       fewest = count

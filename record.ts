@@ -1,6 +1,7 @@
 import { label, mono, width } from './font.ts'
 import { Surface, K, P, LIGHT, MID } from './ink.ts'
 import { button, hitControl, titleBar } from './mac.ts'
+import { opponents } from './menu.ts'
 import { landscape } from './landscape.ts'
 import { stamp } from './staunton.ts'
 import type { Game } from './game.ts'
@@ -129,12 +130,7 @@ export class RecordPanel extends Surface {
       this.rect(w - this.margin - 1, 22, 1, h - 23)
     }
     if (play) {
-      const choices: [string, string][] = [
-        ['The Vizier…', 'player'],
-        ['Two Players', 'two'],
-        ['Live Blitz…', 'g'],
-        ['Daily Puzzle', 'daily'],
-      ]
+      const choices: [string, string][] = [...opponents, ['Daily Puzzle', 'daily']]
       if (!narrow) choices.push([g.flat ? '3D Court' : '2D Board', 'v'], ['Game Library', 'library'])
       const columns = narrow ? 1 : 2
       const lines = choices.length / columns

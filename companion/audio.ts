@@ -1,3 +1,4 @@
+import { effectNotes } from '../intro-audio.ts'
 import type { AudioSettings } from './panel.ts'
 
 export function savedAudio(): AudioSettings {
@@ -53,14 +54,12 @@ export class GameAudio {
       note(base,start,0.115,0.23,0.5)
       note(base * 2.76,start,0.047,0.095,0.74)
     }
-    if (name === 'move' || name === 'castle') tap(720,0)
-    if (name === 'castle') tap(515,0.095)
-    if (name === 'capture') { tap(410,0); tap(1260,0.021) }
-    if (name === 'tick') note(1180,0,0.04,0.045)
-    if (name === 'check') { note(1318,0.09,0.37,0.075); note(2636,0.09,0.18,0.036) }
-    const tunes: Record<string,number[]> = {
-      mic: [880], match: [659,988], promotion: [523,659,784,1046], mate: [392,523,659,784,1046], result: [784,659,523],
-    }
-    tunes[name]?.forEach((hz,i) => note(hz, i * 0.095, name === 'mic' ? 0.08 : 0.33, 0.075))
+    effectNotes[name]?.forEach((hz, i) => {
+      if (name === 'tick') note(hz, 0, 0.04, 0.045)
+      else if (name === 'check') note(hz, 0.09, i ? 0.18 : 0.37, i ? 0.036 : 0.075)
+      else if (name === 'capture') tap(hz, i * 0.021)
+      else if (name === 'move' || name === 'castle') tap(hz, i * 0.095)
+      else note(hz, i * 0.095, name === 'mic' ? 0.08 : 0.33, 0.075)
+    })
   }
 }

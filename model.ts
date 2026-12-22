@@ -6,11 +6,11 @@ export function tone(value: number) {
   return value <= 0 ? K : value >= 1 ? P : 8 + Math.round(240 * value)
 }
 
-const screen = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+export const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
 export function stipple(ink: number, x: number, y: number) {
   if (ink <= P) return ink
-  return ink - 8 > 15 * (screen[(y & 3) * 4 + (x & 3)] + 0.5) ? P : K
+  return ink - 8 > 15 * (bayer[(y & 3) * 4 + (x & 3)] + 0.5) ? P : K
 }
 
 // A lamp above the left shoulder lights plate, silk and polished stone.
