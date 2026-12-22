@@ -1,302 +1,727 @@
-import { box, button } from './mac.ts'
-import { makeSquare } from 'chessops/util'
-import { label, width } from './font.ts'
-import { Surface, K, P } from './ink.ts'
+import { box, button, checkbox, titleBar } from './mac.ts'
+import { label, mono, width } from './font.ts'
+import { Surface, K, P, MID } from './ink.ts'
 import { W } from './projection.ts'
 import { promotions, type Game } from './game.ts'
 import { FicsGame, blitzControls } from './fics-game.ts'
 import { stamp } from './staunton.ts'
+import { OpenGames } from './open-games.ts'
+import { Table } from './table.ts'
+import { verdict } from './vizier.ts'
+import { isLive } from './companion/commands.ts'
+import { makeSquare } from 'chessops/util'
 
-type Item = [title: string, key: string, checked?: boolean]
+type Item = [title: string, key: string, checked?: boolean, disabled?: boolean]
 type Menu = { title: string; x: number; items: Item[] }
-export type Sheet = 'help' | 'record' | 'new' | 'promote' | 'resign' | 'leave' | 'lobby' | 'result'
-const bar = 22,
-  itemHeight = 21,
-  menuWidth = 158
-const crest = [0x0180, 0x43c2, 0x67e6, 0x7ffe, 0x3ffc, 0x0000, 0x1ff8, 0x0ff0, 0x0e70, 0x0c30, 0x1c38, 0x3ffc, 0x3ffc]
+type Button = { x: number; y: number; w: number; h: number; key: string }
+export type Sheet =
+  | 'help'
+  | 'record'
+  | 'new'
+  | 'promote'
+  | 'resign'
+  | 'leave'
+  | 'lobby'
+  | 'result'
+  | 'player'
+  | 'prefs'
+  | 'offers'
+  | 'watch'
+  | 'library'
+  | 'invite'
+  | 'incoming'
+  | 'info'
+  | 'opponent'
+const bar = 20,
+  row = 20,
+  menuWidth = 192
+// Reserve both ten-character clocks, including the fractional second, before
+// choosing which headings to fold into other menus.
+const clockWidth = 2 * (10 * 7 + 6)
+const headingWidth = (padding: number, ...titles: string[]) =>
+  4 + (padding === 11 ? 25 : 31) + titles.reduce((n, title) => n + width(title) + padding, 0)
+const fullHeadings = headingWidth(17, 'File', 'Edit', 'Game', 'Move', 'Board', 'Network', 'Window')
+const compactHeadings = headingWidth(13, 'Game', 'Move', 'Board', 'Network', 'Window')
+const tightHeadings = headingWidth(11, 'Game', 'Move', 'Board', 'Net')
+const crest = [0x0180, 0x43c2, 0x67e6, 0x7ffe, 0x3ffc, 0, 0x1ff8, 0x0ff0, 0x0e70, 0x0c30, 0x1c38, 0x3ffc, 0x3ffc]
+const level = ['Page', 'Squire', 'Knight']
+type DeskState = { open: boolean; study: boolean; sounds?: boolean; speech?: boolean }
+const fit = (t: string, n: number) => {
+  if (width(t) <= n) return t
+  while (t.length && width(t + '…') > n) t = t.slice(0, -1)
+  return t + '…'
+}
 
-function menus(g: Game, w: number) {
-  const compact = w < 620
-  const items: Menu[] = [
-    { title: '', x: 6, items: [['About Rook & Crown…', '?']] },
-    {
-      title: 'Play',
-      x: 39,
-      items: [
-        ['Live Blitz…', 'g'],
-        ['New Game…', 'n'],
-        ['Move Record', 'h'],
-      ],
-    },
-    {
-      title: 'Move',
-      x: 91,
-      items: [
-        ['Undo Move', 'u'],
-        ['Flip Board', 'f'],
-      ],
-    },
-    {
-      title: 'Settings',
-      x: 153,
-      items: [
-        ['Play Computer', 'm', g.mode === 'CPU'],
-        ['Two Players', 'm', g.mode === '2P'],
-        ['3D Battles', 'b', g.battle],
-        ['2D Board', '2', g.flat],
-        ['3D Board', '3', !g.flat],
-      ],
-    },
-    {
-      title: 'Level',
-      x: 224,
-      items: [
-        ['Page', 'p', g.depth === 1],
-        ['Squire', 's', g.depth === 2],
-        ['Knight', 'k', g.depth === 3],
-      ],
-    },
+function menus(g: Game, w: number, table: Table, study: boolean, source: Game = g) {
+  const f = g instanceof FicsGame ? g : undefined
+  const playing = f?.phase === 'playing',
+    watching = f?.phase === 'watching'
+  const locked = isLive(g)
+  const p = table.prefs
+  const file: Item[] = [
+    ['Game Library…', 'library', false, locked],
+    ['Save Game', 'save', false, locked || !source.history.length],
+    ['Open PGN…', 'import', false, locked],
+    ['Export PGN…', 'export', false, locked],
+    ['Share Finish…', 'share', false, locked || !source.pos.isCheckmate()],
+    ['Replay Intro', 'intro', false, locked],
   ]
-  if (g.mode === 'FICS') {
-    items[1].items = [['Live Blitz…', 'g', true], ['Over the Board', 'local'], ['Move Record', 'h']]
-    items[2].items[0] = ['Resign…', 'r']
-    items[3].items = items[3].items.slice(2)
-    items.pop()
+  const edit: Item[] = [
+    ['Undo Move', 'u', false, !!f || study || !source.history.length],
+    ['Note on Move…', 'note', false, locked || !source.history.length],
+    ['Preferences…', 'prefs'],
+  ]
+  const network: Item[] = [
+    ['Live Blitz…', 'g'],
+    ['Open Games…', 'offers', false, playing || watching],
+    ['Invite a Friend…', 'invite', false, playing || watching],
+    [watching ? 'Stop Watching' : 'Watch a Game…', watching ? 'stop-watch' : 'watch', false, playing],
+    [f?.drawOffered ? 'Accept Draw' : 'Offer Draw', 'draw', false, !playing],
+    ['Resign…', 'r', false, !playing],
+    ['Over the Board', 'local', false, !f],
+  ]
+  const win: Item[] = [
+    ['Game Information', 'info', p.info],
+    ['Move Record', 'h', p.record],
+    ['The Vizier', 'desk', p.desk],
+    ['Both Boards', 'both', p.both, false],
+  ]
+  const play: Item[] = [
+    [f ? 'Over the Board' : 'New Game…', f ? 'local' : 'n'],
+    ['Two Players', 'two', g.mode === '2P', !!f],
+    ['Play The Vizier…', 'player', g.mode === 'CPU', !!f],
+    ['Live Blitz…', 'g'],
+    ['Open Games…', 'offers', false, playing || watching],
+    ['Daily Puzzle', 'daily', false, locked],
+  ]
+  const move: Item[] = [
+    ['Undo Move', 'u', false, !!f || study || !source.history.length],
+    ['Move Record', 'h'],
+    ['Review Game', 'review', study, locked],
+    ['Play from Here', 'play-here', false, locked || !study],
+    ['Replay Finish', 'replay', false, locked || !source.history.length],
+    ['Return to Game', 'home', false, !study],
+  ]
+  const board: Item[] = [
+    ['2D Board', '2', g.flat],
+    ['3D Court', '3', !g.flat],
+    ['Both Boards', 'both', p.both],
+    ['Flip Board', 'f', g.flip],
+    ['Show Last Move', 'markers', p.markers],
+    ['3D Battles', 'b', g.battle],
+    ['Preferences…', 'prefs'],
+  ]
+  const built: Menu[] = []
+  const live = playing || watching
+  const room = w - clockWidth - 2
+  const compact = w < 493 || (live && room - 84 < fullHeadings)
+  const tight = w < 406 || (live && room - 48 < compactHeadings)
+  const smallNet = live && room - 48 < tightHeadings
+  let x = 4
+  const add = (title: string, items: Item[]) => {
+    built.push({ title, items, x })
+    x += title ? width(title) + (tight ? 11 : compact ? 13 : 17) : tight ? 25 : 31
   }
-  if (w < 380 && g.mode !== 'FICS') items[3].items.push(...items.pop()!.items)
-  if (compact) items.forEach((item, i) => { item.x = [6, 33, 77, 128, 193][i] })
-  if (!compact) items.push({ title: 'Help', x: 279, items: [['How to Play', '?']] })
-  return items
+  add('', [['About ChessDuel 64…', '?'], ['Preferences…', 'prefs'], ...(compact ? [...file, ...edit.slice(0, 2)] : [])])
+  if (!compact) {
+    add('File', file)
+    add('Edit', edit)
+  }
+  if (smallNet) {
+    // The compact Game menu keeps every available live action, including
+    // Stop Watching. Omit disabled commands so the last row stays on screen.
+    const items = [...play, ...move.slice(1), ...network.slice(2, 6)]
+    add(
+      'Game',
+      items.filter((item) => !item[3])
+    )
+  } else {
+    add('Game', play)
+    add('Move', move)
+  }
+  add('Board', board)
+  if (!smallNet) add(tight ? 'Net' : 'Network', network)
+  if (!tight) add('Window', win)
+  else board.push(...win.slice(0, 3))
+  return { built, end: x, compact, inset: tight ? 5 : compact ? 6 : 8 }
 }
 
 export class MenuBar {
+  table: Table
+  constructor(table = new Table()) {
+    this.table = table
+  }
   width = W
-  get clockWidth() { return this.width < 380 ? 39 : 80 }
-  get deskLeft() { return this.width - (this.width < 620 ? 46 : 87) }
-
   open = -1
   hover = -1
   sheet?: Sheet
   role = 0
-  private buttons: { x: number; y: number; w: number; h: number; key: string }[] = []
-
+  side: 'white' | 'black' | 'random' = 'white'
+  strength = 2
+  offers = new OpenGames()
+  private buttons: Button[] = []
+  private pressed?: Button
+  private tracking = false
+  private headings?: ReturnType<typeof menus>
+  private clockStart = Infinity
+  private recordOffset = 0
+  private pressedOver = false
+  get deskLeft() {
+    return this.width - ((this.headings?.compact ?? this.width < 493) ? 48 : 84)
+  }
+  get captured() {
+    return this.tracking || !!this.pressed
+  }
   close() {
     this.open = this.hover = -1
-    this.sheet = undefined
+    this.sheet = this.pressed = undefined
+    this.tracking = this.pressedOver = false
+    this.recordOffset = 0
+    this.buttons = []
   }
 
-  // Undefined passes through to the board. An empty key consumes the press.
   pointer(g: Game, x: number, y: number, action: string): string | undefined {
+    if (this.sheet === 'offers' || this.sheet === 'watch') return this.offers.pointer(x, y, action)
     if (this.sheet) {
-      if (action !== 'press') return ''
       const hit = this.buttons.find((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
-      return hit?.key ?? ''
+      if (action === 'press') this.pressed = hit
+      this.pressedOver = !!hit && hit.key === this.pressed?.key
+      if (action !== 'release') return ''
+      this.pressed = undefined
+      return this.pressedOver ? hit!.key : ''
     }
-    const width = this.width
-    const compact = width < 620
-    const choices = menus(g, this.width)
-    const last = compact ? choices.length === 4 ? 193 : 242 : 332
-    if (y >= 0 && y < bar && (action === 'press' || this.open !== -1)) {
-      if (x > width - 36 && action === 'press') return '?'
-      if (g.mode === 'FICS' && action === 'press' && x >= this.deskLeft - 3 - 2*this.clockWidth) return 'g'
-      const index = choices.findIndex((m, i) => x >= m.x && x < (choices[i + 1]?.x ?? last))
-      if (index !== -1) {
-        this.open = action === 'press' && index === this.open ? -1 : index
+    const { built, end } = this.headings ?? menus(g, this.width, this.table, false)
+    if (y >= 0 && y < bar && x >= 0 && (action === 'press' || this.open >= 0)) {
+      if (x >= this.deskLeft && action === 'press') {
+        this.close()
+        return 'desk'
+      }
+      if (x >= this.clockStart && action === 'press') {
+        this.close()
+        return g instanceof FicsGame ? 'g' : 'opponent'
+      }
+      const i = built.findIndex((m, i) => x >= m.x && x < (built[i + 1]?.x ?? end))
+      if (i !== -1) {
+        if (action === 'release') {
+          this.tracking = false
+          return ''
+        }
+        if (action === 'press' && this.open === i) {
+          this.close()
+          return ''
+        }
+        this.open = i
         this.hover = -1
+        if (action === 'press') this.tracking = true
         return ''
       }
     }
-    const menu = choices[this.open]
+    const menu = built[this.open]
     if (!menu) return
-    const i = Math.floor((y - bar) / itemHeight)
-    const left = Math.min(menu.x, width-menuWidth-2)
-    this.hover = x >= left && x < left + menuWidth && menu.items[i] ? i : -1
-    if (action === 'move' || (action === 'release' && this.hover < 0)) return ''
-    const item = menu.items[this.hover]
+    const i = Math.floor((y - bar) / row)
+    const left = Math.min(menu.x, this.width - menuWidth - 1)
+    const hit = x > left && x < left + menuWidth && menu.items[i] && !menu.items[i][3]
+    this.hover = hit ? i : -1
+    if (action === 'press') {
+      if (!hit) {
+        this.close()
+        return ''
+      }
+      this.tracking = true
+    }
+    if (action !== 'release' || !this.tracking) return ''
     this.close()
-    if (!item || (item[1] === 'm' && item[2])) return ''
-    return item[1]
+    return hit ? menu.items[i][1] : ''
   }
 
-  draw(s: Surface, g: Game, now: Date, moving: boolean, clocks?: ReturnType<FicsGame['clocks']>, desk?: { open: boolean; study: boolean }) {
-    const W = this.width = s.width, H = s.height
-    const compact = W < 620
-    const choices = menus(g, this.width)
-    const last = compact ? choices.length === 4 ? 193 : 242 : 332
-    s.rect(0, 0, W, bar, K)
-    s.rect(0, 0, W, bar - 2, P)
+  draw(
+    s: Surface,
+    g: Game,
+    now: Date,
+    moving: boolean,
+    clocks?: ReturnType<FicsGame['clocks']>,
+    desk?: DeskState,
+    source?: Game
+  ) {
+    const w = (this.width = s.width),
+      h = s.height
+    const f = g instanceof FicsGame ? g : undefined
+    const { built, end, compact, inset } = (this.headings = menus(g, w, this.table, !!desk?.study, source))
+    s.rect(0, 0, w, bar, K)
+    s.rect(0, 0, w, bar - 1, P)
     for (let i = 0; i < 4; i++) {
-      const n = [5, 3, 2, 1][i]
+      const n = [4, 2, 1, 1][i]
       s.rect(0, i, n, 1)
-      s.rect(W - n, i, n, 1)
+      s.rect(w - n, i, n, 1)
     }
-    choices.forEach(({ title, x }, i) => {
+    built.forEach(({ title, x }, i) => {
       const active = i === this.open
-      if (active) s.rect(x, 0, (choices[i + 1]?.x ?? last) - x, 20, K)
-      if (i === 0) {
-        for (const [y, bits] of crest.entries())
-          for (let j = 0; j < 16; j++) if (bits & (1 << j)) s.dot(13 + j, y + 4, active ? P : K)
-      } else label(s, x + 9, 5, title, active ? P : K)
+      if (active) s.rect(x, 0, (built[i + 1]?.x ?? end) - x, 19)
+      if (!i)
+        crest.forEach((r, y) => {
+          for (let j = 0; j < 16; j++) if (r & (1 << j)) s.dot(x + 5 + j, y + 3, active ? P : K)
+        })
+      else label(s, x + inset, 4, title, active ? P : K)
     })
-    const time =
-      String(now.getHours() % 12 || 12) +
-      ':' +
-      String(now.getMinutes()).padStart(2, '0') +
-      (now.getHours() < 12 ? ' AM' : ' PM')
-    const end = desk ? this.deskLeft - 3 : W - 35
-    if (!compact && g.mode !== 'FICS') label(s, end - 5 - width(time), 5, time)
-    if (desk) {
-      if (desk.open) s.rect(this.deskLeft, 0, W-this.deskLeft, 20)
-      label(s, this.deskLeft + 7, 5, compact ? 'Desk' : desk.open ? 'Hide Desk' : 'Chess Desk', desk.open ? P : K)
-    } else {
-      s.oval(W-24, 10, 8, 8, P, K)
-      label(s, W-27, 5, '?')
+    const right = this.deskLeft - 2
+    this.clockStart = Infinity
+    if (desk?.open) s.rect(this.deskLeft, 0, w - this.deskLeft, 19)
+    const name = compact ? 'Vizier' : 'The Vizier'
+    label(s, this.deskLeft + ((w - this.deskLeft - width(name)) >> 1), 4, name, desk?.open ? P : K)
+    const caption = (t: string) => {
+      const line = fit(t, right - end - 4)
+      if (right - end > 16) label(s, right - width(line) - 2, 4, line)
     }
-    const turn = g.pos.turn === 'white' ? 'White' : 'Black'
-    const san = g.history.at(-1)?.san
-    const status = moving
-      ? san!
-      : (g.status() ??
-        (g.pos.isCheck()
+    if (f && clocks) {
+      const span = Math.min(100, Math.floor((right - end) / 2))
+      this.clockStart = right - 2 * span
+      for (let i = 0; i < 2; i++) {
+        const side = (i === 1) === (f.side !== 'black') ? 'white' : 'black'
+        const tag = f.side ? (side === f.side ? 'You' : 'Opp') : side === 'white' ? 'W' : 'B'
+        const text = tag + ' ' + clocks[side]
+        const x = this.clockStart + i * span,
+          active = side === clocks.turn
+        s.rect(x, 0, active ? span : 1, 19)
+        if (span >= 70) mono(s, x + ((span - 7 * text.length) >> 1), 4, text, active ? P : K)
+        else {
+          const short = tag[0] + ' ' + clocks[side]
+          label(s, x + ((span - width(short)) >> 1), 4, short, active ? P : K)
+        }
+      }
+      if (f.drawOffered && this.clockStart - end > width('Draw offered') + 5) label(s, end + 3, 4, 'Draw offered')
+    } else if (f) {
+      this.clockStart = Math.max(end, right - 99)
+      caption(f.seeking ? 'Finding ' + f.control + '…' : f.interrupted ? 'Interrupted' : 'Live ' + f.control)
+    } else {
+      const turn = g.pos.turn === 'white' ? 'White' : 'Black'
+      const san = g.history.at(-1)?.san
+      const status = desk?.study
+        ? 'Review'
+        : g.pos.isCheck()
           ? turn + ' in check'
           : g.selected !== undefined
-            ? turn + '  ' + makeSquare(g.selected)
-            : turn + ' to move'))
-    const text = !compact && !moving && san && !g.status() ? san + '    ' + status : status
-    if (g.mode === 'FICS' && g instanceof FicsGame) {
-      if (clocks) {
-        const size = this.clockWidth
-        const clock = (left: number, color: 'white' | 'black') => {
-          const active = clocks.turn === color
-          const tag = (size < 80 ? '' : g.side === color ? 'You ' : 'Opp ') + clocks[color]
-          if (active) s.rect(left, 0, size, 20)
-          else s.rect(left, 0, 1, 20)
-          label(s, left + ((size - width(tag)) >> 1), 5, tag, active ? P : K)
-        }
-        clock(end - 2*size, g.side === 'black' ? 'white' : 'black')
-        clock(end - size, g.side ?? 'white')
-      } else {
-        const badge = g.phase === 'seeking' ? (W < 380 ? 'Seek ' : 'Finding ') + g.control + '…' : 'Live  ' + g.control
-        label(s, end - width(badge) - 3, 5, badge)
-      }
-    } else {
-      const right = end - (compact ? 2 : width(time) + 18)
-      let caption = right - width(text) < last + 3 ? status : text
-      if (right - width(caption) < last + 3) caption = g.pos.isCheck() ? 'Check' : turn
-      label(s, right - width(caption), 5, caption)
+            ? turn + ' ' + makeSquare(g.selected)
+            : g.mode === 'CPU'
+              ? g.pos.turn === g.cpuSide
+                ? this.table.prefs.commentary
+                  ? 'Plotting…'
+                  : 'Thinking…'
+                : 'Your move'
+              : turn + ' to move'
+      const time =
+        (now.getHours() % 12 || 12) +
+        ':' +
+        String(now.getMinutes()).padStart(2, '0') +
+        (now.getHours() < 12 ? ' AM' : ' PM')
+      const mode = g.mode === 'CPU' ? 'The Vizier' : 'Two Players'
+      if (!san && !desk?.study) this.clockStart = end
+      const t = (san ?? mode) + '   ' + status
+      caption(
+        width(t + '    ' + time) < right - end - 5
+          ? t + '    ' + time
+          : width(t) < right - end - 5
+            ? t
+            : !san && !desk?.study && g.selected === undefined && g.mode === '2P'
+              ? mode + '…'
+              : moving && san
+                ? san
+                : status
+      )
     }
-    const menu = choices[this.open]
-    if (menu) {
-      const left = Math.min(menu.x, W-menuWidth-2)
-      box(s, left, bar - 2, menuWidth, menu.items.length * itemHeight + 4)
-      menu.items.forEach(([title, key, checked], i) => {
-        const y = bar + i * itemHeight
-        if (i === this.hover) s.rect(left + 1, y, menuWidth - 2, itemHeight)
-        const ink = i === this.hover ? P : K
-        if (checked) label(s, left + 6, y + 5, '✓', ink)
-        label(s, left + 21, y + 5, title, ink)
-        if (/^[a-z]$/.test(key) && key !== 'm') label(s, left + menuWidth - 18, y + 5, key.toUpperCase(), ink)
+    const list = built[this.open]
+    if (list) {
+      const x = Math.min(list.x, w - menuWidth - 1)
+      box(s, x, bar - 1, menuWidth, list.items.length * row + 3)
+      list.items.forEach(([title, key, on, disabled], i) => {
+        const y = bar + i * row,
+          selected = !disabled && i === this.hover,
+          ink = selected ? P : K
+        if (selected) s.rect(x + 1, y, menuWidth - 2, row)
+        if (on) label(s, x + 5, y + 5, '✓', ink)
+        label(s, x + 20, y + 5, title, ink)
+        if (/^[a-z23]$/.test(key)) label(s, x + menuWidth - 19, y + 5, key.toUpperCase(), ink)
+        if (disabled)
+          for (let j = y; j < y + row; j++)
+            for (let k = x + 1; k < x + menuWidth - 1; k++) if ((j + k) % 2) s.dot(k, j, P)
       })
     }
     this.buttons = []
-    if (!this.sheet || desk?.study) return
-    const record = this.sheet === 'record'
-    const newGame = this.sheet === 'new'
-    const resign = this.sheet === 'resign'
-    const promotion = this.sheet === 'promote'
-    const leave = this.sheet === 'leave'
-    const lobby = this.sheet === 'lobby' && g instanceof FicsGame ? g : undefined
-    const result = this.sheet === 'result' ? g.result() : undefined
-    const w = Math.min(342, (W & ~1)-8),
-      h = record ? 270 : promotion ? 174 : lobby ? 200 : result ? 144 : newGame || resign || leave ? 104 : 173
-    const x = (W - w) >> 1,
-      y = Math.round((H - h) / 2)
-    box(s, x, y, w, h)
-    box(s, x + 3, y + 3, w - 6, h - 6, false)
-    const title = lobby ? 'Live Blitz' : result ? result.title : leave ? 'Leave this game?' : record
-      ? 'Move Record'
-      : promotion
-        ? 'Promote pawn to…'
-        : newGame
-          ? 'Start a new game?'
-          : resign ? 'Resign this game?' : 'Rook & Crown'
-    const centered = (title: string, yy: number) => label(s, (W - width(title)) >> 1, yy, title)
-    for (let i = 0; i < 6; i++) s.rect(x+9, y+11+i*2, w-18, 1)
-    s.rect((W-width(title) >> 1)-8, y+8, width(title)+16, 17, P)
-    centered(title, y + 11)
-    s.rect(x+4, y+29, w-8, 1)
-    const add = (dx: number, bw: number, title: string, key: string, primary = false) => {
-      dx = Math.round(dx*w/342)
-      bw = Math.round(bw*w/342)
-      const by = y + h - 40
-      this.buttons.push({ x: x + dx - 4, y: by - 5, w: bw + 8, h: 32, key })
-      button(s, x + dx, by, bw, title, primary)
+    if (!this.sheet) return
+    if ((this.sheet === 'offers' || this.sheet === 'watch') && f) {
+      this.offers.draw(s, f, this.sheet === 'watch')
+      return
     }
-    if (promotion && g.promotion) {
-      promotions.forEach((role, i) => {
-        const slot = Math.floor((w-24)/4), left = x + ((w-4*slot)>>1) + slot*i, top = y + 39
-        s.rect(left, top, slot+1, 76)
-        s.rect(left + 1, top + 1, slot-1, 74, P)
-        if (i === this.role) s.rect(left, top+51, slot+1, 25)
-        stamp(s, { role, color: g.pos.board.get(g.promotion!.from)?.color ?? g.pos.turn }, left + (slot>>1), top + 25)
-        const caption = role[0].toUpperCase() + role.slice(1) + ' ' + 'QRBN'[i]
-        label(s, left + ((slot - width(caption)) >> 1), top + 58, caption, i === this.role ? P : K)
-        this.buttons.push({ x: left, y: top, w: slot, h: 76, key: 'qrbn'[i] })
+    const t = this.table,
+      p = t.prefs,
+      which = this.sheet
+    const sizes: Record<Sheet, number> = {
+      prefs: 280,
+      record: 254,
+      library: 264,
+      help: 224,
+      result: 201,
+      lobby: 248,
+      player: 211,
+      new: 110,
+      leave: 110,
+      resign: 110,
+      opponent: 136,
+      info: 154,
+      invite: 156,
+      incoming: 129,
+      promote: 174,
+      offers: 228,
+      watch: 228,
+    }
+    const bw = Math.min(354, w - 12),
+      bh = Math.min(h - bar - 6, sizes[which]),
+      x = (w - bw) >> 1,
+      y = bar + ((h - bar - bh) >> 1)
+    const names: Record<Sheet, string> = {
+      help: 'ChessDuel 64',
+      prefs: 'Preferences',
+      record: 'Move Record',
+      library: 'Game Library',
+      lobby: 'Live Blitz',
+      player: 'Play The Vizier',
+      new: 'Start a new game?',
+      resign: 'Resign this game?',
+      leave: 'Leave this game?',
+      result: g.result()?.title ?? 'Game over',
+      info: 'Game Information',
+      opponent: 'Choose an opponent',
+      invite: 'Invite a Friend',
+      incoming: 'Game invitation',
+      promote: 'Promote pawn to…',
+      watch: 'Watch',
+      offers: 'Open Games',
+    }
+    box(s, x, y, bw, bh)
+    box(s, x + 3, y + 3, bw - 6, bh - 6, false)
+    titleBar(s, x + 3, y + 3, bw - 6, names[which])
+    const centered = (text: string, dy: number) => {
+      const line = fit(text, bw - 24)
+      label(s, (w - width(line)) >> 1, y + dy, line)
+    }
+    const control = (left: number, top: number, sw: number, sh: number, key: string) => {
+      this.buttons.push({ x: left, y: top, w: sw, h: sh, key })
+      return this.pressedOver && this.pressed?.key === key
+    }
+    const buttons = (dy: number, items: string[][], primary = '') => {
+      const slot = Math.floor((bw - 20) / items.length)
+      items.forEach(([title, key], i) => {
+        const left = x + 10 + slot * i
+        const down = control(left, y + dy - 5, slot, 30, key)
+        button(s, left + 6, y + dy, slot - 12, fit(title, slot - 19), key === primary, down)
       })
-      add(127, 88, 'Cancel', 'escape')
-    } else if (lobby) {
-      const playing = lobby.phase === 'playing'
-      const seeking = lobby.phase === 'seeking'
-      centered(playing ? 'Game in progress' : lobby.message, y + 43)
-      if (!playing) {
-        blitzControls.forEach((control, i) => {
-          const slot = Math.floor((w-24)/4), left = x + ((w-4*slot)>>1) + slot*i, top = y + 67
-          const selected = control === lobby.control
-          s.oval(left+19, top+13, 6, 6, P, K)
-          if (selected) s.oval(left+19, top+13, 3, 3, K)
-          label(s, left+32, top+8, control)
-          if (!seeking) this.buttons.push({ x: left, y: top, w: slot, h: 26, key: control })
-        })
-        const count = lobby.openOffers()
-        centered(count === undefined ? 'Open seeks unavailable' :
-          count === 0 ? 'No open seeks for ' + lobby.control :
-          count + (count === 1 ? ' player' : ' players') + ' advertising ' + lobby.control, y + 105)
-        if (lobby.phase !== 'connecting')
-          add(170, 151, seeking ? 'Cancel search' : lobby.phase === 'offline' ? 'Retry & find' : 'Find opponent', 'o', true)
-      } else add(178, 143, 'Resume game', 'dismiss', true)
-      add(21, 140, 'Over the Board', 'local')
-    } else if (result) {
-      centered(result.detail || 'Game over', y + 46)
-      centered(g instanceof FicsGame ? (g.interrupted ? 'FICS cannot resume guest games' : 'Live Blitz  ·  ' + g.control) : 'Over the Board', y + 65)
-      add(25, 127, 'Review board', 'dismiss')
-      add(180, 137, g instanceof FicsGame ? (g.interrupted ? 'Back to lobby' : 'Play again') : 'New Game', 'again', true)
-    } else if (resign || leave) {
-      add(73, 90, 'Cancel', 'escape')
-      add(178, 90, leave ? 'Leave' : 'Resign', leave ? 'leave' : 'resign')
-    } else if (promotion) {
-      add(127, 88, 'Cancel', 'escape')
-    } else if (newGame) {
-      add(73, 90, 'Cancel', 'escape')
-      add(178, 90, 'New Game', 'confirm', true)
-    } else {
-      const lines = record
-        ? []
-        : [
-            'Drag a piece or click two squares.',
-            'Use arrows and Return to play by keyboard.',
-            'U  Undo     F  Flip     H  Move record',
-            'G  Live Blitz    M  Players    B  Battles',
-            '2 / 3 / V  View    N  New game    Esc  Cancel',
-          ]
-      if (record) {
-        const count = Math.ceil(g.history.length / 2)
-        if (!count) lines.push('No moves yet.')
-        for (let i = Math.max(0, count - 10); i < count; i++)
-          lines.push(i + 1 + '.       ' + g.history[i * 2].san + '        ' + (g.history[i * 2 + 1]?.san ?? ''))
-      }
-      if (!record && g.mode === 'FICS') lines.splice(2, 3, 'G  Lobby      O  Find      Esc  Cancel', 'R  Resign     F  Flip     H  Move record', '2 / 3 / V  View    B  Battles    Q  Quit')
-      lines.forEach((line, i) => label(s, x + (w < 342 ? 13 : 25), y + 43 + i * 17, line))
-      add(233, 88, 'OK', 'escape', true)
     }
+    const bottom = bh - 34
+    const ok = () => buttons(bottom, [['Close', 'dismiss']], 'dismiss')
+    if (which === 'promote' && g.promotion) {
+      promotions.forEach((role, i) => {
+        const slot = Math.floor((bw - 24) / 4),
+          left = x + 12 + i * slot,
+          top = y + 38
+        box(s, left, top, slot + 1, 76, false)
+        const active = control(left, top, slot, 76, 'qrbn'[i]) || this.role === i
+        if (active) s.rect(left, top + 51, slot, 25)
+        stamp(s, { role, color: g.pos.board.get(g.promotion!.from)?.color ?? g.pos.turn }, left + (slot >> 1), top + 25)
+        const text = role[0].toUpperCase() + role.slice(1) + ' ' + 'QRBN'[i]
+        label(s, left + ((slot - width(text)) >> 1), top + 58, text, active ? P : K)
+      })
+      buttons(bottom, [['Cancel', 'escape']])
+    } else if (which === 'lobby' && f) {
+      const live = f.phase === 'playing' || f.phase === 'watching'
+      centered(
+        live ? (f.phase === 'watching' ? 'Watching ' + f.white + ' and ' + f.black : 'Game in progress') : f.message,
+        38
+      )
+      if (live) {
+        centered(f.drawOffered ? 'Your opponent offers a draw.' : f.control + '   ·   Unrated', 68)
+        buttons(
+          106,
+          f.phase === 'watching'
+            ? [['Stop watching', 'stop-watch']]
+            : [
+                [f.drawOffered ? 'Accept Draw' : 'Offer Draw', 'draw'],
+                ['Resign…', 'r'],
+              ]
+        )
+        buttons(bottom, [['Resume', 'dismiss']], 'dismiss')
+      } else {
+        blitzControls.forEach((c, i) => {
+          const slot = Math.floor((bw - 22) / 4),
+            left = x + 11 + i * slot,
+            top = y + 66
+          if (!f.seeking) control(left, top - 8, slot, 33, c)
+          s.oval(left + 12, top + 5, 6, 6, P, K)
+          if (c === f.control) s.oval(left + 12, top + 5, 3, 3, K)
+          label(s, left + 23, top, c)
+          const count = f.openOffers(c)
+          const text = count === undefined ? '…' : count === 0 ? 'None' : count + ' open'
+          label(s, left + ((slot - width(text)) >> 1), top + 24, text)
+        })
+        centered('Unrated games   ·   FICS guest', 117)
+        if (!f.seeking) {
+          buttons(144, [
+            ['Open Games', 'offers'],
+            ['Watch', 'watch'],
+          ])
+          buttons(178, [
+            ['Invite a Friend', 'invite'],
+            ['Close', 'escape'],
+          ])
+        }
+        buttons(
+          bottom,
+          [
+            ['Over the Board', 'local'],
+            [f.seeking ? 'Cancel search' : f.phase === 'offline' ? 'Reconnect & play' : 'Find opponent', 'o'],
+          ],
+          'o'
+        )
+      }
+    } else if (which === 'incoming' && f) {
+      centered(
+        (t.invitation?.name ?? f.challenger ?? 'Guest') +
+          '   ·   ' +
+          (t.invitation?.control ?? f.challengeControl ?? '') +
+          ' unrated',
+        39
+      )
+      centered(t.invitation ? 'Send this guest a challenge?' : 'Accept this challenge?', 64)
+      buttons(
+        bottom,
+        [
+          ['Cancel', 'decline'],
+          [t.invitation ? 'Challenge' : 'Accept', 'accept'],
+        ],
+        'decline'
+      )
+    } else if (which === 'invite' && f) {
+      centered('Invite a guest to play ' + f.control + '.', 40)
+      centered(f.guest ? 'You are ' + f.guest + '. Keep this tab open.' : 'Waiting for a FICS guest name…', 64)
+      centered('Rematch to swap sides. Best of five.', 87)
+      buttons(
+        bottom,
+        f.guest
+          ? [
+              ['Cancel', 'dismiss'],
+              ['Get link', 'invite-link'],
+            ]
+          : [['Cancel', 'dismiss']]
+      )
+    } else if (which === 'player') {
+      centered('Your side', 39)
+      buttons(
+        61,
+        [
+          ['White', 'white'],
+          ['Black', 'black'],
+          ['Random', 'random'],
+        ],
+        this.side
+      )
+      centered('Playing strength', 99)
+      buttons(
+        121,
+        level.map((l, i) => [l, 'psk'[i]]),
+        'psk'[this.strength - 1]
+      )
+      buttons(
+        bottom,
+        [
+          ['Cancel', 'dismiss'],
+          ['Start Game', 'start-cpu'],
+        ],
+        'start-cpu'
+      )
+    } else if (which === 'opponent') {
+      buttons(40, [
+        ['The Vizier…', 'player'],
+        ['Two Players', 'two'],
+      ])
+      buttons(bottom, [
+        ['Cancel', 'dismiss'],
+        ['Live Blitz…', 'g'],
+      ])
+    } else if (which === 'prefs') {
+      const check = (i: number, text: string, key: string, on: boolean) => {
+        const left = x + 18 + (i % 2) * Math.floor((bw - 18) / 2),
+          top = y + 42 + Math.floor(i / 2) * 33
+        const down = control(left - 5, top - 8, Math.floor((bw - 26) / 2), 30, key)
+        checkbox(s, left, top, text, down ? !on : on)
+      }
+      check(0, 'Opening title', 'intro-pref', p.intro)
+      check(1, 'Music', 'music', p.music)
+      check(2, 'Sound effects', 'sound', desk?.sounds ?? true)
+      check(3, 'Clock ticks', 'ticks', p.ticks)
+      check(4, 'Motion', 'motion', p.motion)
+      check(5, '3D battles', 'b', g.battle)
+      check(6, 'Commentary', 'commentary', p.commentary)
+      check(7, 'Spoken replies', 'speech', desk?.speech ?? false)
+      check(8, 'Last move', 'markers', p.markers)
+      check(9, 'Game info', 'info-pref', p.info)
+      buttons(205, [
+        ['Voice settings…', 'audio-settings'],
+        ['Quiet mode', 'quiet'],
+      ])
+      buttons(
+        bottom,
+        [
+          ['Replay intro', 'intro'],
+          ['Done', 'dismiss'],
+        ],
+        'dismiss'
+      )
+    } else if (which === 'result') {
+      centered(g.result()?.detail ?? '', 39)
+      centered(
+        f
+          ? f.interrupted
+            ? 'Review only. Guest games cannot resume.'
+            : t.score || 'FICS   ·   ' + f.control
+          : p.commentary
+            ? verdict(g)
+            : '',
+        62
+      )
+      if (f?.interrupted) {
+        buttons(93, [
+          ['Review locally', 'review'],
+          ['Export PGN', 'export'],
+        ])
+        if (g.history.length)
+          buttons(128, [
+            ['Replay', 'replay'],
+            ['Close', 'dismiss'],
+          ])
+        buttons(
+          bottom,
+          [
+            ['Over the Board', 'local'],
+            ['Back to lobby', 'again'],
+          ],
+          'again'
+        )
+        return
+      }
+      buttons(
+        93,
+        t.native
+          ? [
+              ['Review', 'review'],
+              ['Replay Finish', 'replay'],
+            ]
+          : [
+              ['Review', 'review'],
+              ['Ask Vizier', 'debrief'],
+              ['Replay', 'replay'],
+            ]
+      )
+      const next = f && f.side && !f.interrupted
+      buttons(128, [
+        [g.pos.isCheckmate() ? 'Share Finish' : 'Export PGN', g.pos.isCheckmate() ? 'share' : 'export'],
+        [next ? 'Rematch' : 'Close', next ? 'rematch' : 'dismiss'],
+      ])
+      buttons(
+        bottom,
+        [
+          [next ? 'Lobby' : 'Game Library', next ? 'g' : 'library'],
+          [f ? (next ? 'Another ' + f.control : 'Back to lobby') : 'New Game', 'again'],
+        ],
+        'again'
+      )
+    } else if (which === 'resign' || which === 'leave' || which === 'new') {
+      centered(which === 'new' ? 'Replace this position?' : 'This ends your current game.', 40)
+      buttons(
+        bottom,
+        [
+          ['Cancel', 'escape'],
+          [which === 'new' ? 'New Game' : which === 'leave' ? 'Leave' : 'Resign', which === 'new' ? 'confirm' : which],
+        ],
+        which === 'new' ? 'confirm' : 'escape'
+      )
+    } else if (which === 'record') {
+      const game = source ?? g,
+        offset = game.history[0]?.pos.turn === 'black' ? 1 : 0,
+        total = game.history.length + offset
+      const start = Math.max(0, Math.ceil(total / 2) - 8 - this.recordOffset)
+      if (!total) centered('No moves yet.', 65)
+      for (let n = start; n < start + 8; n++) {
+        const top = y + 34 + (n - start) * 19
+        const a = game.history[Math.max(0, n * 2 - offset)]
+        if (!a) break
+        mono(s, x + 22, top, a.pos.fullmoves + '.')
+        for (let col = 0; col < 2; col++) {
+          const i = n * 2 + col - offset,
+            line = game.history[i]
+          if (!line) continue
+          const left = x + 66 + col * 109
+          const down = control(left - 5, top - 4, 90, 18, 'ply:' + (i + 1))
+          if (down || i + 1 === g.history.length) s.rect(left - 5, top - 4, 90, 18)
+          mono(s, left, top, line.san, down || i + 1 === g.history.length ? P : K)
+        }
+      }
+      buttons(bottom, [
+        ['Earlier', 'earlier'],
+        ['Later', 'later'],
+        ['Close', 'dismiss'],
+      ])
+    } else if (which === 'library') {
+      const e = t.entries[t.selected]
+      if (!e) centered('Your finished games will appear here.', 60)
+      else {
+        centered(e.date + '    ' + (t.selected + 1) + ' of ' + t.entries.length, 41)
+        centered(e.white + '   ' + e.score + '   ' + e.black, 65)
+        centered(
+          e.note ? 'Move ' + Math.ceil((e.ply ?? 1) / 2) + '   ' + e.note : e.board.moves.length + ' half-moves',
+          89
+        )
+        buttons(115, [
+          ['Newer', 'newer'],
+          [e.star ? 'Unstar' : 'Star', 'star'],
+          ['Older', 'older'],
+        ])
+        buttons(149, [
+          ['Review', 'open-record'],
+          ['Replay', 'replay-saved'],
+          ['PGN', 'export-saved'],
+        ])
+      }
+      buttons(bottom, [
+        ['Open PGN…', 'import'],
+        ['Close', 'dismiss'],
+      ])
+    } else if (which === 'info') {
+      centered(f?.message ?? (g.mode === 'CPU' ? 'The Vizier    ·    ' + level[g.depth - 1] : 'Two Players'), 38)
+      centered(t.notice || g.result()?.title || (g.pos.turn === 'white' ? 'White to move' : 'Black to move'), 65)
+      centered(
+        g.history
+          .slice(-5)
+          .map((e) => e.san)
+          .join('   '),
+        88
+      )
+      ok()
+    } else {
+      centered('A bit medieval.', 38)
+      centered(t.groom && p.commentary ? 'Court appointment · Groom of the Stool' : '64 squares. No grey areas.', 62)
+      centered('Click two squares, drag or use arrows.', 94)
+      centered('Return selects. Escape cancels.', 112)
+      centered('G  Live Blitz    /  The Vizier    V  View', 132)
+      centered('F  Flip    H  Moves    U  Undo    N  New', 152)
+      buttons(
+        bottom,
+        [
+          ['Preferences…', 'prefs'],
+          ['Close', 'dismiss'],
+        ],
+        'dismiss'
+      )
+    }
+  }
+  scrollRecord(earlier: boolean, length: number) {
+    this.recordOffset = Math.max(0, Math.min(Math.ceil(length / 2) - 8, this.recordOffset + (earlier ? 8 : -8)))
   }
 }

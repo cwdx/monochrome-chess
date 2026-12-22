@@ -1,5 +1,5 @@
 import { createConnection, type TcpSocketConnectOpts } from 'node:net'
-import type { FicsGame } from './fics-game.ts'
+import { bindSender, type FicsGame } from './fics-game.ts'
 export { FicsGame, parseStyle12 } from './fics-game.ts'
 
 export function connectFics(game: FicsGame, redraw: () => void, endpoint: TcpSocketConnectOpts = { host: 'freechess.org', port: 5000 }, observe?: (line: string) => void) {
@@ -7,8 +7,7 @@ export function connectFics(game: FicsGame, redraw: () => void, endpoint: TcpSoc
   let stopped = false
   game.reconnect = () => {
     if (stopped || (socket && !socket.destroyed)) return
-    game.phase = 'connecting'
-    game.message = 'Connecting to FICS…'
+    game.connecting()
     const wire = socket = createConnection(endpoint)
     let stage: 'login' | 'confirm' | 'prompt' | 'ready' = 'login'
     let buffer = ''
@@ -16,8 +15,9 @@ export function connectFics(game: FicsGame, redraw: () => void, endpoint: TcpSoc
     // protocol/chat bytes into the terminal.
     let telnet = 0, verb = 0
     const timeout = setTimeout(() => wire.destroy(new Error('login timeout')), 10000)
-    game.send = (line) => { if (!wire.destroyed) wire.write(line + '\n') }
+    const dispose = bindSender(game, line => { if (!wire.destroyed) wire.write(line + '\n') }, redraw)
     wire.on('data', (chunk: Buffer) => {
+      if (stopped || wire !== socket) return
       for (const byte of chunk) {
         if (telnet === 1) {
           if (byte >= 251 && byte <= 254) { verb = byte; telnet = 2 }
@@ -48,12 +48,8 @@ export function connectFics(game: FicsGame, redraw: () => void, endpoint: TcpSoc
       if (stage === 'prompt' && /fics%/i.test(buffer)) {
         clearTimeout(timeout)
         stage = 'ready'
-        buffer = ''
-        game.phase = 'idle'
-        game.message = 'Connected as a guest'
-        game.send('set style 12')
-        game.send('set formula !computer')
-        game.enableSeekFeed()
+        buffer = buffer.slice(buffer.toLowerCase().indexOf('fics%') + 5)
+        game.ready()
       }
       if (stage === 'ready') {
         const lines = buffer.split('\n')
@@ -68,7 +64,8 @@ export function connectFics(game: FicsGame, redraw: () => void, endpoint: TcpSoc
     wire.on('error', () => {})
     wire.on('close', () => {
       clearTimeout(timeout)
-      if (stopped) return
+      dispose()
+      if (stopped || wire !== socket) return
       game.disconnect()
       redraw()
     })

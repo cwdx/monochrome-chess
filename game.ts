@@ -84,6 +84,7 @@ export class Game {
   promotion?: NormalMove
   premove?: NormalMove
   mode: 'CPU' | '2P' | 'FICS' = 'CPU'
+  cpuSide: 'white' | 'black' = 'black'
   depth = 2
   flip = false
   flat = false
@@ -163,7 +164,7 @@ export class Game {
   }
 
   undo() {
-    const count = this.mode === 'CPU' && this.pos.turn === 'white' ? 2 : 1
+    const count = this.mode === 'CPU' && this.pos.turn !== this.cpuSide ? 2 : 1
     for (let i = 0; i < count; i++) {
       const entry = this.history.pop()
       if (!entry) break

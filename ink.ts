@@ -9,8 +9,6 @@ export const K = 0,
   TWILL = 6,
   CLEAR = 255
 
-const cuts = [0xfcf7, 0x0081, 0x7efd, 0x1800, 0xe7bf, 0x0012, 0xbffe, 0x0420]
-
 export class Surface {
   bits: Uint8Array
   width: number
@@ -57,9 +55,9 @@ export class Surface {
       if (color === DARK) color = y & 1 || pattern ? K : P
       if (color === HATCH) color = (x + y) % 4 === 0 ? P : K
       if (color === TWILL) {
-        // A tile of broken diagonal cuts and occasional flecks between them.
-        const line = (x + y) & 15
-        color = line & 1 ? K : (cuts[line >> 1] >> (x & 15)) & 1
+        // 8 × 8, 11/16 black. Two diagonal cuts and a broken one between them.
+        const line = (x + y) & 7
+        color = line === 0 || line === 4 || (line === 2 && (x & 1)) ? P : K
       }
     }
     this.bits[y * this.width + x] = color

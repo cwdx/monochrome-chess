@@ -1,107 +1,91 @@
-# Rook & Crown
+# ChessDuel 64
 
-[Play in 3D](https://monochrome-chess.vercel.app/) · [Play in 2D](https://monochrome-chess.vercel.app/?view=2d) · [Study the animations](https://monochrome-chess.vercel.app/study.html#Knight/859/0)
+*A bit medieval.*
 
-[![The perspective court in Chromium](docs/opening.png)](https://monochrome-chess.vercel.app/)
-[![The flat board in Chromium](docs/flat.png)](https://monochrome-chess.vercel.app/?view=2d)
+Proper chess on a one-bit Macintosh court, in the browser or your terminal. Play a friend, challenge The Vizier or join a live blitz game. Defend the king. He won't help.
 
-An original one-bit medieval chess game for the terminal and browser. The visual reference is the [1993 Macintosh game footage](https://www.youtube.com/watch?v=CVA_lQtIPAo). The characters, masonry, lettering and animation are drawn in code. The flat board has its own engraved chessmen and two landscape illustrations.
+[Play](https://monochrome-chess.vercel.app/) · [Flat board](https://monochrome-chess.vercel.app/?view=2d) · [3D court](https://monochrome-chess.vercel.app/?view=3d) · [Open The Vizier](https://monochrome-chess.vercel.app/?view=2d&desk=1)
 
-## Play
+<a href="https://monochrome-chess.vercel.app/?view=3d"><img src="docs/opening.png" width="49%" alt="The court and its two armies in perspective"></a>
+<a href="https://monochrome-chess.vercel.app/?view=2d"><img src="docs/flat.png" width="49%" alt="Flat chessboard between two castle landscapes"></a>
 
-Use **Settings → 2D Board** for quick play or **Settings → 3D Board** for the animated court. Switching boards keeps your position, selection, orientation and move record. If a piece is moving, it finishes its move immediately.
+## Sit down to play
 
-Click a piece and a marked destination, drag between them, or use the arrow keys and Return. Choose a promotion with the pointer or Q, R, B, N. The browser starts with two players. Choose Settings → Play Computer to play White against the local chess engine.
+At the title, choose **Play intro** for the four-second show or **Skip** to go straight to the board. Press **Esc** at any time or tap during the show to skip it. The browser honours your reduced-motion setting on first launch. [Skip the intro](https://monochrome-chess.vercel.app/?intro=0) without changing your preferences.
 
-| Key | Action |
+Choose **Two Players**, **Play The Vizier** or **Live Blitz** under **Game**. Against The Vizier, pick White, Black or Random and choose Page, Squire or Knight. The computer plays locally.
+
+Tap a piece and its destination, drag it, or use the arrow keys and Return. Promote with **Q**, **R**, **B** or **N**. Switch views at any time. **Board → Both Boards** shows the same position from both perspectives.
+
+| Board keys | Action |
 | --- | --- |
-| 2 / 3 / V | Show 2D / show 3D / switch views |
-| U / N | Undo / new game |
-| M / L | Toggle computer / cycle through three search depths |
-| P / S / K | Page / Squire / Knight difficulty |
-| B / F | Toggle 3D capture battles / flip the board |
-| H / Esc | Recent moves / cancel |
-| Q | Quit the native game |
+| **2**, **3**, **V** | Flat board, 3D court, switch views |
+| **F**, **B** | Flip the board, toggle 3D battles |
+| **H**, **U**, **N** | Move record, undo a local move, new game |
+| **/** | Type a move or command in The Vizier |
+| **G**, **R** | Live Blitz lobby, resign confirmation |
+| **Esc**, **Q** | Cancel, quit the native app |
 
-## Chess Desk in the browser
+Open **Edit → Preferences**, or use the crown menu on a small screen. Switch the title, music, sound effects, clock ticks, motion, battles, commentary and spoken replies on or off independently. **Quiet mode** turns them all off. **Replay intro** gives the pawn another entrance.
 
-[Open the board with Chess Desk](https://monochrome-chess.vercel.app/?view=2d&desk=1), click **Chess Desk** (or **Desk** in compact mode) in the menu bar or press **/**. The TUI draws Chess Desk beside the board in wide windows and underneath it on narrow screens. The close box in its title bar hides it. Click an example to edit it before sending. Click the dark input line to position the blinking caret, then type a move or question and press Return. Click the board to use its keyboard shortcuts again. Press **/** to return to the editor. Up and Down browse the conversation. Tab cycles through the current actions. Page Down pages through long replies. Escape stops a pending reply, leaves a study or closes the console. Click the review graph to jump to a move.
+## The Vizier
 
-- Play with **e4**, **g1f3**, **knight takes c6**, **castle queenside** or **a8=N**. Choose the origin or promotion when prompted.
-- Try **play against me**, **two players**, **flip board**, **2D**, **3D**, **undo**, **sound off**, **find 2+1** or **cancel search**. A search posts an unrated FICS seek. Coaching and WebMCP are disabled during Live Blitz. Direct commands still use FICS confirmation and premove rules.
-- **Hint** searches two plies. **Review** steps through the game and shows a rough White-relative material and piece-placement graph. **Alternative** branches from before the displayed move. These are teaching aids, not tournament-strength evaluations.
-- **Study** includes a small opening book, an Open Sicilian walkthrough and three mate-in-one puzzles. Use **Return** to leave a study without changing the game.
-- **Mic** listens for one utterance. **Listen** keeps taking turns until stopped, the console closes or the tab is hidden. Hold **Ctrl+Space** to talk after model setup. **Speak** reads replies using the browser's speech service. **Sound** controls locally synthesized effects. These two preferences persist in a cookie.
-- The optional [NVIDIA Parakeet TDT v3 ONNX conversion](https://huggingface.co/ysdede/parakeet-tdt-0.6b-v3-onnx) by ysdede (CC BY 4.0) downloads on first use. Allow about 670 MB for mobile/WASM or 1.26 GB for desktop WebGPU FP16, plus runtime memory. Chess Desk asks before fetching missing model files. Compatible desktops can choose the smaller CPU model too. The worker fetches the model files and Vercel-hosted ONNX runtime in parallel. Opening Chess Desk warms an existing IndexedDB cache after the first setup. Background warmup never downloads weights or opens the mic. Private browsing or low storage may prevent caching. Use HTTPS or localhost. Recognition runs in a dedicated worker. Only finalized phrases can submit a move.
-- Moves and study controls are local. Conversation sends text, board position, recent moves and a shallow alternative to the Eve service on Vercel. Raw mic audio stays on the device. Only enable continuous listening where you are comfortable sending unrecognized commands as questions. The optional browser read-aloud service can use an online voice.
+Press **/** and try `e4`, `g1f3`, `knight takes c6`, `castle queenside` or `a8=N`. Type `flip board`, `both boards`, `play The Vizier` or `two players` to use the same controls as the menus. **Tab** completes a command. **Up** and **Down** recall earlier entries. **History** shows past replies.
 
-### Agent and browser tools
+- **Hint** looks two half-moves ahead. **Study** offers a pocket opening book, a Sicilian lesson and a daily mate in one.
+- **Review** rewinds a copy of the game. Select a move or click the graph. The graph estimates material and placement from White's perspective. A proven mate in one takes priority over the static score.
+- Try `f3`, `e5`, `g4` in a two-player game. Type `review` and choose **Why?** Hold **Qh4#** to see the threat, release to return, or tap to keep it. In the browser, hold **Alt+Space** to preview the first move. **Esc** backs out. Type `try 2.e4` to replace the last move on a copy.
+- **Move → Play from Here** starts a local game from the displayed position. **Replay Finish** shows the last four half-moves on the court. Tap or press **Esc** to return.
 
-The Vite plugin mounts the Eve service at `/eve/v1`. The public chess channel accepts a bounded JSON request at `/eve/v1/chess/ask` and validates a structured reply. GPT-OSS 20B runs on AI Gateway with Qwen3.5 Flash as fallback. Vercel supplies project OIDC. For local chat, provide Gateway credentials to the development server (for example, export `AI_GATEWAY_API_KEY` before `npm run dev`). Static builds without the agent still support board controls and local study. Gateway and workflow usage can incur costs. The burst guard is per instance, not a global spending cap.
+### Games and puzzles
 
-Chess Desk can inspect a copy with `study_position`. The browser requests NDJSON for progress, tool activity and the final reply. Plain JSON is also supported. The client checks suggestions against chessops. Click a move in a generated line to explore on a copy, then use Return to go back. Only the explicit Play button commits a suggestion. A small renderer maps `@json-render/core` specs onto the same one-bit framebuffer as the game. The prebuilt terminal adapter currently targets an older version of `tui`.
+Finished games go into **File → Game Library**. Save an unfinished game with **Save Game**. Star a favourite, add a note with **Edit → Note on Move**, or use PGN to take a game elsewhere. The library holds up to 40 games. PGN import reads the first standard game's main line, up to 512 half-moves.
 
-Browsers with WebMCP expose five tools through `document.modelContext` (or the older `navigator.modelContext`).
+In the browser, **Ask Vizier** on the result opens a debrief. Ask where the game changed or request a few options. The Vizier can offer a move, an earlier position, a line to try or a game control. Click to act.
 
-| Tool | Inputs |
-| --- | --- |
-| `chess_position` | Read the local FEN, legal moves and history |
-| `chess_move` | Pass the latest `position` FEN and one SAN or UCI `move` |
-| `chess_view` | Set `view` to `2d`, `3d` or `flip` |
-| `chess_study` | Set `topic` to `hint`, `review`, `opening`, `lesson`, `puzzle` or `home` |
-| `chess_ask` | Send a chess `question` to Chess Desk and show the answer on the board |
+After checkmate, **Share Finish** creates a link that opens one move before mate. The link contains a starting position and moves. Player names, notes and questions stay out of it.
 
-Run `npm test`, `npm run check` and `npm run build`. For the browser integration check, serve the build, set `BASE_URL` and `CHROMIUM` to the server URL and a recent Chromium executable, then run `node scripts/check-eve.mjs`. The test uses native WebMCP and stubs the chat response.
+### Live Blitz
 
-## Run
+Connect as a guest to the Free Internet Chess Server (FICS). Choose **2+1**, **3+0**, **3+2** or **5+0** and **Find opponent**, or type `seek 3 2` for three minutes plus two seconds per move. Games are unrated.
 
-Use Node.js 24 or later. Run `npm ci` once, then `npm start` in Ghostty or Kitty. Use `npm start -- --2d` to open the flat set directly, or `npm run dev` for Vite. The browser runs locally in a module worker. On narrow phones in portrait, the 2D board fills the width. Rotate to landscape to see the illustrated margins.
+- **Open Games** lists offers. Choose **Accept** for an instant offer or **Request** when the other player must confirm. **Watch** opens public games.
+- **Invite a Friend** creates a challenge link tied to your current guest name. Keep the session open. **Rematch** requests the same opponent with colours reversed. The client tracks a best-of-five score. **Another 3+2** starts a fresh search.
+- Queue one premove on the opponent's turn. **Esc** cancels a premove or search. FICS confirms every move. The **Network** menu handles draw offers and the return to local play.
 
-TUI selects the Kitty graphics protocol in a truecolor Ghostty or Kitty session. Run directly outside tmux or screen, with `COLORTERM=truecolor` and `NO_COLOR` unset. TUI's automatic half-block fallback loses fine detail at ordinary terminal sizes.
+Coaching and WebMCP pause during live play and observation. The browser connects over the FICS Timeseal WebSocket. The terminal uses TCP to `freechess.org:5000`. Reconnecting restores lobby access. An interrupted guest match cannot resume from a saved board.
 
-## Iterate
+### Optional browser services
 
-- Open `/study.html` on the Vite server. Choose [Midgame](https://monochrome-chess.vercel.app/study.html#Midgame/666/0) for a crowded position or isolate a single role, switch between flat and perspective, scrub its capture, flip sides, or replay. Copy the URL to share that exact frame. Use **Compare video** to open the YouTube player beside the board, or choose a local image. Local comparisons stay in the browser. The study draws the same scene directly to canvas, with no terminal transport or turn timer.
-- Run `npm test` for rules, both projections, animation, input, and Kitty bytes. Run `npm run check` for TypeScript and `npm run build` for both pages.
-- For the full browser path run `npx playwright-core install chromium` once or set `CHROMIUM` to an installed executable. Run `npm run shots`. Chromium plays a capture through the worker and Ghostty, changes boards during a turn, checks canvas geometry, compares the board pixels to the shared renderer, and saves desktop and phone screenshots to `shots/`. Set `BASE_URL` to verify an existing deployment. The browser clock is excluded from the pixel check.
+Ask a chess question in The Vizier. The browser sends the text, board and study context, up to 80 recent half-moves, commentary preference and a shallow alternative to Eve on Vercel. **Esc** cancels a pending answer. The client checks each suggested line against the position before offering a preview. Moves, hints and review work offline.
 
-## Graphics
+**Preferences → Voice settings** offers **Mic** for one phrase and **Listen** for continuous input. Hold **Ctrl+Space** to talk after setup. Microphone access needs HTTPS or localhost.
 
-The shared scene is a 640 × 432 ink-and-paper surface. Its second buffer maps visible pixels to chess squares. Each view uses its own projection for drawing and input. In 3D the figure pixels can be clicked above their squares. In 2D each square is a 48 × 48 grid cell. Chessops keeps the position and the pre-move snapshot. A time sampler reads that snapshot to animate the move, including castling and en passant.
+Setup asks before downloading the [Parakeet TDT v3 ONNX model](https://huggingface.co/ysdede/parakeet-tdt-0.6b-v3-onnx) by ysdede (CC BY 4.0). Allow 670 MB for CPU or 1.26 GB for WebGPU, plus runtime memory. Mic audio stays on the device. Unrecognised commands can be sent as text questions. Spoken replies may use an online system voice.
 
-The 3D figures register at their feet. Plate armor, limbs and drapery hold intermediate light levels in cached animation frames. The renderer narrows the soldiers, horses and towers with distance. The court portraits stay at full resolution so that a single-pixel eye or mouth survives. A 4 × 4 ordered dither moves with each character and resolves its shading to black and white after projection. The ground and its engraved hatching are drawn once.
+## Run locally
 
-The [rook](https://monochrome-chess.vercel.app/study.html#Rook/1335/0) unfolds from masonry into a stone guardian, including during castling. Soldiers brace in profile, horses rear and the [queen](https://monochrome-chess.vercel.app/study.html#Queen/1260/0) scatters her opponent into birds. The animation sampler computes each pose from elapsed time. The study page and regression tests share positions in `examples.ts` so you can inspect the same frame after a change.
+Use Node.js 24 or later. Run `npm ci`, then `npm run dev` for the browser or `npm start` in Ghostty or Kitty. For full-resolution graphics, run outside tmux or screen with truecolour enabled and `NO_COLOR` unset.
 
-The [TUI image path](https://github.com/vercel-labs/tui/blob/main/packages/tui/src/draw/image.ts) creates one RGBA image, updates its pixels on changes and places it with `drawImage`. TUI canvas modes pack pixels into cells, which limits their resolution. Like the [TUI live examples](https://github.com/vercel-labs/tui/tree/main/apps/docs/src/components/live-example), the worker installs a TTY before loading the app. The browser advertises Ghostty and translates TUI's virtual Kitty placement to a pinned placement for wterm 0.6.1. The binary image payload goes to Ghostty WASM. wterm draws it into the DOM at native resolution.
+```sh
+npm start -- --2d --quiet --no-intro --no-motion --no-commentary
+npm start -- --fics --control 3+2
+npm start -- --import match.pgn --desk --export reviewed.pgn
+npm start -- --help
+```
 
-GPL-3.0-or-later
+The terminal's `--quiet` mutes audio. Flags update saved preferences. Use `--music`, `--sound`, `--ticks`, `--intro`, `--motion` and `--commentary` to restore individual features. Native audio uses an installed player such as `afplay` or `aplay`. Speech uses `say` or eSpeak.
 
-### Play modes
+Terminal data lives in `$XDG_DATA_HOME/chessduel64`, defaulting to `~/.local/share/chessduel64`. Terminal **Open PGN** and **Note on Move** read the clipboard. Choose a new filename for `--export`. The browser stores preferences in cookies, games locally and the active position in the current tab.
 
-Open **Play → Live Blitz** (or press **G**) in the terminal or browser. Choose
-**2+1**, **3+0**, **3+2** (default), or **5+0**, then **Find opponent**. The lobby
-shows the number of distinct people advertising that unrated clock, not a count
-of everyone online or a guarantee that they'll accept. **Esc** cancels a search
-or premove; **R** opens the resign confirmation. On the opponent's turn you can
-select a piece or queue one premove. Tap two squares or drag a piece on either
-board. Corner marks show capture targets, including conditional pawn diagonals.
-Drops settle immediately. A live drop is a visual preview until FICS confirms it, and a rejection restores the last confirmed position.
-A premove only fires if the next server position
-makes it legal. **Q/R/B/N** choose a promotion (or use arrows and Return).
+## Development
 
-**Play → Over the Board** returns to the local game without losing its position.
-**Settings** still controls two-player or computer play, the board view, and
-3D battles. 2D slides take 150 ms and can be interrupted by the next move.
+Both clients use chessops and the same one-bit renderer. The terminal displays Kitty graphics. A browser worker sends the same image through Ghostty WASM and wterm. Open [the animation study](https://monochrome-chess.vercel.app/study.html#Knight/859/0) or local `/study.html` to isolate a piece, scrub a capture or share a frame.
 
-Use `npm start -- --fics` to launch straight into the terminal lobby (TCP to
-`freechess.org:5000`). The browser uses FICS's public Timeseal WebSocket, with
-no proxy or account. Browser searches time out after 45 seconds. Cookies
-remember the mode, clock, local board settings, audio preferences and whether
-Chess Desk was open. Opening the desk never starts the microphone. The links
-`?desk=1`, `?desk=0`, `?view=2d` and `?view=3d` apply once so that subsequent
-choices survive a refresh. Older `?eve=1` links still work. The browser saves the local
-game and last confirmed live position in this tab so refreshes don't lose the
-board. A connection drop retries the lobby without starting a new search.
-If FICS ends a guest connection, the interrupted game is review-only by FICS
-rules. It never retries an unconfirmed move or premove.
+Vite mounts Eve at `/eve/v1/chess/ask`. For local chat, set `AI_GATEWAY_API_KEY` on the development server before starting Vite. Gateway and workflow usage can incur charges. Eve checks legal moves and variations with `study_position` and inspects earlier positions and tactical events with `review_game`. Supporting browsers expose `chess_position`, `chess_move`, `chess_view`, `chess_study` and `chess_ask` through WebMCP. A move requires the current FEN.
+
+- Run `npm test`, `npm run check` and `npm run build` for tests, TypeScript and the production build.
+- Install Chromium with `npx playwright-core install chromium` or set `CHROMIUM` to its executable. Run `npm run shots` for rendering checks and screenshots in `shots/`. Run `node blitz-browser.ts` against the build for a simulated FICS session.
+- With a site running, set `BASE_URL` to its URL and run `node scripts/check-eve.mjs` to test WebMCP and touch input with a stubbed answer.
+
+[Voice and identity](CONTENT.md) · [Design](DESIGN.md) · [Architecture](ARCHITECTURE.md) · [GPL-3.0-or-later](LICENSE)

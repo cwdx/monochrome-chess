@@ -42,9 +42,9 @@ export async function registerChessTools(worker: Worker) {
       },
     }, {signal})
   }
-  await register('chess_position', 'Read the local Rook & Crown board, FEN, SAN history and legal moves. Disabled in Live Blitz.', {})
+  await register('chess_position', 'Read the local ChessDuel 64 game, FEN, SAN history and legal moves. Disabled in Live Blitz.', {})
   await register('chess_move', 'Play one player-requested local SAN or UCI move. Pass the exact position from chess_position.', {move:string, position:string})
   await register('chess_view', 'Change the local board view or orientation.', {view:options('2d','3d','flip')})
-  await register('chess_ask', 'Ask Chess Desk a chess question at the player’s request. Sends the question and local board to Vercel AI Gateway. Never plays a move.', {question: { ...string, maxLength: 400 }})
-  await register('chess_study', 'Open a local Chess Desk study on a copy. Use home to return to play.', {topic:options('opening','review','lesson','puzzle','hint','home')})
+  await register('chess_ask', 'Ask The Vizier a chess question at the player’s request. Sends the question and displayed position to Vercel AI Gateway. Never plays a move.', {question: { ...string, maxLength: 400 }})
+  await register('chess_study', 'Open a local study with The Vizier on a copy. Use home to return to play.', {topic:options('opening','review','lesson','puzzle','hint','home')})
 }

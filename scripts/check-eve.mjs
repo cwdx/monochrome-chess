@@ -83,10 +83,10 @@ try {
   assert.equal(questions[0].fen,response.position)
   await say('knight to f3')
   await call('study', {topic:'review'})
-  await tap(50,frame.height-84)
-  await page.waitForFunction(() => document.querySelector('#eve-access output').textContent.startsWith('c5'))
+  await tap(50,frame.height-50)
+  await page.waitForFunction(() => document.querySelector('#eve-access output').textContent.includes('c5'))
   await call('study', {topic:'home'})
-  await tap(110,frame.height-50)
+  await tap(frame.desk.x + frame.desk.width-84,frame.desk.y+10)
   await page.waitForFunction(() => document.cookie.includes('rook-audio=00'))
   await tap(15,frame.desk.y+10)
   await verify(true,false)
@@ -141,7 +141,7 @@ try {
   assert.equal(await page.locator('#eve-input').inputValue(),'2')
   await verify(false,true)
   assert.deepEqual(errors,[])
-  console.log('Chess Desk, WebMCP, touch, preferences and board recovery passed')
+  console.log('The Vizier, WebMCP, touch, preferences and board recovery passed')
 } finally {
   await browser.close()
 }

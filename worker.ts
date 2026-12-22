@@ -1,4 +1,8 @@
 import { Desk } from './companion/desk.ts'
+import { isLive } from './companion/commands.ts'
+import { Table } from './table.ts'
+import { describe } from './vizier.ts'
+import { addEntry, importPGN, loadGame, parseLink, readEntries } from './library.ts'
 import { rowHeight } from './layout.ts'
 import { classic, type Extent } from './projection.ts'
 import type { AudioSettings } from './companion/panel.ts'
@@ -46,10 +50,31 @@ const stdin = {
 }
 
 type Message =
-  | { type: 'start'; columns: number; rows: number; flat: boolean; viewport: Extent; saved: Preferences; audio: AudioSettings; recovery?: Recovery }
+  | {
+      type: 'start'
+      columns: number
+      rows: number
+      flat: boolean
+      viewport: Extent
+      saved: Preferences
+      audio: AudioSettings
+      recovery?: Recovery
+      entries?: unknown
+      hash: string
+      opening: boolean
+    }
+  | { type: 'note' | 'import' | 'notice'; text: string }
   | { type: 'desk'; key: string; value?: string }
   | { type: 'voice-setup'; gpu: boolean }
-  | { type: 'voice'; mic: string; listening: boolean; partial: string; active: boolean; preparing: boolean; progress?: number }
+  | {
+      type: 'voice'
+      mic: string
+      listening: boolean
+      partial: string
+      active: boolean
+      preparing: boolean
+      progress?: number
+    }
   | { type: 'editor'; draft: string; focused: boolean; start: number; end: number; backward: boolean }
   | { type: 'tool'; id: number; name: string; args: Record<string, unknown> }
   | { type: 'network'; online: boolean }
@@ -67,9 +92,11 @@ local.mode = '2P'
 let online: FicsGame | undefined
 let closeFics: (() => void) | undefined
 let control: BlitzControl = defaults.control
-let requested = false
+const table = new Table()
+table.post = (action) => self.postMessage(action)
 let lastPreferences = ''
-let lastCheckpoint: { local: Game['pos']; tail?: Game['history'][number]; live?: Game['pos']; flip?: boolean } | undefined
+let lastCheckpoint:
+  { local: Game['pos']; tail?: Game['history'][number]; live?: Game['pos']; flip?: boolean } | undefined
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let attempts = 0
 let connectedAt = 0
@@ -91,7 +118,17 @@ function sounds() {
   if (online?.phase === 'playing' && online.id !== lastMatch) sound('match')
   if (tail && sounded !== tail && (!sounded || g.history.includes(sounded))) {
     const san = tail.san
-    sound(san.includes('#') ? 'mate' : san.includes('=') ? 'promotion' : san.startsWith('O-O') ? 'castle' : san.includes('x') ? 'capture' : 'move')
+    sound(
+      san.includes('#')
+        ? 'mate'
+        : san.includes('=')
+          ? 'promotion'
+          : san.startsWith('O-O')
+            ? 'castle'
+            : san.includes('x')
+              ? 'capture'
+              : 'move'
+    )
     if (san.includes('+')) sound('check')
   }
   if (result && !lastResult && !tail?.san.endsWith('#')) sound('result')
@@ -102,16 +139,22 @@ function sounds() {
 
 setInterval(() => {
   const c = online?.clocks()
-  if (!c || !c.ticking || c.turn !== online?.side) return
-  const clock = c[c.turn]
+  if (!table.prefs.ticks || !c || !c.ticking || c.turn !== online?.side) return
+  const clock = c[c.turn].split('.')[0]
   if (clock !== lastTick && /^0:0[1-9]$/.test(clock)) self.postMessage({ type: 'sound', name: 'tick' })
   lastTick = clock
 }, 250)
 
 function checkpoint() {
   const live = online && (online.phase === 'playing' || online.interrupted) ? online : undefined
-  if (lastCheckpoint && lastCheckpoint.local === local.pos && lastCheckpoint.tail === local.history.at(-1) && lastCheckpoint.live === live?.pos &&
-      lastCheckpoint.flip === live?.flip) return
+  if (
+    lastCheckpoint &&
+    lastCheckpoint.local === local.pos &&
+    lastCheckpoint.tail === local.history.at(-1) &&
+    lastCheckpoint.live === live?.pos &&
+    lastCheckpoint.flip === live?.flip
+  )
+    return
   lastCheckpoint = { local: local.pos, tail: local.history.at(-1), live: live?.pos, flip: live?.flip }
   const value: Recovery = {
     local: captureBoard(local),
@@ -130,13 +173,20 @@ function publish() {
     self.postMessage({ type: 'in-game', value: playing })
   }
   if (online) control = online.control
-  const status = online?.premove ? 'Premove queued. Escape to cancel.' : online?.status() ?? (online ? 'Your move' : '')
-  self.postMessage({ type: 'status', value: status })
   const current = online ?? local
-  const value: Preferences = {
-    mode, control, desk: desk.open, flat: current.flat, battle: current.battle,
-    flip: local.flip, depth: local.depth, localMode: local.mode === 'CPU' ? 'CPU' : '2P',
-  }
+  self.postMessage({ type: 'status', value: describe(desk.board) })
+  const value = table.prefs
+  Object.assign(value, {
+    mode,
+    control,
+    desk: desk.open,
+    flat: current.flat,
+    battle: current.battle,
+    cpuSide: local.cpuSide,
+    flip: local.flip,
+    depth: local.depth,
+    localMode: local.mode === 'CPU' ? 'CPU' : '2P',
+  })
   const fingerprint = JSON.stringify(value)
   if (fingerprint !== lastPreferences) {
     lastPreferences = fingerprint
@@ -144,32 +194,16 @@ function publish() {
   }
 }
 
-function connect(seekWhenReady = false) {
+function connect() {
   const game = online
-  if (!game) return
+  if (!game || !canConnect || game.phase !== 'offline') return
   clearTimeout(retryTimer)
   retryTimer = undefined
-  if (seekWhenReady) attempts = 0
-  if (!canConnect) return
-  requested = seekWhenReady
-  if (game.phase === 'idle' || game.phase === 'ended') {
-    if (requested) game.seek(control)
-    requested = false
-    app?.sync(game.history.at(-1))
-    publish()
-    return
-  }
-  if (game.phase !== 'offline') return
   closeFics?.()
   closeFics = connectBrowserFics(game, (previous) => {
     if (online !== game) return
     if (game.phase === 'idle' && !connectedAt) connectedAt = Date.now()
-    if (requested && game.phase === 'idle') {
-      game.seek(control)
-      requested = false
-    }
     if (game.phase === 'offline') {
-      requested = false
       if (connectedAt && Date.now() - connectedAt > 15000) attempts = 0
       connectedAt = 0
       if (canConnect && attempts < 3) {
@@ -188,7 +222,10 @@ function makeOnline(saved?: Recovery['live']) {
   game.control = control
   game.phase = 'offline'
   game.message = 'Connecting to FICS…'
-  game.reconnect = () => connect(true)
+  game.reconnect = () => {
+    attempts = 0
+    connect()
+  }
   if (saved && restoreBoard(game, saved.board)) {
     game.flip = saved.flip === true
     game.interrupted = true
@@ -200,10 +237,21 @@ function showBoard() {
   const game = online ?? local
   sounded = game.history.at(-1)
   lastResult = game.result()?.title ?? ''
-  app = mount(game.flat, (frame) => {
-    imageRows = frame.height / rowHeight
-    self.postMessage({ type: 'layout', frame })
-  }, game, publish, (next) => { void changeMode(next).catch(reportError) }, desk, viewport)
+  app = mount(
+    game.flat,
+    (frame) => {
+      imageRows = frame.height / rowHeight
+      self.postMessage({ type: 'layout', frame })
+    },
+    game,
+    publish,
+    (next) => {
+      void changeMode(next).catch(reportError)
+    },
+    desk,
+    viewport,
+    table
+  )
   publish()
 }
 
@@ -212,9 +260,7 @@ async function changeMode(next: typeof mode, seek?: BlitzControl) {
   if (seek) control = seek
   if (next === mode) {
     if (seek && online) {
-      online.control = seek
-      if (online.phase === 'connecting') requested = true
-      else connect(true)
+      online.seek(seek)
       app.invoke('g')
     }
     return
@@ -229,20 +275,45 @@ async function changeMode(next: typeof mode, seek?: BlitzControl) {
   clearTimeout(retryTimer)
   retryTimer = undefined
   attempts = connectedAt = 0
-  requested = false
   app.stop()
   await app.done()
   mode = next
   online = next === 'fics' ? makeOnline() : undefined
+  const watch = table.onConnect === 'watch'
+  desk.changed()
   showBoard()
-  if (online) connect(!!seek)
+  if (online) {
+    connect()
+    if (seek) online.seek(seek)
+    if (watch) online.listGames()
+  }
   switching = false
 }
 
 self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
-  if (data.type === 'tool') {
+  if (data.type === 'notice') {
+    table.notice = data.text
+    app?.invalidate()
+  } else if (data.type === 'note' || data.type === 'import') {
+    if (!app || switching || isLive(online ?? local)) return
+    if (data.type === 'note') {
+      table.annotation(desk.study?.record ?? online ?? local, desk.board.history.length, data.text)
+      table.notice = 'Game and note saved.'
+    } else {
+      const item = importPGN(data.text)
+      const game = item && loadGame(item)
+      if (game && item) {
+        addEntry(table.entries, item)
+        table.selected = 0
+        table.persist()
+        desk.reviewAt(item.ply, game)
+      } else table.notice = 'Could not open PGN. Choose a standard chess game.'
+    }
+    app.invalidate()
+    publish()
+  } else if (data.type === 'tool') {
     const result = !desk || switching ? { error: 'Board loading.' } : desk.tool(data.name, data.args)
-    void Promise.resolve(result).then(value => self.postMessage({ type: 'tool-result', id: data.id, result: value }))
+    void Promise.resolve(result).then((value) => self.postMessage({ type: 'tool-result', id: data.id, result: value }))
   } else if (data.type === 'voice-setup' && desk?.open) {
     desk.voiceSetup(data.gpu)
   } else if (data.type === 'voice' && desk) {
@@ -257,14 +328,17 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
   } else if (data.type === 'editor' && desk?.open) {
     const { draft, focused, start, end, backward } = data
     const state = desk.state
-    if (state.draft !== draft || state.start !== start || state.end !== end || state.focused !== focused) state.focus = -1
+    if (state.draft !== draft || state.start !== start || state.end !== end || state.focused !== focused)
+      state.focus = -1
     Object.assign(state, { draft, focused, start, end, backward, blinkAt: Date.now() })
     app?.invalidate()
   } else if (data.type === 'desk' && desk) {
     if (data.key === 'toggle') desk.toggle()
     else if (desk.open && !switching) {
-      if (data.key === 'interrupt') { desk.stop(); app?.invalidate() }
-      else if (data.key === 'submit') desk.submit(data.value ?? '')
+      if (data.key === 'interrupt') {
+        desk.stop()
+        app?.invalidate()
+      } else if (data.key === 'submit') desk.submit(data.value ?? '')
       else if (data.key === 'action' && data.value) desk.action(data.value)
       else desk.key(data.key)
     }
@@ -287,12 +361,25 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
     app?.setViewport(viewport)
   } else if (data.type === 'start') {
     viewport = data.viewport
-    run(data.columns, data.rows, data.flat, data.saved, data.audio, data.recovery).catch(reportError)
+    run(data).catch(reportError)
   }
 })
 
 // As in tui's live examples, install the TTY before loading the app.
-async function run(columns: number, rows: number, flat: boolean, saved: Preferences, audio: AudioSettings, recovery?: Recovery) {
+async function run({
+  columns,
+  rows,
+  flat,
+  saved,
+  audio,
+  recovery,
+  entries,
+  hash,
+  opening,
+}: Extract<Message, { type: 'start' }>) {
+  table.prefs = { ...saved }
+  table.entries = readEntries(entries)
+  const link = parseLink(hash)
   Object.assign(globalThis, {
     process: {
       stdin,
@@ -315,27 +402,63 @@ async function run(columns: number, rows: number, flat: boolean, saved: Preferen
   local.flip = saved.flip
   local.depth = saved.depth
   local.mode = saved.localMode
+  local.cpuSide = saved.cpuSide
   mode = saved.mode
   control = saved.control
   restoreBoard(local, recovery?.local)
-  if (mode === 'fics') online = makeOnline(recovery?.live)
-  desk = new Desk({
-    game: () => online ?? local,
-    draw() {
-      if (expanded !== desk.open) {
-        expanded = desk.open
-        self.postMessage({ type: 'expanded', value: expanded })
-        if (app) publish()
-      }
-      app?.invalidate()
+  if (link?.kind === 'invite') {
+    table.invitation = link
+    control = link.control
+    mode = 'fics'
+  } else if (link?.kind === 'finish') mode = 'otb'
+  if (mode === 'fics') online = makeOnline(link ? undefined : recovery?.live)
+  if (link) (online ?? local).flat = true
+  if (opening && saved.intro && saved.motion && !online && !link) {
+    table.opening = saved.music || audio.sounds ? 'wait' : 'play'
+  }
+  desk = new Desk(
+    {
+      game: () => online ?? local,
+      both: () => table.prefs.both,
+      draw() {
+        if (expanded !== desk.open) {
+          expanded = desk.open
+          self.postMessage({ type: 'expanded', value: expanded })
+          if (app) publish()
+        }
+        app?.invalidate()
+      },
+      sync(previous) {
+        app?.sync(previous, true)
+        publish()
+      },
+      command: (key) => app?.invoke(key),
+      mode: (next, seek) => {
+        void changeMode(next, seek).catch(reportError)
+      },
+      playFromHere(board) {
+        if (local.history.length) table.save(local)
+        local.reset()
+        local.mode = '2P'
+        local.pos = board.pos
+        local.history = board.history
+        local.flip = board.flip
+        local.cursor = board.cursor
+        if (online) void changeMode('otb').catch(reportError)
+        else {
+          app?.sync(local.history.at(-1), true)
+          publish()
+        }
+      },
+      post: (event) => self.postMessage(event),
     },
-    sync(previous) { app?.sync(previous, true); publish() },
-    command: key => app?.invoke(key),
-    mode: (next, seek) => { void changeMode(next, seek).catch(reportError) },
-    post: event => self.postMessage(event),
-  }, audio)
-  if (saved.desk) desk.toggle(true)
+    audio
+  )
+  desk.state.commentary = saved.commentary
+  if (saved.desk && !link) desk.toggle(true)
   showBoard()
   if (online) connect()
+  if (link?.kind === 'finish') desk.openPuzzle(link.game)
+  if (hash && !link) self.postMessage({ type: 'link-error' })
   self.postMessage({ type: 'ready' })
 }

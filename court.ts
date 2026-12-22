@@ -1,4 +1,4 @@
-import { Surface, K, P, MID, LIGHT, TWILL } from './ink.ts'
+import { Surface, K, P, LIGHT, TWILL } from './ink.ts'
 import { W, H, project } from './projection.ts'
 
 // A narrow plinth below courses of dressed stone. The light pavements
@@ -6,19 +6,9 @@ import { W, H, project } from './projection.ts'
 function wall(s: Surface) {
   const W = s.width
   s.bits.fill(P)
-  for (let j = 0; j < 5; j++) {
-    const y = 26 + j * 10
-    s.rect(0, y, W, 1)
-    s.rect(0, y + 1, W, 1, MID)
-    s.rect(0, y + 2, W, 2, LIGHT)
-    for (let x = 40 + (j % 2) * 70; x < W; x += 140) s.line(LIGHT, x, y + 3, x, y + 9)
-  }
-  for (const y of [74, 80]) {
-    s.rect(0, y, W, 1)
-    s.rect(0, y + 2, W, 3, LIGHT)
-    s.rect(0, y + 5, W, 1, MID)
-    s.rect(0, y + 6, W, 1)
-  }
+  for (let y = 28; y < 79; y += 13) s.rect(0, y, W, 1, K)
+  s.rect(0, 80, W, 1, K)
+  s.rect(0, 83, W, 1, K)
 }
 
 function floor(s: Surface, u: number, v: number, span: number, c: number) {

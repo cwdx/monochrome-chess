@@ -20,9 +20,9 @@ function bezel(s: Surface, x: number, y: number, w: number, h: number, thickness
 }
 
 export function button(s: Surface, x: number, y: number, w: number, title: string, primary = false, pressed = false) {
-  if (primary) bezel(s, x-4, y-4, w+8, 30, 2)
-  bezel(s, x, y, w, 22, 1, pressed ? K : P)
-  label(s, x + ((w - width(title)) >> 1), y + 6, title, pressed ? P : K)
+  if (primary) bezel(s, x-4, y-4, w+8, 28, 3)
+  bezel(s, x, y, w, 20, 1, pressed ? K : P)
+  label(s, x + ((w - width(title)) >> 1), y + 5, title, pressed ? P : K)
 }
 
 export function checkbox(s: Surface, x: number, y: number, title: string, checked: boolean) {
@@ -34,13 +34,13 @@ export function checkbox(s: Surface, x: number, y: number, title: string, checke
   label(s, x+17, y+1, title)
 }
 
-export function titleBar(s: Surface, x: number, y: number, w: number, title: string, close = false) {
+export function titleBar(s: Surface, x: number, y: number, w: number, title: string, close = false, active = true) {
   box(s, x, y, w, 22, false)
-  for (let i = 0; i < 6; i++) s.rect(x+4, y+5+2*i, w-8, 1)
+  if (active) for (let i = 0; i < 6; i++) s.rect(x+4, y+5+2*i, w-8, 1)
   const start = x + ((w-width(title)) >> 1)
   s.rect(start-6, y+3, width(title)+12, 16, P)
   label(s, start, y+6, title)
-  if (close) {
+  if (close && active) {
     s.rect(x+6, y+3, 18, 16, P)
     box(s, x+9, y+5, 12, 12, false)
   }

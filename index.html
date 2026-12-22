@@ -5,7 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#000000" />
     <link rel="icon" href="/crest.svg" />
-    <title>Rook &amp; Crown</title>
+    <title>ChessDuel 64 · A bit medieval.</title>
+    <meta name="description" content="A bit medieval. Play one-bit chess with The Vizier, a friend or a live blitz opponent." />
+    <meta property="og:title" content="ChessDuel 64" />
+    <meta property="og:description" content="A bit medieval. 64 squares. No grey areas." />
+    <meta property="og:image" content="https://monochrome-chess.vercel.app/chessduel.png" />
+    <meta name="twitter:card" content="summary_large_image" />
     <style>
       body {
         margin: 0;
@@ -24,6 +29,19 @@
         clip-path: inset(50%);
       }
       #eve-input { font-size: 16px; }
+      dialog {
+        width: min(75vw, 25rem);
+        background: white;
+        color: black;
+        border: 4px double black;
+        outline: 1px solid white;
+        box-shadow: 3px 3px black;
+        font: bold 15px Chicago, Geneva, sans-serif;
+      }
+      dialog input { width: 100%; box-sizing: border-box; margin: 1em 0; padding: 5px; font: 16px monospace; border: 1px solid black; }
+      dialog button { float: right; padding: 4px 14px; margin-left: 12px; border: 1px solid black; border-radius: 6px; background: white; color: black; font: inherit; }
+      dialog button:active { background: black; color: white; }
+      dialog button[value=ok] { outline: 2px solid black; outline-offset: 2px; }
       main {
         position: fixed;
         inset: 0;
@@ -34,7 +52,7 @@
         user-select: none;
       }
       main:has(#terminal):not(:has(.term-image))::before {
-        content: 'Opening Rook & Crown…';
+        content: 'Opening ChessDuel 64…';
         position: absolute;
         top: 50%;
         left: 50%;
@@ -88,10 +106,10 @@
   <body>
     <output id="live-status" aria-live="polite"></output>
     <div id="eve-access">
-      <button id="eve-toggle" aria-keyshortcuts="/" aria-expanded="false">Chess Desk</button>
-      <section hidden aria-label="Chess Desk">
+      <button id="eve-toggle" aria-keyshortcuts="/" aria-expanded="false">The Vizier</button>
+      <section hidden aria-label="The Vizier">
         <output aria-live="polite"></output>
-        <input id="eve-input" maxlength="400" aria-label="Move or ask Chess Desk" enterkeyhint="send" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <input id="eve-input" maxlength="400" aria-label="Move or ask The Vizier" enterkeyhint="send" autocomplete="off" autocapitalize="off" spellcheck="false" />
         <div id="eve-actions"></div>
         <button data-command="mic">One voice command</button>
         <button data-command="listen">Continuous listening</button>
@@ -99,10 +117,17 @@
         <button data-command="speech">Toggle spoken replies</button>
       </section>
     </div>
+    <dialog id="transfer" aria-labelledby="transfer-title">
+      <form method="dialog">
+        <label for="transfer-text" id="transfer-title"></label>
+        <input type="text" id="transfer-text" autocomplete="off" />
+        <button value="ok">Save</button><button value="cancel">Cancel</button>
+      </form>
+    </dialog>
     <main>
       <div
         id="terminal"
-        aria-label="Rook &amp; Crown. Use the arrow keys and Enter to move. Press / for Chess Desk or G to open Live Blitz. Press 2 or 3 to change boards."
+        aria-label="ChessDuel 64. Use the arrow keys and Enter to move. Press / for The Vizier or G to open Live Blitz. Press 2 or 3 to change boards."
       ></div>
     </main>
     <script type="module" src="/web.ts"></script>

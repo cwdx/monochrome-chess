@@ -63,7 +63,7 @@ function sky(s: Surface, night: boolean, roll: (n: number) => number) {
     }
 }
 
-function tower(s: Surface, x: number, y: number, r: number, roof: number, flag?: number) {
+export function tower(s: Surface, x: number, y: number, r: number, roof: number, flag?: number) {
   const a = x - r,
     b = x + r
   s.rect(a, y, 2 * r + 1, 287 - y, K)
@@ -132,7 +132,7 @@ function tower(s: Surface, x: number, y: number, r: number, roof: number, flag?:
   }
 }
 
-function fir(s: Surface, x: number, y: number, h: number, roll: (n: number) => number) {
+export function fir(s: Surface, x: number, y: number, h: number, roll: (n: number) => number) {
   s.rect(x - 1, y - h, 2, h + 1)
   for (let j = 2; j < h - 2; j++) {
     const w = Math.round((1 + j / 5) * (0.55 + roll(7) / 10))

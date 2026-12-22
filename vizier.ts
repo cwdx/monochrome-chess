@@ -1,0 +1,53 @@
+import { makeSquare } from 'chessops/util'
+import { Game } from './game.ts'
+import { FicsGame } from './fics-game.ts'
+
+export function appointment(g: Game) {
+  // An optional aside in About. Never interrupt a result with it.
+  return g.mode === 'CPU' && g.depth > 1 && g.history.length <= 8 && g.pos.isCheckmate() && g.pos.turn !== g.cpuSide
+}
+
+export function remark(g: Game) {
+  const last = g.history.at(-1)
+  if (!last || g.mode === 'FICS' || g.result()) return
+  const { pos, move, san } = last
+  if (move.promotion === 'queen') return 'A PEASANT IS NOW A QUEEN!'
+  if (move.promotion) return 'A PROMOTION!  The pay is unchanged.'
+  if (pos.board.get(move.to)?.role === 'queen') return 'THE QUEEN!  Clear her diary.'
+  if (san.startsWith('O-O')) return 'Hiding. Very wise. We shall call it castling.'
+  if (san.endsWith('+') && g.history.length % 3 === 0 && (g.mode !== 'CPU' || pos.turn === g.cpuSide))
+    return 'Check, sire. A change of address?'
+}
+
+export function verdict(g: Game) {
+  if (g.pos.isStalemate()) return 'NOBODY WINS!  How very diplomatic.'
+  if (g.mode === 'CPU' && g.pos.isCheckmate())
+    return g.pos.turn === g.cpuSide
+      ? 'LONG LIVE THE KING!  I had another speech.'
+      : 'THE KING IS DEAD!  Is this throne taken?'
+  if (g.result()?.detail === 'Checkmate') return 'Long live the king. Briefly.'
+  return ''
+}
+
+export function describe(g: Game) {
+  const last = g.history.at(-1)?.san
+  const turn = g.pos.turn === 'white' ? 'White' : 'Black'
+  const lines = []
+  if (last) lines.push('Last move ' + last + '.')
+  const result = g.result()
+  if (result) return result.title + '. ' + result.detail
+  const message = g.status()
+  if (g instanceof FicsGame) lines.push(g.premove ? 'Premove queued. Escape to cancel.' : (message ?? 'Your move.'))
+  else lines.push(turn + (g.pos.isCheck() ? ' in check.' : ' to move.'))
+  if (g.promotion) lines.push('Promote. Q queen, R rook, B bishop, N knight. Escape cancels.')
+  else {
+    const sq = g.selected ?? g.cursor
+    const piece = g.pos.board.get(sq)
+    lines.push(makeSquare(g.cursor) + '.', piece ? piece.color + ' ' + piece.role : 'Empty')
+    if (g.selected !== undefined)
+      lines.push(
+        'on ' + makeSquare(sq) + ' selected. Destinations ' + (g.destinations(sq).map(makeSquare).join(', ') || 'none')
+      )
+  }
+  return lines.join(' ')
+}

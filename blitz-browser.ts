@@ -1,19 +1,28 @@
 // Exercise the real Vite → Ghostty → TUI flow with an isolated FICS wire.
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { Chess } from 'chessops/chess'
 import { makeFen, parseFen } from 'chessops/fen'
 import { parseUci, parseSquare } from 'chessops/util'
-import { center, flatCenter, W, H } from './projection.ts'
+import { center, flatCenter } from './projection.ts'
+import { arrange } from './layout.ts'
+import { defaults, preferenceCookie } from './preferences.ts'
 
-const server = process.env.BASE_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 5196 } })
+// The fixture serves the existing build. It has no need for a live Eve backend.
+const server = process.env.BASE_URL ? null : await preview({ configFile: false, preview: { host: '127.0.0.1', port: 5196 } })
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ['--no-sandbox'] })
 try {
+  const baseURL = process.env.BASE_URL ?? server!.resolvedUrls!.local[0]
+  await mkdir('shots', { recursive: true })
+  await checkLocalPlay(baseURL)
+  const viewport = { width: 390, height: 844 }
+  const flat = arrange(viewport, true, false)
+  const court = arrange(viewport, false, false)
   const page = await browser.newPage({
-    baseURL: process.env.BASE_URL ?? server!.resolvedUrls!.local[0],
-    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true,
+    baseURL,
+    viewport, deviceScaleFactor: 2, hasTouch: true,
   })
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -25,17 +34,19 @@ try {
     const [board, turn, , , half, full] = makeFen(position.toSetup()).split(' ')
     return '\n<12> ' + board.replace(/\d/g, n => '-'.repeat(+n)).replaceAll('/', ' ') +
       ' ' + turn.toUpperCase() + ' -1 0 0 0 0 ' + half + ' 42 GuestABCD Rival ' +
-      (turn === 'w' ? 1 : -1) + ' 180 2 39 39 138 72 ' + full + ' none (0:00) ' + san + ' 0 1\nfics% '
+      (turn === 'w' ? 1 : -1) + ' 120 1 39 39 118 72 ' + full + ' none (0:00) ' + san + ' 0 1\nfics% '
   }
   // Dedicated workers aren't covered by Playwright's page WebSocket routes.
   // Substitute just the socket at worker load; both protocol and UI run unchanged.
-  await page.addInitScript(() => {
+  await page.addInitScript(cookie => {
+    // Also skip the title on reload so the test can target board controls directly.
+    if (!document.cookie.includes('rook-crown=')) document.cookie = cookie
     const channel = new BroadcastChannel('fics-fixture')
     Object.assign(window, { fixture: channel })
     channel.onmessage = ({ data }) => {
       void (window as unknown as { fromWorker: (msg: number[]) => Promise<void> }).fromWorker(data)
     }
-  })
+  }, preferenceCookie({ ...defaults, intro: false }))
   await page.route('**/assets/worker-*.js', async (route) => {
     const upstream = await route.fetch()
     const socket = `
@@ -68,6 +79,7 @@ try {
       if (command === 'guest') push('Press return to enter the server as "GuestABCD":')
       if (command === '') push('\nStarting FICS session\nfics% ')
       if (command === 'set seek 1') push('\n<sc>\n<s> 7 w=Rival ti=00 rt=0 t=2 i=1 r=u tp=lightning\nfics% ')
+      if (command === 'play 7') push('\nBad index given; no such ad.\nfics% ')
       if (command === 'refresh') push(frame('none'))
       if (command === 'seek 2 1 unrated formula') {
         position = startPosition()
@@ -83,7 +95,6 @@ try {
         push('\n{Game 42 (GuestABCD vs. Rival) Rival resigns} 1-0\nfics% ')
       }
   })
-  await mkdir('shots', { recursive: true })
   const visual = async (name: string) => page.screenshot({ path: 'shots/' + name + '.png' })
   const wait = async (predicate: () => Promise<boolean> | boolean, description: string) => {
     for (let i = 0; i < 120; i++) {
@@ -92,24 +103,24 @@ try {
     }
     assert.fail(description + ': ' + wire.join(', '))
   }
-  const status = () => page.locator('#live-status').textContent()
+  const announces = async (text: string) => (await page.locator('#live-status').textContent())?.includes(text) ?? false
   const tap = async (x: number, y: number) => {
-    const host = await page.locator('#terminal').boundingBox()
+    const host = await page.locator('main').boundingBox()
     assert.ok(host)
-    await page.touchscreen.tap(host.x + host.width * x / W, host.y + host.height * y / H)
+    await page.touchscreen.tap(host.x + host.width * x / flat.width, host.y + host.height * y / flat.height)
     await page.waitForTimeout(130)
   }
   const square = async (name: string) => {
-    const { x, y } = flatCenter(parseSquare(name)!)
+    const { x, y } = flatCenter(parseSquare(name)!, flat.board.width)
     await tap(x, y)
   }
   const cdp = await page.context().newCDPSession(page)
   const touchDrag = async (from: string, to: string, during?: () => Promise<void>) => {
-    const rect = await page.locator('#terminal').boundingBox()
+    const rect = await page.locator('main').boundingBox()
     assert.ok(rect)
     const point = (square: string) => {
-      const { x, y } = flatCenter(parseSquare(square)!)
-      return { x: rect.x + rect.width * x / W, y: rect.y + rect.height * y / H }
+      const { x, y } = flatCenter(parseSquare(square)!, flat.board.width)
+      return { x: rect.x + rect.width * x / flat.width, y: rect.y + rect.height * y / flat.height }
     }
     const a = point(from), b = point(to)
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [a] })
@@ -129,42 +140,49 @@ try {
   await page.goto('/?view=2d')
   await page.locator('canvas.term-image').waitFor()
   assert.equal(await page.locator('nav').count(), 0)
-  await tap(170, 10)  // Play
-  await tap(213, 31) // Live Blitz…
-  await wait(async () => (await status()) === 'Connected as a guest', 'Touch opens in-TUI guest lobby')
+  await tap(50, 10) // Game
+  await tap(84, 90) // Live Blitz…
+  await wait(() => announces('Connected as a guest'), 'Touch opens in-TUI guest lobby')
   assert.equal(await cookieHas('control', '3+2'), true)
-  await tap(197, 193) // 2+1
+  await tap(88, 173) // 2+1
   await wait(async () => !!await cookieHas('control', '2+1'), 'Clock selection persisted')
   await visual('blitz-lobby')
-  await tap(383, 286) // Find opponent
+  await tap(122, 256) // Open Games
+  await page.keyboard.press('ArrowDown')
+  await visual('blitz-offers')
+  await page.keyboard.press('Enter')
+  await wait(() => announces('That game was taken.'), 'A stale ad returns to Open Games')
+  assert.equal(wire.filter(cmd => cmd === 'play 7').length, 1)
+  await tap(105, 346) // Post Offer…
+  await tap(294, 326) // Find opponent
   await wait(() => wire.includes('seek 2 1 unrated formula'), 'Expected exact seek')
-  await wait(async () => (await status()) === 'Your move', 'Match opened board')
+  await wait(() => announces('Your move'), 'Match opened board')
   await touchDrag('e2', 'e4')
-  await wait(async () => (await status()) === 'Opponent to move', 'Waiting for opponent after acknowledged e4')
+  await wait(() => announces('Opponent to move'), 'Waiting for opponent after acknowledged e4')
   await touchDrag('a7', 'b8', async () => { await visual('blitz-drag-capture') })
   await visual('blitz-promotion')
-  await tap(427, 205) // Knight card
+  await tap(333, 214) // Knight card
   assert.ok(!wire.includes('a7b8=N'), 'Promotion must remain queued until the turn changes')
-  assert.equal(await status(), 'Premove queued. Escape to cancel.')
+  assert.ok(await announces('Premove queued. Escape to cancel.'))
   await visual('blitz-premove')
   position.play(parseUci('f5f4')!)
   push(frame('f4'))
   await wait(() => wire.includes('a7b8=N'), 'Premove underpromotion fired')
-  await wait(async () => (await status()) === 'You won', 'Server result surfaced')
+  await wait(() => announces('You won'), 'Server result surfaced')
   await page.waitForTimeout(300)
   await visual('blitz-result')
-  await tap(232, 248) // Review board
+  await page.keyboard.press('g') // Lobby
   await page.reload()
-  await wait(async () => (await status()) === 'Connected as a guest', 'Live Blitz mode restored')
+  await wait(() => announces('Connected as a guest'), 'Live Blitz mode restored')
   assert.ok(await cookieHas('control', '2+1'))
   assert.equal(wire.filter((command) => command.startsWith('seek ')).length, 1)
 
   const seekCount = () => wire.filter((command) => command.startsWith('seek ')).length
-  const guestCount = () => wire.filter((command) => command === 'guest').length
+  const guestCount = () => wire.filter((command) => command === 'set seek 1').length
   const saved = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('rook-crown-board-v1') || 'null'))
-  await tap(383, 286)
+  await tap(294, 326)
   await wait(() => seekCount() === 2, 'Search after refresh still needs a click')
-  await wait(async () => (await status()) === 'Your move', 'Second match opened')
+  await wait(() => announces('Your move'), 'Second match opened')
   await square('e2')
   await square('e4')
   await wait(async () => (await saved())?.live?.board.moves.includes('e2e4'), 'Confirmed move saved')
@@ -174,30 +192,35 @@ try {
   const countBeforeDrop = guestCount()
   push('@fixture-close')
   await wait(() => guestCount() === countBeforeDrop + 1, 'New guest session opens automatically')
-  await wait(async () => (await status()) === 'Connected as a guest', 'Reconnection complete')
+  await wait(() => announces('Game interrupted'), 'Reconnected in review only')
   assert.equal(seekCount(), 2, 'Reconnection never automatically queues another game')
   assert.ok((await saved()).live.board.moves.includes('e2e4'))
   await visual('blitz-interrupted')
-  await tap(388, 255) // Back to lobby from the interrupted position
-  await tap(383, 286) // Start another match
+  await tap(294, 302) // Back to lobby from the interrupted position
+  await tap(294, 326) // Start another match
   await wait(() => seekCount() === 3, 'Third match opened')
-  await wait(async () => (await status()) === 'Your move', 'Third match is playable')
+  await wait(() => announces('Your move'), 'Third match is playable')
   await square('e2')
   await square('e4')
   await wait(async () => (await saved())?.live?.board.moves.includes('e2e4'), 'Third match checkpoint saved')
   await square('a7')
   await square('b8')
-  await tap(427, 205)
-  assert.equal(await status(), 'Premove queued. Escape to cancel.')
+  await tap(333, 214)
+  assert.ok(await announces('Premove queued. Escape to cancel.'))
+  const beforeRefresh = guestCount()
   page.once('dialog', (dialog) => { void dialog.accept() })
   await page.reload()
-  await wait(async () => (await status()) === 'Connected as a guest', 'Page refresh reconnects and restores review')
+  await wait(() => guestCount() === beforeRefresh + 1 && announces('Game interrupted'), 'Page refresh reconnects and restores review')
   assert.equal(seekCount(), 3)
   assert.equal(wire.filter((command) => command === 'a7b8=N').length, 1, 'Unconfirmed premove was not replayed')
   assert.ok((await saved()).live.board.moves.includes('e2e4'))
-  await tap(388, 255)
-  await tap(229, 286) // Over the Board
+  await tap(294, 302)
+  await tap(126, 326) // Over the Board
   await wait(async () => !!await cookieHas('mode', 'otb'), 'Return to OTB')
+  await page.keyboard.press('/')
+  await wait(async () => !!await cookieHas('desk', true), 'Leaving the lobby releases the command key')
+  await page.keyboard.press('Escape')
+  await wait(async () => !!await cookieHas('desk', false), 'Return to board input')
   await square('e2')
   await square('e4')
   await wait(async () => (await saved())?.local?.moves.includes('e2e4'), 'Local game autosaved')
@@ -208,20 +231,143 @@ try {
   await wait(async () => (await saved())?.local?.moves.join(',') === 'e2e4,e7e5', 'Local play and legal history resume after refresh')
   await page.keyboard.press('3')
   await wait(async () => !!await cookieHas('flat', false), 'Switch to perspective')
-  const rect = await page.locator('#terminal').boundingBox()
+  const rect = await page.locator('main').boundingBox()
   assert.ok(rect)
   const e2d4 = (square: 'd2' | 'd4') => {
-    const { x, y } = center(parseSquare(square))
-    return [rect.x + rect.width * x / W, rect.y + rect.height * y / H] as const
+    const { x, y } = center(parseSquare(square), court.board)
+    return [rect.x + rect.width * x / court.width, rect.y + rect.height * y / court.height] as const
   }
   await page.mouse.move(...e2d4('d2'))
   await page.mouse.down()
   await page.mouse.move(...e2d4('d4'), { steps: 8 })
   await page.mouse.up()
   await wait(async () => (await saved())?.local?.moves.join(',') === 'e2e4,e7e5,d2d4', 'Perspective mouse drag')
+  await page.goto('/?view=2d#challenge=GuestEFGH,3+2')
+  await page.locator('canvas.term-image').waitFor()
+  await wait(() => announces('Connected as a guest'), 'Guest link opens the invitation')
+  assert.equal(new URL(page.url()).hash, '', 'A challenge URL is consumed once')
+  assert.equal(wire.filter(cmd => cmd.startsWith('match ')).length, 0, 'Links require explicit confirmation')
+  await tap(294, 266) // Challenge
+  await wait(() => wire.includes('match GuestEFGH 3 2 unrated'), 'Confirmed guest challenge')
+  await page.keyboard.press('Escape')
+  await wait(() => wire.includes('withdraw t match'), 'Pending challenge is cancellable')
   assert.deepEqual(errors, [])
   console.log('Phone touch: drag-to-move, drag-to-capture promotion, automatic reconnect, and OTB refresh')
 } finally {
   await browser.close()
   await server?.httpServer.close()
+}
+
+// An isolated context uses the shipping title, audio defaults and storage.
+// No injected FICS transport, deep link, session or preferences on first load.
+async function checkLocalPlay(baseURL: string) {
+  const viewport = {width:640,height:432}
+  const context = await browser.newContext({baseURL, viewport, reducedMotion:'no-preference'})
+  const page = await context.newPage()
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  page.setDefaultTimeout(6000)
+  const status = (expected: string) => page.waitForFunction(
+    text => document.querySelector('#live-status')?.textContent?.includes(text), expected)
+  const click = async (x: number, y: number) => {
+    await page.mouse.click(x,y)
+    // The next pointer event can target controls built on the following frame.
+    await page.waitForTimeout(80)
+  }
+  const resetSession = async () => {
+    await page.evaluate(() => sessionStorage.clear())
+    await page.reload()
+    await page.locator('canvas.term-image').waitFor()
+  }
+  const preferences = () => page.evaluate(() => {
+    const encoded = document.cookie.split('; ').find(c => c.startsWith('rook-crown='))
+    return JSON.parse(decodeURIComponent(encoded!.slice(11)))
+  })
+  const expectQuiet = async () => {
+    const prefs = await preferences()
+    for (const key of ['intro','music','motion','commentary','battle','ticks']) assert.equal(prefs[key], false, key)
+    assert.equal((await page.context().cookies()).find(c => c.name === 'rook-audio')?.value, '00')
+  }
+  try {
+    await page.goto('/')
+    await page.locator('canvas.term-image').waitFor()
+    await status('Press any key to start or Escape to skip')
+    const title = await page.screenshot({path:'shots/first-launch.png'})
+    await page.keyboard.press('Escape')
+    await status('White to move')
+    assert.equal((await preferences()).intro,true, 'Escape skips just this visit')
+    let board = await page.screenshot()
+    for (let i = 0; i < 12 && board.equals(title); i++) board = await page.screenshot()
+    assert.ok(!board.equals(title), 'The first Escape opens the board')
+
+    await resetSession()
+    await status('Press any key to start or Escape to skip')
+    await page.keyboard.press('Space')
+    await status('Press any key to skip the introduction')
+    await page.keyboard.press('Escape')
+    await status('White to move')
+
+    await click(16,9)   // Crown
+    await click(74,49)  // Preferences
+    await click(345,232) // Turn spoken replies on before testing Quiet mode.
+    await page.waitForFunction(() => document.cookie.includes('rook-audio=11'))
+    await click(399,301) // Quiet mode
+    await page.waitForFunction(() => document.cookie.includes('rook-audio=00'))
+    await expectQuiet()
+    await page.screenshot({path:'shots/quiet-preferences.png'})
+    await click(403,342) // Done
+    await resetSession()
+    await status('White to move')
+    await expectQuiet()
+    await page.keyboard.press('2')
+    await page.waitForFunction(() => document.cookie.includes('%22flat%22%3Atrue'))
+
+    // A short local game gives us an actual finish to archive and share.
+    for (const square of ['f2','f3','e7','e5','g2','g4','d8','h4']) {
+      const {x,y} = flatCenter(parseSquare(square)!,viewport.width)
+      await click(x,y)
+    }
+    await status('Black wins. Checkmate')
+    const library = () => page.evaluate(() => JSON.parse(localStorage.getItem('chessduel64-library-v1') || '[]'))
+    assert.deepEqual((await library())[0].board.moves,['f2f3','e7e5','g2g4','d8h4'])
+    await click(232,263) // Share Finish
+    await page.locator('#transfer').waitFor()
+    const link = await page.locator('#transfer-text').inputValue()
+    assert.equal(new URL(link).origin, new URL(baseURL).origin)
+    assert.ok(new URL(link).hash.startsWith('#finish='))
+    await page.getByRole('button',{name:'Cancel'}).click()
+    await click(47,9)    // File
+    await click(82,29)   // Game Library
+    await click(321,219) // Star
+    assert.equal((await library())[0].star,true)
+
+    const [download] = await Promise.all([page.waitForEvent('download'), click(428,253)])
+    assert.equal(download.suggestedFilename(),'ChessDuel-64.pgn')
+    const pgn = await readFile(await download.path(),'utf8')
+    assert.match(pgn,/1\. f3 e5 2\. g4 Qh4# 0-1/)
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'), click(235,332)])
+    await picker.setFiles({
+      name:'opening.pgn', mimeType:'application/x-chess-pgn',
+      buffer:Buffer.from('[White "Postman"]\n[Black "King"]\n\n1. e4 e5 2. Nf3 *'),
+    })
+    await status('Last move Nf3')
+    const entries = await library()
+    assert.deepEqual(entries[0].board.moves,['e2e4','e7e5','g1f3'])
+    assert.equal(entries[1].star,true)
+    const puzzle = await context.newPage()
+    puzzle.on('pageerror',e => errors.push(e.message))
+    await puzzle.goto(link)
+    await puzzle.locator('canvas.term-image').waitFor()
+    await puzzle.locator('#eve-access output').filter({hasText:'Puzzle'}).waitFor({state:'attached',timeout:6000})
+    assert.equal(new URL(puzzle.url()).hash,'', 'The puzzle link is consumed once')
+    assert.equal(await puzzle.locator('#eve-toggle').getAttribute('aria-expanded'),'true')
+    assert.deepEqual(errors,[])
+    console.log('Title skip, persistent quiet mode, library, PGN and shared finish')
+  } catch (error) {
+    await page.screenshot({path:'shots/local-failure.png'})
+    console.error('Local play',await page.locator('#live-status').textContent(),errors)
+    throw error
+  } finally {
+    await context.close()
+  }
 }

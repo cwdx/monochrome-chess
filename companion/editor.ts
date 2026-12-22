@@ -1,4 +1,4 @@
-import { width } from '../font.ts'
+import { monoWidth } from '../font.ts'
 
 export const glyphs = (s: string) => s.normalize('NFKD').replace(/\p{Mark}/gu, '').replace(/\.\.\./g, '…')
   .replace(/[‐‑−]/g, '-').replace(/→/g, ' to ').replace(/[•⋅]/g, '·').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ')
@@ -14,7 +14,7 @@ export function editorLine(draft: string, cursor: number, right: number) {
     const text = glyphs(c)
     const item = { text, index, advance }
     index += c.length
-    advance += text ? width(text) + 1 : 0
+    advance += text ? monoWidth(text) : 0
     return item
   })
   chars.push({text:'', index, advance})
@@ -24,7 +24,7 @@ export function editorLine(draft: string, cursor: number, right: number) {
   for (const c of chars) {
     const at = x + c.advance - offset
     if (at < x) continue
-    if (at + width(c.text) > right - 5) break
+    if (at + monoWidth(c.text) > right - 5) break
     visible.push({text:c.text, x:at, index:c.index})
   }
   return {

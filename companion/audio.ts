@@ -13,6 +13,7 @@ export class GameAudio {
     if (!window.AudioContext) return
     this.context ??= new AudioContext()
     if (this.context.state === 'suspended') void this.context.resume()
+    return this.context
   }
 
   configure({sounds, speech}: AudioSettings) {
