@@ -28,7 +28,7 @@ Tap a piece and its destination, drag it, or use the arrow keys and Return. Prom
 | **G**, **R** | Live Blitz lobby, resign confirmation |
 | **Esc**, **Q** | Cancel, quit the native app |
 
-Open **Edit → Preferences**, or use the crown menu on a small screen. Switch the title, music, sound effects, clock ticks, motion, battles, commentary and spoken replies on or off independently. **Quiet mode** turns them all off. **Replay intro** gives the pawn another entrance.
+Open **Edit → Preferences**, or use the crown menu on a small screen. Compact menus put files under the crown and notes and undo under **Move**. The small square shows whose turn it is. Switch the title, music, sound effects, clock ticks, motion, battles, commentary and spoken replies on or off independently. **Quiet mode** turns them all off. **Replay intro** gives the pawn another entrance.
 
 ## The Vizier
 

@@ -48,6 +48,12 @@ export function titleBar(s: Surface, x: number, y: number, w: number, title: str
   }
 }
 
+export function sheetFrame(s: Surface, x: number, y: number, w: number, h: number, title: string) {
+  box(s, x, y, w, h)
+  box(s, x + 3, y + 3, w - 6, h - 6, false)
+  titleBar(s, x + 3, y + 3, w - 6, title, true)
+}
+
 // Visible ink stays small. Extend a hit only into empty surrounding space
 // and let the nearest control win if two expanded targets would overlap.
 export function hitControl<T extends { x: number; y: number; w: number; h: number }>(

@@ -85,9 +85,9 @@ export function logical(area: Extent, scale: number) {
 export function paired(view: Extent, open: boolean): Layout {
   const aspect = view.width / Math.max(1, view.height)
   const across = aspect >= 1.05
-  const sidebar = open && aspect >= 2.1 ? 300 : 0
-  const largeControls = across ? view.width < 1024 && aspect <= (open ? 1.4 : 2.05) : view.width < 600
+  const largeControls = view.width < (across ? 1024 : 600)
   const scale = largeControls ? 2 : 1
+  const sidebar = open && aspect >= 2.1 ? 300 * scale : 0
   const below = open && !sidebar ? (scale === 2 ? 2 * minDeskHeight : 214) : 0
   const trim = H - framedWidth
   // When side by side, solve for the common height at which a square

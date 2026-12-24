@@ -1,4 +1,4 @@
-import { box, button, checkbox, hitControl, titleBar } from './mac.ts'
+import { box, button, checkbox, hitControl, sheetFrame } from './mac.ts'
 import { label, mono, width, prose, textWidth } from './font.ts'
 import { Surface, K, P } from './ink.ts'
 import { W } from './projection.ts'
@@ -10,7 +10,6 @@ import { OpenGames } from './open-games.ts'
 import { canChangeAccount, Table } from './table.ts'
 import { courtTitles, verdict } from './vizier.ts'
 import { isLive } from './companion/commands.ts'
-import { makeSquare } from 'chessops/util'
 
 type Item = [title: string, key: string, checked?: boolean, disabled?: boolean]
 type Menu = { title: string; x: number; items: Item[] }
@@ -135,7 +134,6 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['Open PGN…', 'import', false, locked],
     ['Export PGN…', 'export', false, locked],
     ['Share Finish…', 'share', false, locked || !source.pos.isCheckmate()],
-    ['Replay Intro', 'intro', false, locked],
   ]
   const edit: Item[] = [
     ['Undo Move', 'u', false, !!f || study || !source.history.length],
@@ -159,20 +157,18 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['Game Information', 'info', p.info],
     ['Move Record', 'h', p.record],
     ['The Vizier', 'desk', p.desk],
-    ['Both Boards', 'both', p.both, false],
   ]
   const play: Item[] = [
     [f ? 'Over the Board' : 'New Game…', f ? 'local' : 'n'],
     ['Two Players', 'two', g.mode === '2P', !!f],
     ['Play The Vizier…', 'player', g.mode === 'CPU', !!f],
-    ...network.slice(0, 2),
+    network[0],
     ['Daily Puzzle', 'daily', false, locked],
     ['Practice…', 'practice', false, locked],
     ['Clock ' + (g.timeControl ?? 'Off') + '…', 'clock', false, !!f || study || !!g.history.length],
   ]
   const move: Item[] = [
-    edit[0],
-    ['Move Record', 'h'],
+    win[1],
     ['Review Game', 'review', study, locked],
     ['Play from Here', 'play-from-here', false, locked || !study],
     ['Replay Finish', 'replay', false, locked || !source.history.length],
@@ -185,10 +181,7 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['3D Court', '3', !g.flat],
     ['Both Boards', 'both', p.both],
     ['Flip Board', 'f', g.flip],
-    ['Show Last Move', 'markers', p.markers],
-    ['3D Battles', 'b', g.battle],
     ['Battle Gallery', 'gallery', false, locked],
-    ['Preferences…', 'prefs'],
   ]
   const built: Menu[] = []
   const live = playing || watching || !!g.timeControl
@@ -198,6 +191,8 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
   const smallNet = live && room - 48 < tightHeadings
   let x = 4
   const add = (title: string, items: Item[]) => {
+    if (compact || table.touch) items = items.filter((item) => !item[3])
+    if (!items.length) return
     built.push({ title, items, x })
     x += title ? width(title) + (tight ? 11 : compact ? 13 : 17) : tight ? 25 : 31
   }
@@ -206,28 +201,24 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['Preferences…', 'prefs'],
     [table.native ? 'Play on the Web' : 'Install in Terminal…', 'platform'],
     ['System Reset…', 'reset', false, !table.canReset(g)],
-    ...(compact ? [...file, ...edit.slice(0, 2)] : []),
+    ...(compact ? file : []),
   ])
-  if (!compact) {
+  if (compact) move.unshift(...edit.slice(0, 2))
+  else {
     add('File', file)
     add('Edit', edit)
   }
   if (smallNet) {
-    // The compact Game menu keeps every available live action, including
-    // Stop Watching. Omit disabled commands so the last row stays on screen.
-    const extra = network.slice(2).filter(([, key]) => key !== 'local')
-    add(
-      'Game',
-      [...play, ...move.slice(1), ...extra].filter((item) => !item[3])
-    )
-  } else {
-    add('Game', play)
-    add('Move', move)
+    // Keep Move separate even beside the clocks on a folded phone.
+    if (!f) play.splice(1, 3, ['Choose Opponent…', 'opponent'])
+    play.push(...network.slice(1).filter(([, key]) => key !== 'local'))
   }
+  add('Game', play)
+  add('Move', move)
+  if (tight) board.push(win[0])
   add('Board', board)
   if (!smallNet) add(tight ? 'Net' : 'Network', network)
   if (!tight) add('Window', win)
-  else board.push(...win.slice(0, 3))
   return { built, end: x, compact, inset: tight ? 5 : compact ? 6 : 8 }
 }
 
@@ -421,7 +412,12 @@ export class MenuBar {
     const w = (this.width = s.width),
       h = s.height
     const f = g instanceof FicsGame ? g : undefined
+    const opened = this.headings?.built[this.open]?.title
     const { built, end, inset } = (this.headings = menus(g, w, this.table, !!desk?.study, source))
+    if (opened !== undefined && built[this.open]?.title !== opened) {
+      this.close()
+      this.open = built.findIndex(({ title }) => title === opened || (title.startsWith('Net') && opened.startsWith('Net')))
+    }
     s.rect(0, 0, w, bar, K)
     s.rect(0, 0, w, bar - 1, P)
     for (let i = 0; i < 4; i++) {
@@ -443,9 +439,14 @@ export class MenuBar {
     if (desk?.open) s.rect(this.deskLeft, 0, w - this.deskLeft, 19)
     const name = w - this.deskLeft < 84 ? 'Vizier' : 'The Vizier'
     label(s, this.deskLeft + ((w - this.deskLeft - width(name)) >> 1), 4, name, desk?.open ? P : K)
-    const caption = (t: string) => {
-      const line = fit(t, right - end - 4)
-      if (right - end > 16) label(s, right - width(line) - 2, 4, line)
+    const caption = (text: string, turn?: 'white' | 'black') => {
+      const line = fit(text, right - end - (turn ? 18 : 4))
+      const x = right - width(line) - 2
+      if (turn) {
+        s.rect(x - 14, 5, 9, 9)
+        if (turn === 'white') s.rect(x - 13, 6, 7, 7, P)
+      }
+      label(s, x, 4, line)
     }
     if (clocks) {
       const span = Math.min(100, Math.floor((right - end) / 2))
@@ -459,7 +460,7 @@ export class MenuBar {
         s.rect(x, 0, active ? span : 1, 19)
         if (span >= 70) mono(s, x + ((span - 7 * text.length) >> 1), 4, text, active ? P : K)
         else {
-          const short = tag[0] + ' ' + clocks[side]
+          const short = tag[0] + (span < 61 ? '' : ' ') + clocks[side]
           label(s, x + ((span - width(short)) >> 1), 4, short, active ? P : K)
         }
       }
@@ -468,42 +469,20 @@ export class MenuBar {
       this.clockStart = Math.max(end, right - 99)
       caption(f.seeking ? 'Finding ' + f.control + '…' : f.interrupted ? 'Interrupted' : 'Live ' + f.control)
     } else {
-      const turn = g.pos.turn === 'white' ? 'White' : 'Black'
       const san = g.history.at(-1)?.san
-      const status = desk?.study
-        ? 'Review'
-        : g.pos.isCheck()
-          ? turn + ' in check'
-          : g.selected !== undefined
-            ? turn + ' ' + makeSquare(g.selected)
-            : g.mode === 'CPU'
-              ? g.pos.turn === g.cpuSide
-                ? this.table.prefs.commentary
-                  ? 'Plotting…'
-                  : 'Thinking…'
-                : 'Your move'
-              : turn + ' to move'
+      let status = san ?? (g.mode === 'CPU' ? levels[g.depth - 1][0] : 'Play…')
+      if (desk?.study) status = 'Review'
+      else if (g.pos.isCheck()) status = 'Check'
+      else if (!moving && g.mode === 'CPU' && g.pos.turn === g.cpuSide)
+        status = this.table.prefs.commentary ? 'Plotting…' : 'Thinking…'
+      if (!san && !desk?.study) this.clockStart = end
       const time =
         (now.getHours() % 12 || 12) +
         ':' +
         String(now.getMinutes()).padStart(2, '0') +
         (now.getHours() < 12 ? ' AM' : ' PM')
-      const mode = g.mode === 'CPU' ? levels[g.depth - 1][0] : 'Two Players'
-      if (!san && !desk?.study) this.clockStart = end
-      const t = (san ?? mode) + '   ' + status
-      caption(
-        width(t + '    ' + time) < right - end - 5
-          ? t + '    ' + time
-          : width(t) < right - end - 5
-            ? t
-            : !san && !desk?.study && g.selected === undefined && g.mode === '2P'
-              ? width(mode + '…') <= right - end - 4
-                ? mode + '…'
-                : 'Local…'
-              : moving && san
-                ? san
-                : status
-      )
+      if (!this.table.touch && width(status + '    ' + time) <= right - end - 18) status += '    ' + time
+      caption(status, g.pos.turn)
     }
     const list = built[this.open]
     if (list) {
@@ -519,14 +498,14 @@ export class MenuBar {
         const textY = y + Math.floor((row - 10) / 2)
         if (on) label(s, x + 5, textY, '✓', ink)
         label(s, x + 20, textY, title, ink)
-        if (/^[a-z23]$/.test(key)) label(s, x + menuWidth - 19, textY, key.toUpperCase(), ink)
+        if (!this.table.touch && /^[a-z23]$/.test(key)) label(s, x + menuWidth - 19, textY, key.toUpperCase(), ink)
         if (disabled)
           for (let j = y; j < y + row; j++)
             for (let k = x + 1; k < x + menuWidth - 1; k++) if ((j + k) % 2) s.dot(k, j, P)
       })
     }
     this.buttons = []
-    if (!this.sheet) return
+    if (!this.sheet || this.table.formOpen) return
     if ((this.sheet === 'offers' || this.sheet === 'watch') && f) {
       this.offers.draw(s, f, this.sheet === 'watch')
       return
@@ -555,9 +534,7 @@ export class MenuBar {
       }
     }
     const { x, y } = this.dialog!
-    box(s, x, y, bw, bh)
-    box(s, x + 3, y + 3, bw - 6, bh - 6, false)
-    titleBar(s, x + 3, y + 3, bw - 6, this.title(which, g), true)
+    sheetFrame(s, x, y, bw, bh, this.title(which, g))
     const centered = (text: string, dy: number) => {
       const line = fit(text, bw - 24, textWidth)
       prose(s, x + ((bw - textWidth(line)) >> 1), y + dy, line)

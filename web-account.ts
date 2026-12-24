@@ -1,4 +1,5 @@
 import { isMemberHandle, validLogin, type FicsLogin } from './fics-profile.ts'
+import { sheet } from './web-sheet.ts'
 
 // PasswordCredential isn't present in all browsers or the standard DOM types.
 // Only the opted-in public handle lives in app storage. The browser owns the
@@ -18,7 +19,7 @@ function remembered() {
 // Only this form accepts credentials. Never use the terminal, chat input,
 // clipboard, URL or saved preferences as a password channel.
 export function accountDialog(worker: Worker, restoreFocus: () => void) {
-  const dialog = document.querySelector<HTMLDialogElement>('#fics-account')!
+  const dialog = sheet('#fics-account', worker)
   const form = dialog.querySelector('form')!
   const handle = form.querySelector<HTMLInputElement>('#fics-handle')!
   const password = form.querySelector<HTMLInputElement>('#fics-password')!
@@ -58,9 +59,12 @@ export function accountDialog(worker: Worker, restoreFocus: () => void) {
     if (!window.isSecureContext) return
     const login = { handle: handle.value.trim(), password: password.value }
     if (!validLogin(login)) {
-      error.textContent = /^guest$/i.test(login.handle)
-        ? 'Use your registered FICS handle.'
+      const invalidHandle = !isMemberHandle(login.handle)
+      error.textContent = invalidHandle
+        ? 'Enter a registered handle of 3 to 17 letters.'
         : 'Use a FICS password with printable English characters.'
+      if (invalidHandle) handle.focus()
+      else password.focus()
       return
     }
     if (remembered()) forget()
@@ -137,6 +141,7 @@ export function accountDialog(worker: Worker, restoreFocus: () => void) {
       remember.checked = false
       form.querySelector('fieldset')!.disabled = !window.isSecureContext
       form.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled = !window.isSecureContext
+      form.querySelector<HTMLElement>('.caption')!.textContent = registering ? 'Register at FICS' : 'Sign in to FICS'
       form.querySelector<HTMLElement>('.registration')!.hidden = !registering
       if (!window.isSecureContext) error.textContent = 'Open ChessDuel over HTTPS to sign in.'
       dialog.showModal()

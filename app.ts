@@ -792,7 +792,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       flat = g.flat
       sizeChanged = false
       cancelDrag()
-      menu.open = menu.hover = -1
+      if (!table.touch) menu.open = menu.hover = -1
       if (scene.width !== frame.board.width || scene.height !== frame.board.height)
         scene = new Scene(frame.board.width, frame.board.height)
       const scale = frame.scale
@@ -928,7 +928,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       menu.sheet = 'result'
       resultShown = dirty = true
     }
-    const blocked = !!menu.sheet || !!replay
+    const blocked = !!menu.sheet || menu.open >= 0 || !!replay
     if (modal !== blocked) {
       modal = blocked
       table.post({ type: 'modal', active: modal })

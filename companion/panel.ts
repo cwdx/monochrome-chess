@@ -111,24 +111,23 @@ export class Panel extends Surface {
     const editing = state.focused && state.focus < 0
     const cursor = state.backward ? state.start : state.end
     const { visible, caret } = editorLine(state.draft, cursor, right)
-    this.line(P, 9, y, 14, y + 5, 9, y + 10)
+    this.line(K, 9, y, 14, y + 5, 9, y + 10)
     const prompt = state.canAsk === false ? 'Move or command…' : 'Move or ask…'
     if (!state.draft)
       label(
         this,
         x + 6,
         y,
-        fit(glyphs(state.partial || (state.active && !state.preparing && state.mic ? state.mic : prompt)), room - 6),
-        P
+        fit(glyphs(state.partial || (state.active && !state.preparing && state.mic ? state.mic : prompt)), room - 6)
       )
     for (const c of visible) {
       const at = c.x
       const selected = editing && c.index >= state.start && c.index < state.end
-      if (selected) this.rect(at - 1, y - 3, monoWidth(c.text), 17, P)
-      mono(this, at, y, c.text, selected ? K : P)
+      if (selected) this.rect(at - 1, y - 3, monoWidth(c.text), 17)
+      mono(this, at, y, c.text, selected ? P : K)
     }
     if (editing && state.start === state.end && Math.floor((now - state.blinkAt) / 530) % 2 === 0)
-      this.rect(caret - 2, y - 3, 2, 17, P)
+      this.rect(caret - 2, y - 3, 2, 17)
   }
 
   paint(reply: Line, state: PanelState, now = Date.now(), history: Line[] = []) {
@@ -153,6 +152,9 @@ export class Panel extends Surface {
     const field = editorBounds(this)
     const tall = h >= 215
     const shelf = field.y - 32
+    this.rect(1, 22, w - 2, 2, P)
+    this.rect(1, 24, 2, shelf - 24, P)
+    this.rect(w - 3, 24, 2, shelf - 24, P)
     const leading = tall ? 17 : 15
     const detail = busy ? 21 : line || graph ? 32 : footer || call ? 21 : 0
     const bottom = shelf - detail
@@ -323,7 +325,7 @@ export class Panel extends Surface {
       hit(8, sy - 1, room, 21, 'details')
     }
 
-    this.rect(1, shelf, w - 2, 32, P)
+    this.rect(1, shelf - 2, w - 2, h - shelf + 1, P)
     if (!actions.length && state.busy) label(this, 11, shelf + 10, 'Esc to stop')
     const sizes = actions.map(([caption]) => width(caption) + 17)
     const total = sizes.reduce((sum, size) => sum + size, 0)
@@ -336,8 +338,7 @@ export class Panel extends Surface {
     })
     const end = field.width
     hit(0, field.y, end, field.height, 'focus')
-    this.rect(1, field.y, w - 2, field.height - 1, P)
-    this.rect(5, field.y + 3, end - 6, 26, K)
+    box(this, 5, field.y + 3, end - 6, 26, false)
     this.editor(state, end, now)
     push(
       end,

@@ -30,42 +30,46 @@
       }
       #eve-input { font-size: 16px; }
       dialog {
-        background: white;
-        color: black;
-        box-sizing: border-box;
-        width: min(94vw, 24rem);
-        max-height: 92dvh;
-        padding: 24px 18px 16px;
-        border: 4px double black;
-        outline: 1px solid white;
-        box-shadow: 3px 3px black;
-        font: bold 15px Chicago, Geneva, sans-serif;
+        position: fixed;
+        top: var(--view-top);
+        bottom: calc(100% - var(--view-top) - var(--view-height));
+        width: min(354px, 100vw - 12px);
+        max-width: none;
+        max-height: calc(var(--view-height) - 10px);
+        border: 0;
+        padding: 0;
+        box-shadow: 2px 2px black;
+        overscroll-behavior: contain;
       }
-      dialog input:not([type=checkbox]), dialog textarea { width: 100%; box-sizing: border-box; margin: 5px 0 12px; min-height: 44px; border-radius: 0; background: white; color: black; padding: 5px; font: 16px monospace; border: 1px solid black; }
-      #install-command { resize: none; line-height: 1.4; word-break: break-all; field-sizing: content; margin: 0; padding: 8px; }
-      #install-command::selection { background: black; color: white; }
-      #install-info code { font-weight: bold; }
-      #install-info a { margin-bottom: 10px; }
-      dialog .remember:not([hidden]) { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
-      dialog .remember input { margin: 0; width: 20px; height: 20px; accent-color: black; flex-shrink: 0; }
-      dialog button { float: right; padding: 4px 14px; margin-left: 12px; border: 1px solid black; border-radius: 6px; background: white; color: black; font: inherit; }
-      dialog button:active { background: black; color: white; }
-      dialog button[value=ok] { outline: 2px solid black; outline-offset: 2px; }
-      dialog::backdrop { background: rgb(0 0 0 / .4); }
-      dialog .caption { display: block; text-align: center; margin: -20px -14px 18px; line-height: 34px; border: 1px solid; background: repeating-linear-gradient(white 0px 2px,black 2px 3px) center / 100% 16px no-repeat; }
-      dialog .caption span { background: white; padding: 2px 6px; }
-      dialog .close-box { position: absolute; left: 1px; top: 0; margin: 0; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; }
-      dialog .close-box::before { content: '×'; font: bold 15px/13px monospace; display: block; width: 13px; height: 13px; margin: auto; outline: 3px solid white; border: 2px solid black; background: white; }
-      dialog .close-box:active::before { color: white; background: black; }
-      dialog button:not(.close-box) { min-height: 44px; min-width: 34%; }
-      dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-      dialog p { margin: 0 0 12px; font: 14px/1.35 Geneva, sans-serif; }
-      dialog a { color:black; display:inline-block; padding: 10px 0; }
-      dialog [role=alert]:empty { display: none; }
-      dialog :focus-visible { outline: 2px solid black; outline-offset: 2px; }
-      dialog .links { display:flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
-      #finish-files .links button { flex: 1; margin: 0; min-height: 44px; padding: 4px; }
-      #finish-files button:disabled { cursor: wait; }
+      dialog::backdrop { background: transparent; }
+      dialog form { position: relative; isolation: isolate; padding: 34px 14px 8px; font-size: 0; }
+      dialog canvas { position: absolute; inset: 0; z-index: -1; image-rendering: pixelated; }
+      dialog .caption { position: absolute; }
+      dialog p { margin: 4px 0 8px; }
+      dialog p:empty { display: none; }
+      dialog fieldset {
+        display: grid; grid-template-columns: 78px minmax(0,1fr); align-items: center; row-gap: 4px;
+        border: 0; padding: 0; margin: 0; min-width: 0;
+      }
+      dialog label { display: block; line-height: 24px; }
+      dialog :is(input:not([type=checkbox]),textarea) {
+        width: 100%; box-sizing: border-box; font: 16px monospace; min-height: 38px; resize: none;
+        padding: 6px; background: white; color: black; border: 1px solid; border-radius: 0;
+      }
+      dialog :is(input[readonly],textarea):not(:focus) { opacity: 0; }
+      #install-command { word-break: break-all; font: 13px/16px monospace; }
+      dialog ::selection { background: black; color: white; }
+      dialog .remember:not([hidden]) { grid-column: 1/-1; display: flex; align-items: center; height: 40px; cursor: pointer; }
+      dialog .remember input { opacity: 0; margin: 0; }
+      dialog .links { display: flex; }
+      dialog :is(a, button) {
+        flex: 1; height: 44px; background: transparent; border: 0; font: inherit; padding: 0; cursor: pointer;
+      }
+      dialog .close-box { position: absolute; top: 0; left: 0; width: 38px; height: 34px; }
+      dialog :is(a,button):active { backdrop-filter: invert(1); }
+      dialog :is(input,textarea):focus { outline: 2px solid black; outline-offset: -2px; }
+      dialog :is(a,button:not([value=ok])):focus-visible, dialog .remember:has(:focus-visible) { outline: 1px dashed black; outline-offset: -3px; }
+      dialog :disabled { cursor: wait; }
       main {
         position: fixed;
         inset: 0;
@@ -84,12 +88,8 @@
         left: 50%;
         transform: translate(-50%, -50%);
         white-space: nowrap;
-        font: bold 14px Chicago, Geneva, sans-serif;
+        font: 14px monospace;
         outline: 1px solid white;
-        box-sizing: border-box;
-        width: min(94vw, 24rem);
-        max-height: 92dvh;
-        padding: 24px 18px 16px;
         border: 4px double black;
         color: black;
         background: white;
@@ -153,13 +153,14 @@
     </div>
     <dialog id="transfer" aria-labelledby="transfer-title">
       <form method="dialog">
-        <div class="caption"><span><label for="transfer-text" id="transfer-title"></label></span></div>
+        <label class="caption" for="transfer-text" id="transfer-title"></label>
         <button type="button" aria-label="Close" class="close-box"></button>
+        <p hidden id="invite-info">Keep this game open while your friend joins.</p>
         <input type="text" id="transfer-text" autocomplete="off" />
         <section hidden id="install-info">
-          <p>Paste this into a macOS or Linux terminal with Bun 1.5+ or Node.js 24+. Then run <code>chessduel64</code>.</p>
+          <p>On macOS or Linux, use Bun 1.5+ or Node.js 24+. Paste this command, then run chessduel64.</p>
           <textarea id="install-command" readonly spellcheck="false" rows="4"></textarea>
-          <a href="/install.sh" target="_blank" rel="noopener">Inspect installer</a>
+          <div class="links"><a href="/install.sh" target="_blank" rel="noopener">Inspect installer</a></div>
         </section>
         <section hidden id="finish-files">
           <p role="status">The link hides the answer. These files reveal it.</p>
@@ -168,29 +169,37 @@
             <button type="button">Animated GIF</button>
           </div>
         </section>
-        <button value="ok">Save</button><button value="cancel">Cancel</button>
+        <div class="links"><button type="button" value="cancel">Cancel</button><button value="ok">Save</button></div>
+      </form>
+    </dialog>
+    <dialog id="reset-warning" aria-labelledby="reset-title">
+      <form method="dialog">
+        <div class="caption" id="reset-title">Reset incomplete</div>
+        <button aria-label="Close" class="close-box"></button>
+        <p>Some game data could not be cleared. Close other game tabs and try again.</p>
+        <div class="links"><button value="ok" autofocus>Continue</button></div>
       </form>
     </dialog>
     <dialog id="fics-account" aria-labelledby="fics-title">
-      <form method="dialog">
-        <div class="caption"><span id="fics-title">FICS Account</span></div>
+      <form method="dialog" novalidate>
+        <div class="caption" id="fics-title">Sign in to FICS</div>
         <button type="button" aria-label="Close" class="close-box"></button>
-        <p class="registration" hidden>Register at FICS, then enter the code from your email on the activation page. Return here to sign in.</p>
+        <p class="registration" hidden>Register at FICS. Activate by email, then sign in here.</p>
         <div class="links">
           <a id="fics-register" href="https://www.freechess.org/Register/index.html" target="_blank" rel="noopener noreferrer">Register at FICS</a>
           <a href="https://www.freechess.org/cgi-bin/Register/FICS_activate.cgi?Language=English" target="_blank" rel="noopener noreferrer">Activate account</a>
         </div>
         <fieldset>
           <label for="fics-handle">FICS handle</label>
-          <input id="fics-handle" name="username" required pattern="[A-Za-z]{3,17}" title="Use 3 to 17 letters." maxlength="17" autocomplete="username" autocapitalize="none" spellcheck="false" />
+          <input id="fics-handle" name="username" required maxlength="17" autocomplete="username" autocapitalize="none" spellcheck="false" />
           <label for="fics-password">Password</label>
           <input id="fics-password" name="password" type="password" required maxlength="128" autocomplete="current-password" />
-          <label class="remember" hidden><input id="fics-remember" type="checkbox" />Sign in automatically with this browser’s password manager</label>
+          <label class="remember" hidden><input id="fics-remember" type="checkbox" />Sign in automatically in this browser</label>
         </fieldset>
         <p role="alert"></p>
-        <p>Your password goes directly to FICS. Leaving Live Blitz signs you out and turns off automatic sign-in.</p>
-        <p>Signing in sets FICS board style 12 and turns on game offers. Other FICS clients may keep these settings.</p>
-        <button value="ok" type="submit">Sign in</button><button type="button">Cancel</button>
+        <p>Your password goes directly to FICS. Leaving Live Blitz turns off automatic sign-in.</p>
+        <p>FICS sets board style 12 and enables game offers. Other clients may keep these settings.</p>
+        <div class="links"><button type="button">Cancel</button><button value="ok" type="submit">Sign in</button></div>
       </form>
     </dialog>
     <main>
