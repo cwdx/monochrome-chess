@@ -368,6 +368,10 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
       menu.sheet = k === '?' ? 'help' : k
       return
     }
+    if (k === 'platform') {
+      menu.close()
+      return table.post({ type: 'platform' })
+    }
     if (k === 'debrief' && !locked && desk.canAsk && g.result()) {
       menu.close()
       void desk.askFromTool(

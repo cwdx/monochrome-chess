@@ -232,6 +232,7 @@ export class TerminalMenu {
         'Esc  Cancel     Q  Quit'
       )
       add('prefs', 'Preferences')
+      add('platform', 'Play on the Web')
       if (p.commentary) add('honours', 'Court appointments')
       add('dismiss', 'Close')
     }

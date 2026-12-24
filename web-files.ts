@@ -1,3 +1,5 @@
+import { installCommand } from './site.ts'
+
 // The browser owns the file picker, clipboard and IME. Keep those permissions
 // out of the game worker, and never send a game or invitation automatically.
 function download(filename: string, data: Blob) {
@@ -12,9 +14,12 @@ export function gameFiles(worker: Worker) {
   const library = 'chessduel64-library-v1'
   const notice = (text: string) => worker.postMessage({ type: 'notice', text })
   const dialog = document.querySelector<HTMLDialogElement>('#transfer')!
+  const form = dialog.querySelector('form')!
   dialog.querySelector<HTMLButtonElement>('.close-box')!.onclick = () => dialog.close('cancel')
   const label = dialog.querySelector('label')!
-  const field = dialog.querySelector('input')!
+  const input = dialog.querySelector('input')!
+  const install = dialog.querySelector<HTMLElement>('#install-info')!
+  const command = install.querySelector('textarea')!
   const submit = dialog.querySelector<HTMLButtonElement>('button[value="ok"]')!
   const extras = dialog.querySelector<HTMLElement>('#finish-files')!
   const status = extras.querySelector('p')!
@@ -44,43 +49,48 @@ export function gameFiles(worker: Worker) {
           download(i ? 'ChessDuel-64.gif' : 'ChessDuel-64.html', data)
           status.textContent = hint
         }
-        job.postMessage({ url: field.value, gif: Boolean(i) })
+        job.postMessage({ url: input.value, gif: Boolean(i) })
       } catch {
         fail()
       }
     }
   })
-  const open = (type: 'note' | 'share', value: string) => {
+  const open = (type: 'note' | 'share' | 'install', value: string) => {
     dialog.returnValue = ''
-    const share = type === 'share'
-    extras.hidden = !share || !value.includes('#finish=')
+    const installing = type === 'install'
+    const note = type === 'note'
+    const field = installing ? command : input
+    const finish = type === 'share' && value.includes('#finish=')
+    input.hidden = installing
+    install.hidden = !installing
+    extras.hidden = !finish
     status.textContent = hint
-    label.textContent = share
-      ? value.includes('#finish=')
-        ? 'Share this puzzle'
-        : 'Invite a friend · Keep this game open'
-      : 'Note for this position'
+    label.htmlFor = field.id
+    if (installing) label.textContent = 'Install in Terminal'
+    else if (note) label.textContent = 'Note for this position'
+    else label.textContent = finish ? 'Share this puzzle' : 'Invite a friend · Keep this game open'
     field.value = value
-    field.readOnly = share
-    field.maxLength = share ? 8192 : 100
-    submit.textContent = share ? 'Copy link' : 'Save'
-    dialog.onclose = () => {
-      stop()
-      if (dialog.returnValue !== 'ok') return
-      if (!share) worker.postMessage({ type: 'note', text: field.value })
-      else
-        void Promise.resolve()
-          .then(() => navigator.clipboard.writeText(value))
-          .then(() => notice('Link copied.'))
-          .catch(() => {
-            dialog.returnValue = ''
-            label.textContent = 'Select and copy the link below.'
-            dialog.showModal()
-            field.select()
-          })
+    field.readOnly = !note
+    input.maxLength = note ? 100 : 8192
+    submit.textContent = note ? 'Save' : installing ? 'Copy command' : 'Copy link'
+    dialog.onclose = stop
+    form.onsubmit = async (event) => {
+      if (event.submitter !== submit) return
+      if (note) return worker.postMessage({ type: 'note', text: field.value })
+      // Clipboard access on mobile needs the original tap.
+      event.preventDefault()
+      try {
+        await navigator.clipboard.writeText(value)
+        dialog.close()
+        notice(installing ? 'Install command copied.' : 'Link copied.')
+      } catch {
+        label.textContent = installing ? 'Copy the selected command' : 'Select and copy the link below.'
+        field.select()
+      }
     }
     dialog.showModal()
-    field.select()
+    if (installing) submit.focus()
+    else field.select()
   }
   return {
     dialog,
@@ -97,6 +107,11 @@ export function gameFiles(worker: Worker) {
       } catch {
         notice(key === library ? 'Browser storage unavailable. Export a PGN to keep this game.' : 'Could not save your FICS list.')
       }
+    },
+    install() {
+      const value = installCommand(window.location.origin)
+      if (!value) return notice('Open the HTTPS site to install.')
+      open('install', value)
     },
     share(hash: string) {
       const url = new URL(location.pathname, location.origin)

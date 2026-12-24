@@ -14,6 +14,7 @@ import {
 import { randomUUID } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
+import { home, isSite } from './site.ts'
 import { eveEndpoint } from './terminal-desk.ts'
 import { isBlitzControl } from './fics-profile.ts'
 import { effectNotes, introRate, prepareIntroAudio } from './intro-audio.ts'
@@ -28,6 +29,7 @@ bun run tui [options]
 chessduel64 [options]
 node chessduel64.mjs [options]
 npm start -- [options]
+  --web                 Open the web game or print its URL when connected over SSH
   --text                Use a character board even in a graphics terminal
   --2d, --3d            Choose a board
   --local, --fics       Play locally or open Live Blitz
@@ -191,6 +193,23 @@ function executable(...names: string[]) {
         return path
       } catch {}
     }
+}
+
+const installedSite = process.env.CHESSDUEL64_SITE
+export const website = installedSite && isSite(installedSite) ? installedSite : home
+
+export function playOnWeb() {
+  if (process.env.SSH_CONNECTION || process.env.SSH_TTY) return website
+  const mac = process.platform === 'darwin'
+  if (!mac && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return website
+  const opener = executable(mac ? 'open' : 'xdg-open')
+  if (opener) {
+    // A browser may outlive the game. Leave the URL visible if opening fails.
+    const child = spawn(opener, [website], { detached: true, stdio: 'ignore' })
+    child.on('error', () => {})
+    child.unref()
+  }
+  return website
 }
 
 export function clipboard() {

@@ -9,7 +9,7 @@ import { TerminalView } from './terminal-view.ts'
 import { openFics } from './fics-websocket.ts'
 import { FicsGame, type BlitzControl } from './fics-game.ts'
 import { exportPGN, finishLink, loadGame } from './library.ts'
-import { clipboard, copyLink, NativeAudio, NativeStorage, readGame, usage } from './native.ts'
+import { clipboard, copyLink, NativeAudio, NativeStorage, playOnWeb, readGame, usage, website } from './native.ts'
 import { nativeCredentials } from './native-credentials.ts'
 import { NativeSession } from './native-session.ts'
 import { promptFicsLogin } from './native-login.ts'
@@ -17,6 +17,7 @@ import { canChangeAccount, Table } from './table.ts'
 
 async function run(args: string[]) {
   if (args.includes('--help') || args.includes('-h')) return console.log(usage)
+  if (args.length === 1 && args[0] === '--web') return console.log(process.stdout.isTTY ? playOnWeb() : website)
   if (args[0] === '--film' || args[0] === '--sheet') {
     const movie = args[0] === '--film'
     if (args.length !== 2 || args[1].startsWith('--') || process.stdout.isTTY)
@@ -26,7 +27,7 @@ async function run(args: string[]) {
     const game = loadGame(readGame(args[1]))
     const hash = game && finishLink(game)
     if (!hash) throw new Error('Choose a game ending in checkmate.')
-    process.stdout.write(movie ? film(hash) : gameSheet('https://monochrome-chess.vercel.app/' + hash))
+    process.stdout.write(movie ? film(hash) : gameSheet(website + '/' + hash))
     return
   }
   const storage = new NativeStorage()
@@ -164,6 +165,9 @@ async function run(args: string[]) {
       table.post = (action) => {
         try {
           switch (action.type) {
+            case 'platform':
+              table.notice = playOnWeb()
+              break
             case 'account': {
               if (action.action === 'register') {
                 const url = 'https://www.freechess.org/Register/index.html'
@@ -219,7 +223,7 @@ async function run(args: string[]) {
               table.notice = destination ? 'PGN saved.' : 'PGN saved in ChessDuel 64 data.'
               break
             case 'share': {
-              const url = 'https://monochrome-chess.vercel.app/' + action.hash
+              const url = website + '/' + action.hash
               if (copyLink(url)) table.notice = 'Link copied.'
               else {
                 files.push(storage.write('share.txt', url + '\n'))

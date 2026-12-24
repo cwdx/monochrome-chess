@@ -9,8 +9,8 @@
     "build:bun": "bun scripts/build-terminal.mjs && bun build --compile --target=bun bin/chessduel64.mjs --outfile bin/chessduel64",
     "test:bun": "bun scripts/test-bun.mjs",
     "check": "tsc",
-    "dev": "vite --host 0.0.0.0",
-    "build": "vite build",
+    "dev": "node scripts/build-terminal.mjs --web && vite --host 0.0.0.0",
+    "build": "node scripts/build-terminal.mjs --web && vite build",
     "build:terminal": "node scripts/build-terminal.mjs",
     "shots": "npm run build && node screenshots.ts"
   },

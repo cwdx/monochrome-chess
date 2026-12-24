@@ -81,6 +81,19 @@ Ask a chess question in The Vizier. The browser sends the text, board and study 
 
 Setup asks before downloading the [Parakeet TDT v3 ONNX model](https://huggingface.co/ysdede/parakeet-tdt-0.6b-v3-onnx) by ysdede (CC BY 4.0). Allow 670 MB for CPU or 1.26 GB for WebGPU, plus runtime memory. Mic audio stays on the device. Unrecognised commands can be sent as text questions. Spoken replies may use an online system voice.
 
+## Install in Terminal
+
+On macOS or Linux with Bun 1.5+ or Node.js 24+, open the crest menu at the top left and choose **Install in Terminal…**. Copy the command for that site. For the main site, run
+
+```sh
+curl -fsSL https://monochrome-chess.vercel.app/install.sh | sh
+~/.local/bin/chessduel64
+```
+
+The [installer](https://monochrome-chess.vercel.app/install.sh) verifies the download and installs one file in `~/.local/bin`. Run it again to update. If this folder is on your PATH, just type `chessduel64`.
+
+Choose **Play on the Web** from the crest menu or run `chessduel64 --web` to open the site you installed from. Over SSH or without a desktop, it displays the URL. Games and sign-ins stay on each device.
+
 ## Run locally
 
 Use Bun 1.5 for the TUI or Node.js 24 and later. The following commands build a native executable for the current machine. The executable carries its runtime, Stockfish worker and chess assets. The smaller portable JavaScript build runs under Bun or Node.

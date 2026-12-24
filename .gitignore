@@ -8,3 +8,5 @@ shots/
 .vercel/
 .env*
 .output/
+public/chessduel64.mjs
+public/install.sh
