@@ -94,6 +94,12 @@ The [installer](https://monochrome-chess.vercel.app/install.sh) verifies the dow
 
 Choose **Play on the Web** from the crest menu or run `chessduel64 --web` to open the site you installed from. Over SSH or without a desktop, it displays the URL. Games and sign-ins stay on each device.
 
+## System reset
+
+Close other game tabs or sessions. Choose **System Reset…** from the top-left crest menu. In text mode, press **Tab** and use the arrow keys to reach the `*` menu. Cancel is selected first. In a terminal you can also run `chessduel64 --reset` and type `RESET` to confirm.
+
+Reset clears the current board, saved games and notes, rivals, settings and automatic FICS sign-in for that client. The web version clears its downloaded voice model. The terminal removes its remembered login from the system keyring. Exported files, browser passwords and your FICS account stay intact.
+
 ## Run locally
 
 Use Bun 1.5 for the TUI or Node.js 24 and later. The following commands build a native executable for the current machine. The executable carries its runtime, Stockfish worker and chess assets. The smaller portable JavaScript build runs under Bun or Node.

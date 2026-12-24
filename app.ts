@@ -275,6 +275,13 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     const study = desk.study
     const source = study?.record ?? g
     const locked = isLive(g)
+    if (sheet === 'reset') {
+      if (k === 'erase' && table.canReset(g)) {
+        menu.close()
+        table.post({ type: 'reset' })
+      } else if (['escape', 'enter', 'space', 'dismiss'].includes(k)) menu.close()
+      return
+    }
     if (fics && browseNetwork(fics, k)) return
     if (k === 'escape') {
       if (menu.open < 0 && !sheet && study) return desk.key('escape')
@@ -366,6 +373,10 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
     if (sheet === 'prefs') return
     if ((k === 'honours' && p.commentary) || k === 'prefs' || k === '?' || k === 'info' || k === 'opponent') {
       menu.sheet = k === '?' ? 'help' : k
+      return
+    }
+    if (k === 'reset') {
+      if (table.canReset(g)) menu.sheet = 'reset'
       return
     }
     if (k === 'platform') {
@@ -1115,6 +1126,7 @@ export function options({ desk, table, onChanges, onLayout, initialView = classi
         if (fics?.challenger && menu.sheet !== 'incoming') menu.sheet = 'incoming'
         if (menu.sheet === 'incoming' && !fics?.challenger && !table.invitation) menu.sheet = 'lobby'
       }
+      if (menu.sheet === 'reset' && !table.canReset(g)) menu.close()
       if (!g.promotion && menu.sheet === 'promote') menu.close()
       if (press && (!g.canSelect() || g.selected !== press.from || !g.canPick(press.from))) cancelDrag()
       const last = g.history.at(-1)

@@ -36,6 +36,7 @@ npm start -- [options]
   --login               Sign in to FICS at a private terminal prompt
   --remember            Sign in and save to the system keyring after success
   --forget              Remove saved FICS sign-in and exit
+  --reset               Confirm a reset of local game data and saved sign-in
   --guest               Play as a guest without reading the keyring
   --watch               Browse public games (also works with --login)
   --control 3+2         Pick 2+1, 3+0, 3+2 or 5+0
@@ -133,6 +134,12 @@ export class NativeStorage {
     } catch {
       return undefined
     }
+  }
+
+  reset() {
+    for (const file of ['settings.json', 'games.json', 'rivals.json', 'signin.json'])
+      rmSync(join(this.dir, file), { force: true })
+    this.previous = ''
   }
 
   get rivals() {

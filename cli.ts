@@ -1,3 +1,5 @@
+import { createInterface } from 'node:readline/promises'
+import { resetLines } from './menu.ts'
 import { Engine } from './engine.ts'
 import { nativeEngine } from './native-engine.ts'
 import { start } from './app.ts'
@@ -15,7 +17,7 @@ import { NativeSession } from './native-session.ts'
 import { promptFicsLogin } from './native-login.ts'
 import { canChangeAccount, Table } from './table.ts'
 
-async function run(args: string[]) {
+async function run(args: string[]): Promise<void> {
   if (args.includes('--help') || args.includes('-h')) return console.log(usage)
   if (args.length === 1 && args[0] === '--web') return console.log(process.stdout.isTTY ? playOnWeb() : website)
   if (args[0] === '--film' || args[0] === '--sheet') {
@@ -36,8 +38,20 @@ async function run(args: string[]) {
     await session.forget()
     return console.log('Saved FICS sign-in removed.')
   }
-  const { prefs, settings, entries, source, destination, login, text, watch, eve, remember, guest } = storage.load(args)
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Open ChessDuel 64 in an interactive terminal.')
+  if (args.length === 1 && args[0] === '--reset') {
+    const prompt = createInterface({ input: process.stdin, output: process.stdout })
+    try {
+      console.log(resetLines(true).join('\n'))
+      if ((await prompt.question('Type RESET to confirm. ')) !== 'RESET') return console.log('Reset cancelled.')
+    } finally {
+      prompt.close()
+    }
+    await session.reset()
+    return console.log('ChessDuel 64 reset.')
+  }
+  const { prefs, settings, entries, source, destination, login, text, watch, eve, remember, guest } = storage.load(args)
+  let resetting = false
   let signOut = false
   let allowResume = !guest
   const choice = { remember }
@@ -165,6 +179,10 @@ async function run(args: string[]) {
       table.post = (action) => {
         try {
           switch (action.type) {
+            case 'reset':
+              resetting = true
+              app?.stop()
+              break
             case 'platform':
               table.notice = playOnWeb()
               break
@@ -281,6 +299,7 @@ async function run(args: string[]) {
         }
         signOut = false
       }
+      if (resetting) break
       changed()
       if (!next) {
         if (destination && !exported)
@@ -292,6 +311,10 @@ async function run(args: string[]) {
   } finally {
     audio.close()
     for (const path of files) console.log('Saved ' + path)
+  }
+  if (resetting) {
+    await session.reset()
+    return run([])
   }
 }
 
