@@ -81,20 +81,16 @@
         -webkit-tap-highlight-color: transparent;
         user-select: none;
       }
-      main:has(#terminal):not(:has(.term-image))::before {
-        content: 'Opening ChessDuel 64…';
+      #opening {
         position: absolute;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        white-space: nowrap;
-        font: 14px monospace;
-        outline: 1px solid white;
-        border: 4px double black;
-        color: black;
-        background: white;
-        padding: 20px 36px;
+        inset: 0;
+        margin: auto;
+        max-width: 100%;
+        max-height: 100%;
+        image-rendering: pixelated;
+        pointer-events: none;
       }
+      #terminal:has(.term-image) + #opening { display: none; }
       #terminal {
         container-type: inline-size;
         --term-bg: black;
@@ -207,6 +203,7 @@
         id="terminal"
         aria-label="ChessDuel 64. Use the arrow keys and Enter to move. Press / for The Vizier, G for Live Blitz or A for FICS Account. Press 2 or 3 to change boards."
       ></div>
+      <!--opening-->
     </main>
     <script type="module" src="/web.ts"></script>
   </body>
