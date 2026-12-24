@@ -72,6 +72,17 @@ export class NativeSession {
     this.saving = undefined
   }
 
+  async reset() {
+    await this.close()
+    try {
+      if (this.storage.remembered) await this.vault.forget()
+    } catch {
+      throw new Error('Local data reset. Could not remove the saved sign-in. Try chessduel64 --forget.')
+    } finally {
+      this.storage.reset()
+    }
+  }
+
   async forget() {
     await this.close()
     this.storage.remembered = false

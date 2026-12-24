@@ -1,5 +1,7 @@
 import { installCommand } from './site.ts'
 
+export const rivalsKey = 'chessduel64-rivals-v1'
+
 // The browser owns the file picker, clipboard and IME. Keep those permissions
 // out of the game worker, and never send a game or invitation automatically.
 function download(filename: string, data: Blob) {
@@ -94,6 +96,10 @@ export function gameFiles(worker: Worker) {
   }
   return {
     dialog,
+    reset() {
+      localStorage.removeItem(library)
+      localStorage.removeItem(rivalsKey)
+    },
     read(key = library) {
       try {
         return JSON.parse(localStorage.getItem(key) ?? '[]')

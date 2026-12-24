@@ -11,6 +11,7 @@ import {
   menus,
   opponents,
   profileRows,
+  resetLines,
   sides,
   watchControls,
   type MenuBar,
@@ -86,7 +87,8 @@ export class TerminalMenu {
       for (const [label, key] of opponents) add(key, label)
     } else if (s === 'promote') {
       promotions.forEach((role, i) => add('qrbn'[i], 'QRBN'[i] + '  ' + role))
-    } else if (s === 'new' || s === 'leave' || s === 'resign') {
+    } else if (s === 'new' || s === 'leave' || s === 'resign' || s === 'reset') {
+      if (s === 'reset') info.push(...resetLines(true))
       const [label, key] = confirmation[s]
       add('escape', 'Cancel')
       add(key, label)

@@ -20,7 +20,7 @@ export type HostAction =
   | { type: 'save-library'; entries: Entry[] }
   | { type: 'share'; hash: string }
   | { type: 'pgn'; text: string }
-  | { type: 'import' | 'platform' }
+  | { type: 'import' | 'platform' | 'reset' }
   | { type: 'note'; text: string }
   | { type: 'intro'; event: 'play' | 'skip' | 'done' | 'ready' }
   | { type: 'sound'; name: string }
@@ -48,6 +48,10 @@ export class Table {
   rivals = new Rivals()
   private duel?: { opponent: string; games: number; you: number; them: number }
   groom = false
+
+  canReset(game: Game) {
+    return !this.invitation && (!(game instanceof FicsGame) || (!game.interrupted && canChangeAccount(game)))
+  }
 
   configure(prefs: Preferences) {
     this.prefs = prefs

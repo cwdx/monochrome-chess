@@ -9,7 +9,7 @@ import type { Recovery } from './recovery.ts'
 
 import { registerChessTools } from './companion/webmcp.ts'
 import { accountDialog } from './web-account.ts'
-import { gameFiles } from './web-files.ts'
+import { gameFiles, rivalsKey } from './web-files.ts'
 import { prepareIntroAudio, playIntroAudio } from './intro-audio.ts'
 import { GameAudio } from './companion/audio.ts'
 import { editorLine } from './companion/editor.ts'
@@ -182,7 +182,24 @@ async function play() {
     event.preventDefault()
     event.returnValue = ''
   }
+  async function reset() {
+    // Stop pending saves before removing the recovery position and library.
+    worker.onmessage = null
+    worker.terminate()
+    silence()
+    account.forget()
+    try {
+      for (const name of ['rook-crown', 'rook-audio']) document.cookie = name + '=; Path=/; Max-Age=0'
+      sessionStorage.removeItem(storageKey)
+      files.reset()
+      await voice.clearCache()
+    } catch {
+      window.alert('Some game data could not be cleared. Close other game tabs and try again.')
+    }
+    location.replace(location.origin + location.pathname)
+  }
   worker.onmessage = ({ data }) => {
+    if (data.type === 'reset') return void reset()
     if (data.type === 'ready') {
       void registerChessTools(worker).catch((error) => console.warn('WebMCP unavailable', error))
     } else if (data.type === 'login-result') {
@@ -222,7 +239,7 @@ async function play() {
     else if (data.type === 'import') files.import()
     else if (data.type === 'note') files.note(data.text)
     else if (data.type === 'save-library') files.save(data.entries)
-    else if (data.type === 'save-rivals') files.save(data.data, 'chessduel64-rivals-v1')
+    else if (data.type === 'save-rivals') files.save(data.data, rivalsKey)
     else if (data.type === 'say') audio.say(data.text)
     else if (data.type === 'link-error')
       worker.postMessage({ type: 'notice', text: 'This link is invalid. Ask for a new one.' })
@@ -349,7 +366,7 @@ async function play() {
     hash,
     opening,
     entries: files.read(),
-    rivals: files.read('chessduel64-rivals-v1'),
+    rivals: files.read(rivalsKey),
   })
   new ResizeObserver(() => {
     fitBoard()

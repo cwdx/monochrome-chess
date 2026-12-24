@@ -78,5 +78,7 @@ test('quiet preferences and PGN survive restart, exports cannot overwrite files'
   assert.ok(saved.prefs.flat)
   const file = store.export('1. e4 e5 *')
   assert.throws(() => store.export('overwrite', file))
+  store.reset()
+  assert.equal(store.load([]).prefs.intro, true)
   assert.deepEqual(readGame(file).board.moves, ['e2e4', 'e7e5'])
 })

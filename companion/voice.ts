@@ -64,6 +64,17 @@ export class Voice {
     this.offered = this.preparing = this.ready = false
   }
 
+  async clearCache() {
+    this.unload()
+    localStorage.removeItem('rook-parakeet')
+    if (!window.indexedDB) return
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase('parakeet-cache-db')
+      request.onsuccess = () => resolve()
+      request.onblocked = request.onerror = () => reject()
+    })
+  }
+
   warm() {
     clearTimeout(this.idleTimer)
     if (this.engine || this.active) return

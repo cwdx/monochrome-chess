@@ -28,6 +28,7 @@ const sheets = {
   stored: ['Stored Games', 222],
   player: ['Play The Vizier', 211],
   new: ['Start a new game?', 110],
+  reset: ['Reset ChessDuel 64?', 198],
   resign: ['Resign this game?', 110],
   leave: ['Leave and resign?', 110],
   result: ['Game over', 201],
@@ -73,7 +74,18 @@ export const watchControls: Action[] = [
   ['Next', 'forward'],
   ['Jump to Live', 'jump-live'],
 ]
+export function resetLines(native: boolean) {
+  return [
+    'Erase this board, saved games,',
+    'notes, rivals and settings.',
+    native ? 'Remove saved FICS sign-in.' : 'Clear auto sign-in and voice data.',
+    'Exports and your FICS account stay.',
+    'This cannot be undone.',
+  ]
+}
+
 export const confirmation = {
+  reset: ['Erase All', 'erase'],
   new: ['New Game', 'confirm'],
   leave: ['Leave', 'leave'],
   resign: ['Resign', 'resign'],
@@ -193,6 +205,7 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     ['About ChessDuel 64…', '?'],
     ['Preferences…', 'prefs'],
     [table.native ? 'Play on the Web' : 'Install in Terminal…', 'platform'],
+    ['System Reset…', 'reset', false, !table.canReset(g)],
     ...(compact ? [...file, ...edit.slice(0, 2)] : []),
   ])
   if (!compact) {
@@ -791,8 +804,9 @@ export class MenuBar {
       buttons(93, review)
       buttons(128, files)
       buttons(bottom, next, 'again')
-    } else if (which === 'resign' || which === 'leave' || which === 'new') {
-      centered(which === 'new' ? 'Replace this position?' : 'This ends your current game.', 40)
+    } else if (which === 'reset' || which === 'resign' || which === 'leave' || which === 'new') {
+      if (which === 'reset') resetLines(!!t.native).forEach((line, i) => centered(line, 36 + i * 23))
+      else centered(which === 'new' ? 'Replace this position?' : 'This ends your current game.', 40)
       buttons(bottom, [['Cancel', 'escape'], confirmation[which]], which === 'new' ? 'confirm' : 'escape')
     } else if (which === 'record') {
       const game = source ?? g,
