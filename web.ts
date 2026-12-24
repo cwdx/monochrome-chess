@@ -217,6 +217,7 @@ async function play() {
           boardStatus || 'ChessDuel 64. Use the arrow keys and Enter to move. Press / for The Vizier.'
       }
     } else if (data.type === 'share') files.share(data.hash)
+    else if (data.type === 'platform') files.install()
     else if (data.type === 'pgn') files.export(data.text)
     else if (data.type === 'import') files.import()
     else if (data.type === 'note') files.note(data.text)

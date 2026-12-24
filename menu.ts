@@ -189,7 +189,12 @@ export function menus(g: Game, w: number, table: Table, study: boolean, source: 
     built.push({ title, items, x })
     x += title ? width(title) + (tight ? 11 : compact ? 13 : 17) : tight ? 25 : 31
   }
-  add('', [['About ChessDuel 64…', '?'], ['Preferences…', 'prefs'], ...(compact ? [...file, ...edit.slice(0, 2)] : [])])
+  add('', [
+    ['About ChessDuel 64…', '?'],
+    ['Preferences…', 'prefs'],
+    [table.native ? 'Play on the Web' : 'Install in Terminal…', 'platform'],
+    ...(compact ? [...file, ...edit.slice(0, 2)] : []),
+  ])
   if (!compact) {
     add('File', file)
     add('Edit', edit)

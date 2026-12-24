@@ -20,7 +20,7 @@ export type HostAction =
   | { type: 'save-library'; entries: Entry[] }
   | { type: 'share'; hash: string }
   | { type: 'pgn'; text: string }
-  | { type: 'import' }
+  | { type: 'import' | 'platform' }
   | { type: 'note'; text: string }
   | { type: 'intro'; event: 'play' | 'skip' | 'done' | 'ready' }
   | { type: 'sound'; name: string }

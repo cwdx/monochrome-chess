@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { home } from '../site.ts'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
 import { build } from 'vite'
@@ -49,3 +51,11 @@ ${licenses.replaceAll('*/', '* /')}
 )
 chmodSync(path, 0o755)
 console.log('Built ' + path)
+
+if (process.argv.includes('--web')) {
+  const bundle = readFileSync(path)
+  const digest = createHash('sha256').update(bundle).digest('hex')
+  const installer = readFileSync('scripts/install.sh', 'utf8').replace('__SITE__', home).replace('__DIGEST__', digest)
+  writeFileSync('public/chessduel64.mjs', bundle)
+  writeFileSync('public/install.sh', installer)
+}

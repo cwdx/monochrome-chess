@@ -41,7 +41,11 @@
         box-shadow: 3px 3px black;
         font: bold 15px Chicago, Geneva, sans-serif;
       }
-      dialog input:not([type=checkbox]) { width: 100%; box-sizing: border-box; margin: 5px 0 12px; min-height: 44px; border-radius: 0; background: white; color: black; padding: 5px; font: 16px monospace; border: 1px solid black; }
+      dialog input:not([type=checkbox]), dialog textarea { width: 100%; box-sizing: border-box; margin: 5px 0 12px; min-height: 44px; border-radius: 0; background: white; color: black; padding: 5px; font: 16px monospace; border: 1px solid black; }
+      #install-command { resize: none; line-height: 1.4; word-break: break-all; field-sizing: content; margin: 0; padding: 8px; }
+      #install-command::selection { background: black; color: white; }
+      #install-info code { font-weight: bold; }
+      #install-info a { margin-bottom: 10px; }
       dialog .remember:not([hidden]) { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
       dialog .remember input { margin: 0; width: 20px; height: 20px; accent-color: black; flex-shrink: 0; }
       dialog button { float: right; padding: 4px 14px; margin-left: 12px; border: 1px solid black; border-radius: 6px; background: white; color: black; font: inherit; }
@@ -152,6 +156,11 @@
         <div class="caption"><span><label for="transfer-text" id="transfer-title"></label></span></div>
         <button type="button" aria-label="Close" class="close-box"></button>
         <input type="text" id="transfer-text" autocomplete="off" />
+        <section hidden id="install-info">
+          <p>Paste this into a macOS or Linux terminal with Bun 1.5+ or Node.js 24+. Then run <code>chessduel64</code>.</p>
+          <textarea id="install-command" readonly spellcheck="false" rows="4"></textarea>
+          <a href="/install.sh" target="_blank" rel="noopener">Inspect installer</a>
+        </section>
         <section hidden id="finish-files">
           <p role="status">The link hides the answer. These files reveal it.</p>
           <div class="links">
