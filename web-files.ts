@@ -1,4 +1,5 @@
 import { installCommand } from './site.ts'
+import { sheet } from './web-sheet.ts'
 
 export const rivalsKey = 'chessduel64-rivals-v1'
 
@@ -15,9 +16,10 @@ function download(filename: string, data: Blob) {
 export function gameFiles(worker: Worker) {
   const library = 'chessduel64-library-v1'
   const notice = (text: string) => worker.postMessage({ type: 'notice', text })
-  const dialog = document.querySelector<HTMLDialogElement>('#transfer')!
+  const dialog = sheet('#transfer', worker)
   const form = dialog.querySelector('form')!
-  dialog.querySelector<HTMLButtonElement>('.close-box')!.onclick = () => dialog.close('cancel')
+  for (const button of form.querySelectorAll<HTMLButtonElement>('.close-box, [value=cancel]'))
+    button.onclick = () => dialog.close('cancel')
   const label = dialog.querySelector('label')!
   const input = dialog.querySelector('input')!
   const install = dialog.querySelector<HTMLElement>('#install-info')!
@@ -70,14 +72,14 @@ export function gameFiles(worker: Worker) {
     label.htmlFor = field.id
     if (installing) label.textContent = 'Install in Terminal'
     else if (note) label.textContent = 'Note for this position'
-    else label.textContent = finish ? 'Share this puzzle' : 'Invite a friend · Keep this game open'
+    else label.textContent = finish ? 'Share this puzzle' : 'Invite a Friend'
+    dialog.querySelector<HTMLElement>('#invite-info')!.hidden = type !== 'share' || finish
     field.value = value
     field.readOnly = !note
     input.maxLength = note ? 100 : 8192
     submit.textContent = note ? 'Save' : installing ? 'Copy command' : 'Copy link'
     dialog.onclose = stop
     form.onsubmit = async (event) => {
-      if (event.submitter !== submit) return
       if (note) return worker.postMessage({ type: 'note', text: field.value })
       // Clipboard access on mobile needs the original tap.
       event.preventDefault()
@@ -87,12 +89,13 @@ export function gameFiles(worker: Worker) {
         notice(installing ? 'Install command copied.' : 'Link copied.')
       } catch {
         label.textContent = installing ? 'Copy the selected command' : 'Select and copy the link below.'
+        field.focus()
         field.select()
       }
     }
     dialog.showModal()
-    if (installing) submit.focus()
-    else field.select()
+    if (note) field.select()
+    else submit.focus()
   }
   return {
     dialog,

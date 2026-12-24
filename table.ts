@@ -36,6 +36,7 @@ export class Table {
   reviewAfterDisconnect?: Game
   native?: TerminalView
   touch = false
+  formOpen = false
   onConnect?: 'account' | 'invite' | 'offers' | 'watch'
   opening: 'wait' | 'play' | 'off' = 'off'
   post = (_action: HostAction) => {}

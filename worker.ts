@@ -92,6 +92,7 @@ type Message =
   | { type: 'editor'; draft: string; focused: boolean; start: number; end: number; backward: boolean }
   | { type: 'tool'; id: number; name: string; args: Record<string, unknown> }
   | { type: 'network'; online: boolean }
+  | { type: 'form'; open: boolean }
   | { type: 'viewport'; value: Extent }
   | { type: 'data'; data: string }
   | { type: 'pointer'; action: 'press' | 'move' | 'release'; x: number; y: number }
@@ -239,6 +240,9 @@ self.addEventListener('message', ({ data }: MessageEvent<Message>) => {
       return
     }
     void changeMode('fics', undefined, data.type === 'login' ? data : 'guest').catch(reportError)
+  } else if (data.type === 'form') {
+    table.formOpen = data.open
+    app?.invalidate()
   } else if (data.type === 'notice') {
     table.notice = data.text
     app?.invalidate()

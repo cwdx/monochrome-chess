@@ -10,6 +10,7 @@ import type { Recovery } from './recovery.ts'
 import { registerChessTools } from './companion/webmcp.ts'
 import { accountDialog } from './web-account.ts'
 import { gameFiles, rivalsKey } from './web-files.ts'
+import { sheet } from './web-sheet.ts'
 import { prepareIntroAudio, playIntroAudio } from './intro-audio.ts'
 import { GameAudio } from './companion/audio.ts'
 import { editorLine } from './companion/editor.ts'
@@ -194,7 +195,9 @@ async function play() {
       files.reset()
       await voice.clearCache()
     } catch {
-      window.alert('Some game data could not be cleared. Close other game tabs and try again.')
+      const warning = sheet('#reset-warning', worker)
+      warning.showModal()
+      await new Promise((resolve) => (warning.onclose = resolve))
     }
     location.replace(location.origin + location.pathname)
   }
@@ -212,7 +215,7 @@ async function play() {
       else account.open(data.action === 'register')
     } else if (data.type === 'modal') {
       modal = data.active
-      if (modal && !account.dialog.open) term.focus()
+      if (modal && !account.dialog.open && !files.dialog.open) term.focus()
     } else if (data.type === 'intro') {
       const mix = { music: saved.music, sounds: audio.settings.sounds }
       playingIntro = data.event === 'play'
@@ -345,6 +348,8 @@ async function play() {
     } else {
       for (const name of ['height', 'width', 'top', 'left']) screen.style.removeProperty(name)
     }
+    document.body.style.setProperty('--view-height', screen.style.height || '100dvh')
+    document.body.style.setProperty('--view-top', screen.style.top || '0px')
     fitBoard()
   }
   resize()
